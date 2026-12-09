@@ -13,13 +13,13 @@
 # cap_window_type: NONE | CYCLE | MONTH | QUARTER | YEAR.  Caps/min amounts in paise, rates in bps.
 # Excluded rules: is_excluded true, reward_rate_bps 0 -> cap_status EXCLUDED, reward 0.
 rules:
-  # ---------------- SLICE: flat rate, one per-CYCLE capped merchant bucket ----------------
+  # ---------------- SLICE: flat base rate, one per-CYCLE capped FASHION *category* bucket ----------------
   - {rule_id: SLICE.EXCL_FUEL,    card_id: SLICE, rule_name: Fuel excluded,    match_type: CATEGORY, match_value: FUEL,    priority: 10, reward_rate_bps: 0, is_excluded: true}
   - {rule_id: SLICE.EXCL_WALLET,  card_id: SLICE, rule_name: Wallet excluded,  match_type: CATEGORY, match_value: WALLET,  priority: 10, reward_rate_bps: 0, is_excluded: true}
   - {rule_id: SLICE.EXCL_RENT,    card_id: SLICE, rule_name: Rent excluded,    match_type: CATEGORY, match_value: RENT,    priority: 10, reward_rate_bps: 0, is_excluded: true}
-  - rule_id: SLICE.FASHION_ONLINE
+  - rule_id: SLICE.FASHION
     card_id: SLICE
-    rule_name: Online fashion boosted
+    rule_name: Fashion boosted
     match_type: CATEGORY
     match_value: FASHION
     priority: 20
@@ -56,9 +56,9 @@ rules:
     cap_amount_paise: 400000
     cap_window_type: QUARTER
     cap_group: FK_5PCT
-  - rule_id: FLIPKART_AXIS.PARTNER_FOOD
+  - rule_id: FLIPKART_AXIS.FOOD
     card_id: FLIPKART_AXIS
-    rule_name: Preferred partner food 4%
+    rule_name: Food 4%
     match_type: CATEGORY
     match_value: FOOD
     priority: 30
