@@ -2,7 +2,7 @@
 
 ## Project Mission & Positioning
 This is a **Data Engineering portfolio project**, not a CRUD frontend.
-The core product is a config-driven, idempotent **Config -> Bronze -> Silver -> Gold** financial ledger and rewards pipeline built in Python + DuckDB. The web UI (`web/`) is a thin mobile-first PWA viewer (testable on Vercel and external Android emulators) over Gold tables and Config endpoints.
+The core product is a config-driven, idempotent **Config -> Bronze -> Silver -> Gold** financial ledger and rewards pipeline built in Python + DuckDB. The web UI (`web/`) is a thin responsive web app over Gold tables and Config endpoints, tested on desktop first (Stage 3A). A PWA layer and Android emulator testing come later (Stage 3B), only after explicit go-ahead.
 
 ## Blank-Slate, User-Driven App
 - The live app ships with **no users and no cards**. `config/*.yaml` are EMPTY starter files (`cards: []`, `rules: []`, `mappings: []`) that only define the import/export schema.
@@ -21,7 +21,7 @@ The core product is a config-driven, idempotent **Config -> Bronze -> Silver -> 
 
 ## Tech Stack & Environment (Windows)
 - **Backend / Pipeline:** Python 3.11+, DuckDB, Pydantic v2, Pytest, FastAPI
-- **Frontend (Phase 3 only):** Lightweight mobile-first PWA (Vite + TypeScript, minimal animations, light/dark toggle)
+- **Frontend (Phase 3 only):** Stage 3A: plain responsive web app (Vite + TypeScript, minimal animations, light/dark toggle); no service worker, no web app manifest. Stage 3B (blocked): PWA layer.
 - **Commands:**
   - Run tests: `pytest -v`
   - Run pipeline: `python -m cc_engine.pipeline --config-dir config --input-dir data/fixtures`
@@ -30,7 +30,9 @@ The core product is a config-driven, idempotent **Config -> Bronze -> Silver -> 
 ## Mandatory Build Sequence (Do Not Skip Ahead)
 - **Phase 1 (Current):** `sql/` DDLs, empty `config/` YAML starter schemas, 4 test card profiles in `tests/fixtures/` (Slice, Flipkart Axis, 2 distinct synthetic cards), `bronze.py`, `silver.py`, `gold.py`, `dq.py`, `pipeline.py`, and full `pytest` suite. Do NOT create `web/` files until all Phase 1 tests pass.
 - **Phase 2:** FastAPI thin read/config layer (`api.py`): local user registration, card/rule/merchant-mapping CRUD, and Gold reads, all user-scoped, + API contract tests.
-- **Phase 3:** Responsive mobile-first PWA in `web/` consuming `api.py`: register-user and create-card flows from a blank slate (no business/reward/cycle math in frontend code).
+- **Phase 3:** Frontend in `web/` consuming `api.py` (no business/reward/cycle math in frontend code). Split into two stages:
+  - **Stage 3A — Core Responsive Web App (default Phase 3 target):** a clean, standard responsive web app only: register-user and create-card flows from a blank slate, then the other user flows over `api.py`; light/dark theme toggle; progressive disclosure (show essentials first, reveal detail on demand). **Zero service workers, zero PWA/web app manifests, zero Android emulator tasks.** Every user flow is tested on desktop first.
+  - **Stage 3B — PWA Layer & Android Emulator Testing (deferred, BLOCKED):** service worker, web app manifest/installability, offline behaviour, Vercel deploy for device testing, external Android emulator testing. **Do not start any 3B work, or add any 3B file or dependency, until the user confirms Stage 3A is complete AND gives an explicit go-ahead for 3B.** Finishing 3A is not itself a go-ahead.
 
 ## Session & Token Discipline
 - Before modifying architecture or adding dependencies, verify alignment with this file.

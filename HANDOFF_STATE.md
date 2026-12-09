@@ -50,6 +50,15 @@ Not started: `gold.py`, `dq.py`, `pipeline.py`. **Paused before gold.py for revi
    tiers (gold_* + emi/status, then transactions/rejects, then cycles+inserts atomically). A crash mid-way leaves
    that user's silver empty (derived data), never inconsistent. Silver therefore also clears that user's gold rows.
 
+## Phase plan (updated: Phase 3 split, see CLAUDE.md)
+- Phase 1 (current): pipeline + pytest. Remaining: `gold.py`, `dq.py`, `pipeline.py`.
+- Phase 2: `api.py` (user-scoped registration, cfg CRUD, Gold reads) + API contract tests.
+- **Stage 3A (default Phase 3 target):** plain responsive web app in `web/` with light/dark toggle and progressive
+  disclosure; zero service workers, zero web app manifests, zero Android emulator tasks; every flow tested on desktop.
+- **Stage 3B (deferred, BLOCKED):** PWA layer (service worker, manifest, offline/install), Vercel device deploy,
+  Android emulator testing. Starts only after the user confirms 3A is complete AND explicitly says go for 3B.
+- `web/` today is only a skeleton (`package.json` name/version, `web/src/.gitkeep`); it has no PWA artefacts.
+
 ## Next task
 `gold.py`: reward rule resolution (lowest priority match on merchant_key/category, DEFAULT fallback), min_txn gate,
 pooled caps per (card, cap_group, window key) with CAPPED partials, POINTS conversion, refund REVERSALs,
