@@ -131,6 +131,23 @@ def test_quarantine_counts_and_reasons(db, run_id, tmp_path):
     assert raw == '["SLICE", "2026-03-05", "100"]'
 
 
+def test_negative_amounts_only_as_refunds(db, run_id, tmp_path):
+    rows = [
+        txn("SLICE", "2026-03-06", "500", "REFUND", ref_txn_id="R1"),
+        txn("SLICE", "2026-03-06", "-500", "PURCHASE", ref_txn_id="R1"),   # reversal == the refund above
+        txn("SLICE", "2026-03-06", "-500", "REFUND", ref_txn_id="R1", merchant="X"),
+        txn("SLICE", "2026-03-06", "-500", "FEE"),
+        txn("SLICE", "2026-03-06", "-500", "PAYMENT"),
+    ]
+    r = ingest_file(db, TEST_USER, write_csv(tmp_path / "neg.csv", rows), run_id)
+    assert (r.rows_loaded, r.rows_quarantined) == (3, 2)
+    hashes = [h for (h,) in db.execute("SELECT row_hash FROM bronze_transactions ORDER BY source_row_number").fetchall()]
+    assert hashes[0] != hashes[1]       # identical business rows in ONE file stay distinct (occurrence 1 vs 2)
+    other = write_csv(tmp_path / "pos.csv", [txn("SLICE", "2026-03-06", "-500", "PURCHASE", ref_txn_id="R1")])
+    assert ingest_file(db, TEST_USER, other, run_id).rows_duplicate == 1   # same business row as the REFUND
+    assert p.parse_signed_amount_paise("-1,299.50") == -129950 and p.parse_signed_amount_paise("7") == 700
+
+
 @pytest.mark.parametrize("header, msg", [
     (["card_id", "txn_date", "amount"], "missing required columns ['txn_type']"),
     (["card_id", "txn_date", "amount", "txn_type", "mcc"], "unknown columns ['mcc']"),

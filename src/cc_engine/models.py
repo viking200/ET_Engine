@@ -37,7 +37,8 @@ MatchKey = Annotated[str, StringConstraints(strip_whitespace=True, to_upper=True
 
 RewardUnit = Literal["CASHBACK", "POINTS"]
 MatchType = Literal["MERCHANT", "CATEGORY", "DEFAULT"]
-CapWindowType = Literal["NONE", "CYCLE", "MONTH", "QUARTER", "YEAR"]
+# CYCLE = billing cycle; MONTH / QUARTER / YEAR = calendar windows of txn_date; ROLLING_90D = 90 days ending on txn_date.
+CapWindowType = Literal["NONE", "CYCLE", "MONTH", "QUARTER", "YEAR", "ROLLING_90D"]
 MatchKind = Literal["EXACT", "PREFIX", "CONTAINS"]
 
 _MODEL = ConfigDict(extra="forbid", frozen=True, strict=False, str_strip_whitespace=True)

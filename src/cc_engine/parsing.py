@@ -65,6 +65,17 @@ def parse_amount_paise(value: str | None, field: str = "amount") -> int:
     return paise
 
 
+def parse_signed_amount_paise(value: str | None, field: str = "amount") -> int:
+    """Like ``parse_amount_paise`` but a single leading '-' yields a negative result ('-1,299.00' -> -129900).
+
+    Bank exports often show refunds/reversals as negative amounts; bronze decides what a sign means.
+    """
+    s = clean(value)
+    if s.startswith("-"):
+        return -parse_amount_paise(s[1:], field)
+    return parse_amount_paise(s, field)
+
+
 def parse_date(value: str | None, field: str = "date") -> date:
     """ISO 'YYYY-MM-DD', or day-first 'DD-MM-YYYY' / 'DD/MM/YYYY'. Month-first is never guessed."""
     s = clean(value)

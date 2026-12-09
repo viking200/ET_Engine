@@ -60,7 +60,39 @@ def write_csv(path: Path, rows: list[list[str]], header: list[str] | None = None
     return path
 
 
-def fetch_dicts(con: duckdb.DuckDBPyConnection, sql: str, params: list | None = None) -> list[dict]:
+def fetch_dicts(con: duckdb.DuckDBPyConnection, sql: str, params: list | dict | None = None) -> list[dict]:
     cur = con.execute(sql, params or [])
     cols = [d[0] for d in cur.description]
     return [dict(zip(cols, r)) for r in cur.fetchall()]
+
+
+def build_all(con: duckdb.DuckDBPyConnection, tmp_path: Path, rows: list[list[str]], *, as_of: str,
+              name: str = "stmt.csv", user_id: str = TEST_USER) -> str:
+    """Land ``rows`` as one CSV and rebuild silver + gold under a fresh run. Returns the run_id."""
+    from datetime import date
+
+    from cc_engine.bronze import ingest_file
+    from cc_engine.gold import build_gold
+    from cc_engine.silver import build_silver
+
+    run_id = start_run(con, user_id)
+    ingest_file(con, user_id, write_csv(tmp_path / name, rows), run_id)
+    build_silver(con, user_id, run_id, date.fromisoformat(as_of))
+    build_gold(con, user_id, run_id)
+    return run_id
+
+
+def ledger_by_ref(con: duckdb.DuckDBPyConnection, user_id: str = TEST_USER) -> dict[str, dict]:
+    """gold_reward_ledger rows keyed by the source txn_ref of the transaction that produced them."""
+    rows = fetch_dicts(con, "SELECT s.source_txn_ref AS ref, l.* FROM gold_reward_ledger l"
+                            " JOIN silver_transactions s ON s.user_id = l.user_id AND s.txn_id = l.txn_id"
+                            " WHERE l.user_id = ?", [user_id])
+    out = {r["ref"]: r for r in rows}
+    assert len(out) == len(rows), "every test transaction needs a unique txn_ref"
+    return out
+
+
+def snapshot(con: duckdb.DuckDBPyConnection, table: str, order: str, user_id: str = TEST_USER,
+             drop: tuple[str, ...] = ("run_id",)) -> list[dict]:
+    rows = fetch_dicts(con, f"SELECT * FROM {table} WHERE user_id = ? ORDER BY {order}", [user_id])
+    return [{k: v for k, v in r.items() if k not in drop} for r in rows]

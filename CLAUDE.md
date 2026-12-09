@@ -13,7 +13,7 @@ The core product is a config-driven, idempotent **Config -> Bronze -> Silver -> 
 ## Non-Negotiable Engineering Rules
 1. **Zero Card-Specific Branches in Code:** Never write `if card_id == "SLICE"` or `if merchant == "MYNTRA"` in `src/`. All billing windows, reward rates (`reward_rate_bps`), unit conversions, exclusions, and cap toggles (`is_capped`, `cap_amount_paise`, `cap_window_type`) MUST come from the user's `cfg_*` rows (created via UI/API or imported from the `config/` schema).
 2. **Integer Minor Units Only (`paise`):** Store and compute all monetary values, fees, installments, caps, and rewards as `INT64` paise (`₹1.00 = 100 paise`). Never use `float` for money or reward math. Use integer basis points (`bps`, `1% = 100 bps`) for rates.
-3. **Strict Column Typing:** Never mix status strings (e.g., `"CB LIMIT REACHED"`) into numeric reward columns. Keep `capped_reward_paise` strictly numeric (`0` when capped/excluded) and record status in `cap_status` (`APPLIED`, `CAPPED`, `EXCLUDED`).
+3. **Strict Column Typing:** Never mix status strings (e.g., `"CB LIMIT REACHED"`) into numeric reward columns. Keep `capped_reward_paise` strictly numeric (`0` when capped/excluded) and record status in `cap_status` (`APPLIED` = full/uncapped, `PARTIAL_CAP` = cap boundary inside the txn, `CAPPED`, `EXCLUDED`).
 4. **Canonical Dates & Cycle Keys:** Use ISO `YYYY-MM` for `billing_cycle` keys (never `mm-yyyy`, which breaks sorting) alongside explicit `cycle_start_date`, `cycle_end_date`, and `due_date`.
 5. **Separated Ledgers:** Never subtract unsettled cashback directly from transaction spend liability. Keep spend/EMI/payment balances (`gold_cycle_summary`) separate from reward accruals (`gold_reward_ledger`).
 6. **EMI Amortization:** When `is_emi_converted = TRUE`, create a schedule in `silver_emi_schedules` tracking `principal_paise`, `processing_fee_paise`, `monthly_installment_paise`, `tenure_months`, and `remaining_principal_paise` rather than dumping total future tenure into single-day spend.
@@ -24,7 +24,7 @@ The core product is a config-driven, idempotent **Config -> Bronze -> Silver -> 
 - **Frontend (Phase 3 only):** Stage 3A: plain responsive web app (Vite + TypeScript, minimal animations, light/dark toggle); no service worker, no web app manifest. Stage 3B (blocked): PWA layer.
 - **Commands:**
   - Run tests: `pytest -v`
-  - Run pipeline: `python -m cc_engine.pipeline --config-dir config --input-dir data/fixtures`
+  - Run pipeline: `python -m cc_engine.pipeline --user-id <id> --input-dir data/fixtures [--config-dir config] [--display-name <name>] [--as-of YYYY-MM-DD]` (exit 0 SUCCESS/WARN, 2 DQ_FAILED, 1 FAILED)
   - Start read API: `uvicorn cc_engine.api:app --reload`
 
 ## Mandatory Build Sequence (Do Not Skip Ahead)

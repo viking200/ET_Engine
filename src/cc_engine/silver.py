@@ -298,7 +298,7 @@ def build_silver(con: duckdb.DuckDBPyConnection, user_id: str, run_id: str,
     #    delete (see HANDOFF_STATE.md), so dependants are cleared tier by tier first. Every tier is
     #    derived data: a failure between tiers leaves the user's silver empty, never inconsistent,
     #    and the next run rebuilds it.
-    _clear_tier(con, user_id, ["gold_reward_ledger", "gold_cycle_summary", "gold_cap_usage", "gold_reward_summary",
+    _clear_tier(con, user_id, ["gold_reward_ledger", "gold_cycle_summary", "gold_cap_usage",
                                "silver_emi_schedules", "silver_cycle_status"])
     _clear_tier(con, user_id, ["silver_transactions", "silver_rejects"])
     con.begin()

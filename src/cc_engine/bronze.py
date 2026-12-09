@@ -4,6 +4,8 @@ Input file contract (CSV, UTF-8, header row required, header names case-insensit
     required : card_id, txn_date, amount, txn_type
     optional : posted_date, merchant, description, txn_ref, ref_txn_id, is_emi_converted, emi_tenure_months
 Unknown header columns are an error for the whole file (nothing is silently dropped).
+Amounts are positive magnitudes; a leading '-' is accepted on REFUND rows and on PURCHASE rows that carry
+ref_txn_id (normalized to REFUND), and quarantined (BAD_AMOUNT) anywhere else.
 
 Guarantees
   * Append-only: bronze never updates or deletes. Raw strings are stored verbatim.
@@ -130,12 +132,23 @@ def parse_record(rec: dict[str, str | None]) -> tuple[ParsedRow | None, list[Row
     card_id = p.clean(rec.get("card_id"))
     txn_date = attempt(p.parse_date, rec.get("txn_date"), "txn_date")
     posted_date = attempt(p.parse_optional_date, rec.get("posted_date"), "posted_date")
-    amount = attempt(p.parse_amount_paise, rec.get("amount"), "amount")
+    signed_amount = attempt(p.parse_signed_amount_paise, rec.get("amount"), "amount")
     txn_type = attempt(p.parse_txn_type, rec.get("txn_type"))
     is_emi = attempt(p.parse_bool, rec.get("is_emi_converted"), "is_emi_converted")
     tenure = attempt(p.parse_optional_positive_int, rec.get("emi_tenure_months"), "emi_tenure_months")
     txn_ref = p.clean(rec.get("txn_ref")) or None
     ref_txn_id = p.clean(rec.get("ref_txn_id")) or None
+
+    # Negative amounts: a REFUND may be written negative, and a negative PURCHASE that names the purchase it
+    # reverses (ref_txn_id) IS a refund. Silver/gold only ever see a positive magnitude + txn_type.
+    amount = signed_amount
+    if signed_amount is not None and signed_amount < 0:
+        amount = -signed_amount
+        if txn_type == "PURCHASE" and ref_txn_id is not None:
+            txn_type = "REFUND"
+        elif txn_type is not None and txn_type != "REFUND":
+            issues.append(RowIssue("BAD_AMOUNT", f"negative amount {rec.get('amount')!r} is only valid for a REFUND "
+                                                 "or a PURCHASE reversal that has ref_txn_id"))
 
     if txn_date and posted_date and posted_date < txn_date:
         issues.append(RowIssue("BAD_DATE", f"posted_date {posted_date} is before txn_date {txn_date}"))

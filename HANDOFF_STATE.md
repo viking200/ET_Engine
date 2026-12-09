@@ -1,58 +1,65 @@
 # HANDOFF_STATE
 
 ## Status
-Phase 1 in progress. Done: DDLs (user-scoped), empty `config/` starters, 4 test card profiles in `tests/fixtures/`,
-`models.py`, `config_loader.py`, **`control.py`, `parsing.py`, `bronze.py`, `silver.py`**.
-Not started: `gold.py`, `dq.py`, `pipeline.py`. **Paused before gold.py for review.**
+**Phase 1 complete.** Done: DDLs (user-scoped), empty `config/` starters, 4 test card profiles in `tests/fixtures/`,
+`models.py`, `config_loader.py`, `control.py`, `parsing.py`, `bronze.py`, `silver.py`, **`gold.py`, `dq.py`,
+`pipeline.py`**. **Paused before Phase 2 (`api.py`) for review.**
 
 ## Tests
-`pytest -v` -> **119 passed** (Python 3.13, duckdb 2.0.1, pydantic 2.14, pytest 9.2; deps installed in a local
-`.venv`, gitignored: `python -m venv .venv; .\.venv\Scripts\python -m pip install -e .`).
-- `test_cycle_mapper.py` (58): fixtures loaded with `strict_labels=True` + every header claim asserted; 15 hand-checked
-  boundary dates over the 4 cards (leap day, Feb 28/29 due dates, 9th->8th across year end, last-day/start-day
-  flips); exhaustive property test for start days 1..28 over 2023-2025 (contiguous, no gap/overlap, ISO key sorts);
-  invalid start days; due-day bounds 0/60; key arithmetic; DB integration incl. posted_date anchor + gap cycles.
-- `test_bronze.py` (38): amount/date parsers, verbatim raw landing, same-file no-op, overlap `rows_duplicate`,
-  identical-rows-in-one-file, 12 quarantine reason codes, bad header writes nothing, user scoping, run ownership.
-- `test_silver.py` (8): dedup + byte-identical rebuild, user scoping, merchant/MCC resolution + priority tie-break,
-  UNKNOWN_CARD reject re-admitted after config change, refund linking, OPEN->BILLED->PARTIAL->CLEARED walk with
-  `is_settled`, refresh == rebuild, refund credit FIFO.
-- `test_refunds_and_emi.py` (15): EMI invariants, independent Decimal cross-check, processing fee, DB schedule.
-- `test_rewards_and_caps.py`, `test_pipeline_idempotency.py`: still stubs (gold / pipeline).
+`.\.venv\Scripts\python -m pytest -v` -> **154 passed** (~36 s; Python 3.13, duckdb 2.0.1, pydantic 2.14, pytest 9.2;
+deps in a gitignored `.venv`: `python -m venv .venv; .\.venv\Scripts\python -m pip install -e .`).
+- `test_cycle_mapper.py` (58): strict-label fixture load + header claims; cycle boundaries; exhaustive properties.
+- `test_bronze.py` (39): parsers, landing, idempotency, quarantine codes, negative-amount refunds, scoping.
+- `test_silver.py` (8): dedup/determinism, merchant+MCC, rejects, refund links, cycle status walk, FIFO credit.
+- `test_refunds_and_emi.py` (15): EMI amortization invariants + DB schedules.
+- `test_rewards_and_caps.py` (17): rule precedence (priority -> specificity -> min_txn fall-through), 0 bps
+  fallback, all 4 cards (SLICE exclusions + CYCLE cap; FLIPKART/MYNTRA pooled QUARTER cap with FOOD separate and
+  calendar-quarter vs billing-cycle; AURORA POINTS, min gate, MONTH + YEAR caps; NOVA CYCLE-not-month reset +
+  QUARTER), user-created ROLLING_90D rule sliding window, proportional/partial/over-refund clawbacks, headroom
+  restore without retro re-grant, PARTIAL_CAP clawback, negative-amount reversal, cross-cycle refund on a
+  CLEARED cycle leaves history intact, EMI billing in the summary, settlement sync, deterministic rebuild.
+- `test_pipeline_idempotency.py` (17): full 4-card run SUCCESS, same-input re-run changes only run_id, overlapping
+  export adds nothing, incremental == one-shot rebuild, user isolation, DQ gates (orphan refund, duplicate source
+  ref, unmapped-rate WARN + threshold, quarantine WARN, tampered statement / over-cap / oversized clawback),
+  FAILED run on exception, unregistered user, changed config refused, blank-slate `config/`, CLI exit codes.
 
 ## Schema / API changes this step
-- `cfg_merchant_map.mcc_code` (nullable, 4 digits) + `MerchantMappingSpec.mcc_code` (quoted string in YAML; a bare
-  number is rejected). Fixture mappings now carry MCCs (M017 has none on purpose).
-- Bronze: `bronze_transactions.txn_ref_raw` (source system's own reference); new `bronze_ingestion_runs`
-  (per file attempt: LOADED | SKIPPED_DUPLICATE_FILE, rows_read/loaded/quarantined/duplicate) and
-  `bronze_quarantine` (raw JSON record, reason_code, reason_detail).
-- Silver: `silver_transactions.merchant_canonical` renamed **`merchant_key`**; added `mcc_code`, `merchant_map_id`,
-  `source_txn_ref`, `is_settled`. New `silver_cycle_status` and `silver_rejects`.
-- CSV input contract: required `card_id, txn_date, amount, txn_type`; optional `posted_date, merchant, description,
-  txn_ref, ref_txn_id, is_emi_converted, emi_tenure_months`. Unknown/duplicate header -> whole file rejected.
-- New modules: `control.py` (start/finish/require run, config hash), `parsing.py` (shared float-free parsers).
+- `cfg_reward_rules.cap_window_type` (+ models, lint word "rolling"): added **`ROLLING_90D`** (90 days ending on
+  txn_date, inclusive). Window names kept as-is; mapping to the names used in the request:
+  `CYCLE` = BILLING_CYCLE, `QUARTER` = CALENDAR_QUARTER, `YEAR` = ANNUAL (calendar year), `MONTH` = calendar month.
+- `ctl_pipeline_runs.status`: `RUNNING | SUCCESS | WARN | DQ_FAILED | FAILED`. `ctl_dq_results` removed ->
+  **`gold_dq_results`** (per run/check: layer, severity, passed, checked/failed rows, metric/threshold bps, detail).
+- `gold_reward_ledger` redesigned: `entry_type ACCRUAL | CLAWBACK`, `match_type` (incl. `NONE`, nullable
+  `rule_id`), `signed_reward_paise/units`, `cap_window_type`, `cap_amount_paise`, `cap_headroom_before_paise`,
+  `ref_txn_id`, `ref_billing_cycle`, `clawback_on_cleared_cycle`. cap_status adds **`PARTIAL_CAP`** (APPLIED is the
+  "uncapped/full" status per CLAUDE.md rule 3, which was updated to list PARTIAL_CAP).
+- `gold_cap_usage`: accrued / clawed_back / used / remaining per bucket window (rolling: one row per accrual date).
+- `gold_cycle_summary`: + `cycle_status`, `net_spend_paise`, reward columns (earned / clawed back / net /
+  cleared-cycle clawback / net units, informational only), CHECKs for the balance formula. `gold_reward_summary`
+  dropped (folded into the cycle summary).
+- Bronze: a leading `-` is accepted on REFUND rows and on PURCHASE rows with `ref_txn_id` (normalized to REFUND).
+- `config_loader.import_config`: idempotent YAML import (new ids inserted, identical skipped, changed refused).
+- `pipeline.py` CLI: `--user-id` is required (CLAUDE.md command updated).
 
 ## Decisions to review
-1. **row_hash** = sha256(user_id + normalized business columns + occurrence no. of that tuple in its file).
-   `description` is excluded (free text varies between exports). Two identical coffees in one file stay two rows.
-2. **Bronze vs silver checks**: bronze quarantines only structural problems; referential ones (unknown card, EMI
-   tenure not offered, refund ref unresolved/ambiguous, principal < tenure) go to `silver_rejects`, rebuilt every
-   run, so a later config change re-admits rows without re-ingesting.
-3. **Cycle anchor** = `COALESCE(posted_date, txn_date)` (statements are cut on posting).
-4. **EMI**: principal never hits its purchase cycle; installment k bills in purchase cycle + (k-1); full processing
-   fee (`max(round_half_up(P*bps/1e4), min)`) on installment 1; reducing balance with exact `Fraction` math, EMI and
-   interest rounded half-up to paise, last installment absorbs rounding. Refunds link via `ref_txn_id` ->
-   purchase `txn_ref` on the same card.
-5. **Cycle status** (SQL, `as_of` explicit; default today): due = max(0, non-EMI purchases + fees + installments -
-   refunds); credit pool (payments + refund-heavy surplus, posted <= as_of) applied oldest cycle first.
-   `is_settled`: PAYMENT once posted; EMI purchase when its last installment's cycle is CLEARED; else own cycle CLEARED.
-6. **Rebuild & DuckDB FK limitation**: a child+parent delete in one transaction fails, so `build_silver` clears in
-   tiers (gold_* + emi/status, then transactions/rejects, then cycles+inserts atomically). A crash mid-way leaves
-   that user's silver empty (derived data), never inconsistent. Silver therefore also clears that user's gold rows.
+Earlier (bronze/silver): row_hash includes occurrence-in-file; structural vs referential rejects; cycle anchor =
+posted_date else txn_date; EMI installment 1 in the purchase cycle with the whole fee; FIFO cycle status; tiered
+rebuild for the DuckDB FK limitation. New in gold/dq/pipeline:
+1. **Rewards on EMI purchases** are earned once on the principal at purchase time (no config flag exists to exclude
+   EMI conversions; add one if a card needs it).
+2. **Rounding**: raw reward and points are floored per transaction; clawbacks are floored on the cumulative refunded
+   amount, so a full refund always claws back exactly what was granted; refunds beyond the purchase claw back 0.
+3. **min_txn_paise** gates a rule out and falls through to the next rule (e.g. DEFAULT), rather than earning 0.
+4. **Window dates**: CYCLE uses the silver billing_cycle; MONTH/QUARTER/YEAR/ROLLING_90D use txn_date.
+5. **Clawbacks** are booked in the refund's cycle; restored headroom helps only later transactions (no retroactive
+   re-grant). `clawback_on_cleared_cycle` = original cycle CLEARED (as of the run's as_of) and refund in a later cycle.
+6. **DQ gates do not roll back**: on an ERROR failure gold stays written and the run is DQ_FAILED (CLI exit 2);
+   Phase 2 should decide whether to serve gold from a DQ_FAILED run.
+7. `refresh_cycle_status` (silver) changes `is_settled`; gold `settlement_status` follows only after `build_gold`.
 
-## Phase plan (updated: Phase 3 split, see CLAUDE.md)
-- Phase 1 (current): pipeline + pytest. Remaining: `gold.py`, `dq.py`, `pipeline.py`.
-- Phase 2: `api.py` (user-scoped registration, cfg CRUD, Gold reads) + API contract tests.
+## Phase plan
+- Phase 1: **done**.
+- Phase 2 (next, awaiting go-ahead): `api.py` (user-scoped registration, cfg CRUD, Gold reads) + API contract tests.
 - **Stage 3A (default Phase 3 target):** plain responsive web app in `web/` with light/dark toggle and progressive
   disclosure; zero service workers, zero web app manifests, zero Android emulator tasks; every flow tested on desktop.
 - **Stage 3B (deferred, BLOCKED):** PWA layer (service worker, manifest, offline/install), Vercel device deploy,
@@ -60,7 +67,7 @@ Not started: `gold.py`, `dq.py`, `pipeline.py`. **Paused before gold.py for revi
 - `web/` today is only a skeleton (`package.json` name/version, `web/src/.gitkeep`); it has no PWA artefacts.
 
 ## Next task
-`gold.py`: reward rule resolution (lowest priority match on merchant_key/category, DEFAULT fallback), min_txn gate,
-pooled caps per (card, cap_group, window key) with CAPPED partials, POINTS conversion, refund REVERSALs,
-`gold_cycle_summary` (opening/closing chain from silver cycles + EMI installments) kept apart from
-`gold_reward_ledger`; settlement_status synced from `silver_transactions.is_settled`. Then `dq.py`, `pipeline.py`.
+Phase 2 `api.py` (FastAPI): local user registration; card / rule / merchant-mapping CRUD (updates and deletes must
+clear dependent gold/silver for that user first because of the DuckDB same-transaction FK limitation); trigger a
+pipeline run; user-scoped reads of `gold_cycle_summary`, `gold_reward_ledger`, `gold_cap_usage`, `gold_dq_results`,
+latest run status. Plus API contract tests.

@@ -132,6 +132,7 @@ _WINDOW_WORDS = {
     "yearly": "YEAR",
     "annual": "YEAR",
     "year": "YEAR",
+    "rolling": "ROLLING_90D",
 }
 _WINDOW_RE = re.compile(r"\b(" + "|".join(_WINDOW_WORDS) + r")\b", re.IGNORECASE)
 _SHARES_RE = re.compile(r"\bshar(?:es|ed|ing)\b", re.IGNORECASE)
@@ -219,12 +220,58 @@ def save_config(con: duckdb.DuckDBPyConnection, cfg: UserConfig) -> None:
 
     Existing keys raise a constraint error and roll everything back. Updates/deletes are Phase 2 (api.py).
     """
+    _require_user(con, cfg.user_id)
+    _insert_entities(con, cfg.user_id, cfg.cards, cfg.rules, cfg.mappings)
+
+
+def import_config(con: duckdb.DuckDBPyConnection, cfg: UserConfig) -> dict[str, int]:
+    """Idempotent import of a YAML bundle into cfg_* (used by the pipeline's ``--config-dir``).
+
+    Entries whose id is new are inserted; entries identical to the stored row are skipped; an entry whose id
+    exists with different content is refused (changes go through the Phase 2 CRUD API, never silently).
+    The stored config plus the new entries is validated as one ``UserConfig`` before anything is written.
+    Returns ``{"cards": n, "rules": n, "mappings": n, "unchanged": n}``.
+    """
     uid = cfg.user_id
+    _require_user(con, uid)
+    stored = read_config(con, uid)
+    new: dict[str, list] = {}
+    unchanged = 0
+    changed: list[str] = []
+    for kind, key in (("cards", "card_id"), ("rules", "rule_id"), ("mappings", "map_id")):
+        existing = {getattr(e, key): e for e in getattr(stored, kind)}
+        new[kind] = []
+        for entry in getattr(cfg, kind):
+            old = existing.get(getattr(entry, key))
+            if old is None:
+                new[kind].append(entry)
+            elif old == entry:
+                unchanged += 1
+            else:
+                changed.append(f"{key}={getattr(entry, key)}")
+    if changed:
+        raise ConfigError(f"config entries differ from the stored config for user {uid!r}: {changed}; "
+                          "update them through the API instead of re-importing")
+    try:
+        UserConfig(user_id=uid, cards=stored.cards + tuple(new["cards"]), rules=stored.rules + tuple(new["rules"]),
+                   mappings=stored.mappings + tuple(new["mappings"]))
+    except ValidationError as exc:
+        raise ConfigError("; ".join(e["msg"] for e in exc.errors())) from exc
+    _insert_entities(con, uid, new["cards"], new["rules"], new["mappings"])
+    return {"cards": len(new["cards"]), "rules": len(new["rules"]), "mappings": len(new["mappings"]),
+            "unchanged": unchanged}
+
+
+def _require_user(con: duckdb.DuckDBPyConnection, uid: str) -> None:
     if not con.execute("SELECT 1 FROM users WHERE user_id = ?", [uid]).fetchone():
         raise ConfigError(f"user {uid!r} is not registered")
+
+
+def _insert_entities(con: duckdb.DuckDBPyConnection, uid: str, cards, rules, mappings) -> None:
+    """Insert already-validated entities for ``uid`` in one transaction."""
     con.begin()
     try:
-        for c in cfg.cards:
+        for c in cards:
             e = c.emi
             con.execute(
                 "INSERT INTO cfg_cards (user_id, card_id, display_name, issuer, network, currency, cycle_start_day,"
@@ -235,7 +282,7 @@ def save_config(con: duckdb.DuckDBPyConnection, cfg: UserConfig) -> None:
                  c.due_days_after_cycle_end, c.reward_unit, c.unit_value_paise_num, c.unit_value_paise_den,
                  e.processing_fee_bps, e.processing_fee_min_paise, e.interest_rate_bps_annual,
                  list(e.allowed_tenures_months), datetime.now(timezone.utc).replace(tzinfo=None)])
-        for r in cfg.rules:
+        for r in rules:
             con.execute(
                 "INSERT INTO cfg_reward_rules (user_id, rule_id, card_id, rule_name, match_type, match_value,"
                 " priority, reward_rate_bps, is_excluded, min_txn_paise, is_capped, cap_amount_paise,"
@@ -243,7 +290,7 @@ def save_config(con: duckdb.DuckDBPyConnection, cfg: UserConfig) -> None:
                 [uid, r.rule_id, r.card_id, r.rule_name, r.match_type, r.match_value, r.priority,
                  r.reward_rate_bps, r.is_excluded, r.min_txn_paise, r.is_capped, r.cap_amount_paise,
                  r.cap_window_type, r.cap_group, r.is_active])
-        for m in cfg.mappings:
+        for m in mappings:
             con.execute(
                 "INSERT INTO cfg_merchant_map (user_id, map_id, match_kind, merchant_pattern, canonical_merchant,"
                 " category, mcc_code, priority, is_active) VALUES (?,?,?,?,?,?,?,?,?)",

@@ -51,7 +51,9 @@ CREATE TABLE IF NOT EXISTS cfg_reward_rules (
     is_capped           BOOLEAN  NOT NULL DEFAULT FALSE,
     cap_amount_paise    BIGINT   CHECK (cap_amount_paise IS NULL OR cap_amount_paise > 0),
     cap_window_type     VARCHAR  NOT NULL DEFAULT 'NONE'
-                        CHECK (cap_window_type IN ('NONE', 'CYCLE', 'MONTH', 'QUARTER', 'YEAR')),
+                        -- CYCLE = billing cycle, MONTH/QUARTER/YEAR = calendar month/quarter/year of txn_date,
+                        -- ROLLING_90D = the 90 days ending on txn_date (inclusive)
+                        CHECK (cap_window_type IN ('NONE', 'CYCLE', 'MONTH', 'QUARTER', 'YEAR', 'ROLLING_90D')),
     cap_group           VARCHAR,                        -- rules sharing a cap_group share one cap bucket
     is_active           BOOLEAN  NOT NULL DEFAULT TRUE,
     PRIMARY KEY (user_id, rule_id),
@@ -82,7 +84,9 @@ CREATE TABLE IF NOT EXISTS ctl_pipeline_runs (
     user_id             VARCHAR  NOT NULL REFERENCES users (user_id),
     started_at          TIMESTAMP NOT NULL,
     finished_at         TIMESTAMP,
-    status              VARCHAR  NOT NULL CHECK (status IN ('RUNNING', 'SUCCESS', 'FAILED')),
+    -- SUCCESS: all DQ gates passed | WARN: only WARN-level checks failed | DQ_FAILED: an ERROR-level DQ gate failed
+    -- (data written, flagged) | FAILED: the run raised before finishing.
+    status              VARCHAR  NOT NULL CHECK (status IN ('RUNNING', 'SUCCESS', 'WARN', 'DQ_FAILED', 'FAILED')),
     config_hash         VARCHAR  NOT NULL,
     rows_bronze         BIGINT   NOT NULL DEFAULT 0,
     rows_silver         BIGINT   NOT NULL DEFAULT 0,
@@ -100,13 +104,4 @@ CREATE TABLE IF NOT EXISTS ctl_file_ingest (
     PRIMARY KEY (user_id, file_hash)
 );
 
-CREATE TABLE IF NOT EXISTS ctl_dq_results (
-    run_id              VARCHAR  NOT NULL REFERENCES ctl_pipeline_runs (run_id),
-    check_name          VARCHAR  NOT NULL,
-    layer               VARCHAR  NOT NULL CHECK (layer IN ('CONFIG', 'BRONZE', 'SILVER', 'GOLD')),
-    severity            VARCHAR  NOT NULL CHECK (severity IN ('ERROR', 'WARN')),
-    passed              BOOLEAN  NOT NULL,
-    failed_rows         BIGINT   NOT NULL DEFAULT 0 CHECK (failed_rows >= 0),
-    detail              VARCHAR,
-    PRIMARY KEY (run_id, check_name)
-);
+-- Data-quality results live in gold_dq_results (sql/04_gold_ddl.sql).
