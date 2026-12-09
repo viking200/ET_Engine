@@ -1,0 +1,31 @@
+# CLAUDE.md — Credit Card Expense & Rewards Data Engine
+
+## Project Mission & Positioning
+This is a **Data Engineering portfolio project**, not a CRUD frontend.
+The core product is a config-driven, idempotent **Config -> Bronze -> Silver -> Gold** financial ledger and rewards pipeline built in Python + DuckDB. The web UI (`web/`) is a thin mobile-first PWA viewer (testable on Vercel and external Android emulators) over Gold tables and Config endpoints.
+
+## Non-Negotiable Engineering Rules
+1. **Zero Card-Specific Branches in Code:** Never write `if card_id == "SLICE"` or `if merchant == "MYNTRA"` in `src/`. All billing windows, reward rates (`reward_rate_bps`), unit conversions, exclusions, and cap toggles (`is_capped`, `cap_amount_paise`, `cap_window_type`) MUST come from `config/` or `cfg_*` tables.
+2. **Integer Minor Units Only (`paise`):** Store and compute all monetary values, fees, installments, caps, and rewards as `INT64` paise (`₹1.00 = 100 paise`). Never use `float` for money or reward math. Use integer basis points (`bps`, `1% = 100 bps`) for rates.
+3. **Strict Column Typing:** Never mix status strings (e.g., `"CB LIMIT REACHED"`) into numeric reward columns. Keep `capped_reward_paise` strictly numeric (`0` when capped/excluded) and record status in `cap_status` (`APPLIED`, `CAPPED`, `EXCLUDED`).
+4. **Canonical Dates & Cycle Keys:** Use ISO `YYYY-MM` for `billing_cycle` keys (never `mm-yyyy`, which breaks sorting) alongside explicit `cycle_start_date`, `cycle_end_date`, and `due_date`.
+5. **Separated Ledgers:** Never subtract unsettled cashback directly from transaction spend liability. Keep spend/EMI/payment balances (`gold_cycle_summary`) separate from reward accruals (`gold_reward_ledger`).
+6. **EMI Amortization:** When `is_emi_converted = TRUE`, create a schedule in `silver_emi_schedules` tracking `principal_paise`, `processing_fee_paise`, `monthly_installment_paise`, `tenure_months`, and `remaining_principal_paise` rather than dumping total future tenure into single-day spend.
+7. **Idempotency:** Re-running the pipeline on the same input file must produce zero duplicate rows in Silver/Gold (`row_hash` deduplication + deterministic rebuild).
+
+## Tech Stack & Environment (Windows)
+- **Backend / Pipeline:** Python 3.11+, DuckDB, Pydantic v2, Pytest, FastAPI
+- **Frontend (Phase 3 only):** Lightweight mobile-first PWA (Vite + TypeScript, minimal animations, light/dark toggle)
+- **Commands:**
+  - Run tests: `pytest -v`
+  - Run pipeline: `python -m cc_engine.pipeline --config-dir config --input-dir data/fixtures`
+  - Start read API: `uvicorn cc_engine.api:app --reload`
+
+## Mandatory Build Sequence (Do Not Skip Ahead)
+- **Phase 1 (Current):** `sql/` DDLs, `config/` YAML schemas (Slice, Flipkart Axis, plus 2 distinct synthetic cards), `bronze.py`, `silver.py`, `gold.py`, `dq.py`, `pipeline.py`, and full `pytest` suite. Do NOT create `web/` files until all Phase 1 tests pass.
+- **Phase 2:** FastAPI thin read/config layer (`api.py`) + API contract tests.
+- **Phase 3:** Responsive mobile-first PWA in `web/` consuming `api.py` (no business/reward/cycle math in frontend code).
+
+## Session & Token Discipline
+- Before modifying architecture or adding dependencies, verify alignment with this file.
+- Update `HANDOFF_STATE.md` at the end of each major milestone with passing test counts, schema changes, and the next concrete task.
