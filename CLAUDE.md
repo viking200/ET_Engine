@@ -4,8 +4,14 @@
 This is a **Data Engineering portfolio project**, not a CRUD frontend.
 The core product is a config-driven, idempotent **Config -> Bronze -> Silver -> Gold** financial ledger and rewards pipeline built in Python + DuckDB. The web UI (`web/`) is a thin mobile-first PWA viewer (testable on Vercel and external Android emulators) over Gold tables and Config endpoints.
 
+## Blank-Slate, User-Driven App
+- The live app ships with **no users and no cards**. `config/*.yaml` are EMPTY starter files (`cards: []`, `rules: []`, `mappings: []`) that only define the import/export schema.
+- **Local device user registration:** a user registers locally (`users`: `user_id`, `display_name`, `created_at`; no passwords/remote auth). Every user-owned table (`cfg_cards`, `cfg_reward_rules`, `cfg_merchant_map`, bronze/silver/gold, `ctl_*`) is scoped by `user_id`; `cfg_cards` PK is `(user_id, card_id)`.
+- **Dynamic card creation:** users create cards, reward rules, and merchant mappings through the UI/API; these are stored in `cfg_*` tables, which are the runtime source of truth.
+- **Test cards live only in `tests/fixtures/`:** the 4 profiles (`SLICE`, `FLIPKART_AXIS`, synthetic `AURORA_TRAVEL`, `NOVA_CASHBACK`) with their edge cases are loaded by `pytest` under a throwaway test user. Never load them into the live app or `config/` by default, and never reference them by name in `src/`.
+
 ## Non-Negotiable Engineering Rules
-1. **Zero Card-Specific Branches in Code:** Never write `if card_id == "SLICE"` or `if merchant == "MYNTRA"` in `src/`. All billing windows, reward rates (`reward_rate_bps`), unit conversions, exclusions, and cap toggles (`is_capped`, `cap_amount_paise`, `cap_window_type`) MUST come from `config/` or `cfg_*` tables.
+1. **Zero Card-Specific Branches in Code:** Never write `if card_id == "SLICE"` or `if merchant == "MYNTRA"` in `src/`. All billing windows, reward rates (`reward_rate_bps`), unit conversions, exclusions, and cap toggles (`is_capped`, `cap_amount_paise`, `cap_window_type`) MUST come from the user's `cfg_*` rows (created via UI/API or imported from the `config/` schema).
 2. **Integer Minor Units Only (`paise`):** Store and compute all monetary values, fees, installments, caps, and rewards as `INT64` paise (`₹1.00 = 100 paise`). Never use `float` for money or reward math. Use integer basis points (`bps`, `1% = 100 bps`) for rates.
 3. **Strict Column Typing:** Never mix status strings (e.g., `"CB LIMIT REACHED"`) into numeric reward columns. Keep `capped_reward_paise` strictly numeric (`0` when capped/excluded) and record status in `cap_status` (`APPLIED`, `CAPPED`, `EXCLUDED`).
 4. **Canonical Dates & Cycle Keys:** Use ISO `YYYY-MM` for `billing_cycle` keys (never `mm-yyyy`, which breaks sorting) alongside explicit `cycle_start_date`, `cycle_end_date`, and `due_date`.
@@ -22,9 +28,9 @@ The core product is a config-driven, idempotent **Config -> Bronze -> Silver -> 
   - Start read API: `uvicorn cc_engine.api:app --reload`
 
 ## Mandatory Build Sequence (Do Not Skip Ahead)
-- **Phase 1 (Current):** `sql/` DDLs, `config/` YAML schemas (Slice, Flipkart Axis, plus 2 distinct synthetic cards), `bronze.py`, `silver.py`, `gold.py`, `dq.py`, `pipeline.py`, and full `pytest` suite. Do NOT create `web/` files until all Phase 1 tests pass.
-- **Phase 2:** FastAPI thin read/config layer (`api.py`) + API contract tests.
-- **Phase 3:** Responsive mobile-first PWA in `web/` consuming `api.py` (no business/reward/cycle math in frontend code).
+- **Phase 1 (Current):** `sql/` DDLs, empty `config/` YAML starter schemas, 4 test card profiles in `tests/fixtures/` (Slice, Flipkart Axis, 2 distinct synthetic cards), `bronze.py`, `silver.py`, `gold.py`, `dq.py`, `pipeline.py`, and full `pytest` suite. Do NOT create `web/` files until all Phase 1 tests pass.
+- **Phase 2:** FastAPI thin read/config layer (`api.py`): local user registration, card/rule/merchant-mapping CRUD, and Gold reads, all user-scoped, + API contract tests.
+- **Phase 3:** Responsive mobile-first PWA in `web/` consuming `api.py`: register-user and create-card flows from a blank slate (no business/reward/cycle math in frontend code).
 
 ## Session & Token Discipline
 - Before modifying architecture or adding dependencies, verify alignment with this file.

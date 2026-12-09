@@ -1,0 +1,125 @@
+# TEST FIXTURE ONLY. Never loaded by the live app (config/ stays empty). Used by pytest.
+# Tests register a throwaway user (e.g. user_id 'TEST_USER') and insert these cards under it.
+# Edge cases covered by these 4 profiles:
+#   SLICE          : calendar-month cycle (1st), fuel/wallet/rent EXCLUDED, FASHION cap 50000 paise per CYCLE
+#   FLIPKART_AXIS  : cycle 9th->8th crossing month/year ends, FLIPKART+MYNTRA SHARE one QUARTER cap (cap_group FK_5PCT),
+#                    cap-boundary partial (CAPPED with 0 < capped < raw), FOOD 4% separate bucket
+#   AURORA_TRAVEL  : synthetic, cycle 16th->15th, POINTS at 25 paise/unit, min_txn_paise gate, MONTH + YEAR caps
+#   NOVA_CASHBACK  : synthetic, cycle 25th->24th, CYCLE + QUARTER caps, zero EMI fee
+# Reward rules -> cfg_reward_rules. ILLUSTRATIVE test data, not issuer terms.
+# Resolution: per transaction, the active rule with the LOWEST priority whose match applies wins
+# (MERCHANT / CATEGORY by canonical value from merchant_map.yaml, else DEFAULT).
+# Rules sharing a cap_group share one cap bucket per card per cap window.
+# cap_window_type: NONE | CYCLE | MONTH | QUARTER | YEAR.  Caps/min amounts in paise, rates in bps.
+# Excluded rules: is_excluded true, reward_rate_bps 0 -> cap_status EXCLUDED, reward 0.
+rules:
+  # ---------------- SLICE: flat rate, one per-CYCLE capped merchant bucket ----------------
+  - {rule_id: SLICE.EXCL_FUEL,    card_id: SLICE, rule_name: Fuel excluded,    match_type: CATEGORY, match_value: FUEL,    priority: 10, reward_rate_bps: 0, is_excluded: true}
+  - {rule_id: SLICE.EXCL_WALLET,  card_id: SLICE, rule_name: Wallet excluded,  match_type: CATEGORY, match_value: WALLET,  priority: 10, reward_rate_bps: 0, is_excluded: true}
+  - {rule_id: SLICE.EXCL_RENT,    card_id: SLICE, rule_name: Rent excluded,    match_type: CATEGORY, match_value: RENT,    priority: 10, reward_rate_bps: 0, is_excluded: true}
+  - rule_id: SLICE.FASHION_ONLINE
+    card_id: SLICE
+    rule_name: Online fashion boosted
+    match_type: CATEGORY
+    match_value: FASHION
+    priority: 20
+    reward_rate_bps: 500
+    is_capped: true
+    cap_amount_paise: 50000       # INR 500 per cycle
+    cap_window_type: CYCLE
+    cap_group: SLICE_FASHION
+  - {rule_id: SLICE.DEFAULT, card_id: SLICE, rule_name: Base cashback, match_type: DEFAULT, priority: 100, reward_rate_bps: 200}
+
+  # ---------------- FLIPKART_AXIS: tiered, QUARTER caps ----------------
+  - {rule_id: FLIPKART_AXIS.EXCL_FUEL,   card_id: FLIPKART_AXIS, rule_name: Fuel excluded,   match_type: CATEGORY, match_value: FUEL,   priority: 10, reward_rate_bps: 0, is_excluded: true}
+  - {rule_id: FLIPKART_AXIS.EXCL_WALLET, card_id: FLIPKART_AXIS, rule_name: Wallet excluded, match_type: CATEGORY, match_value: WALLET, priority: 10, reward_rate_bps: 0, is_excluded: true}
+  - {rule_id: FLIPKART_AXIS.EXCL_RENT,   card_id: FLIPKART_AXIS, rule_name: Rent excluded,   match_type: CATEGORY, match_value: RENT,   priority: 10, reward_rate_bps: 0, is_excluded: true}
+  - rule_id: FLIPKART_AXIS.FLIPKART
+    card_id: FLIPKART_AXIS
+    rule_name: Flipkart 5%
+    match_type: MERCHANT
+    match_value: FLIPKART
+    priority: 20
+    reward_rate_bps: 500
+    is_capped: true
+    cap_amount_paise: 400000      # INR 4,000 per quarter
+    cap_window_type: QUARTER
+    cap_group: FK_5PCT
+  - rule_id: FLIPKART_AXIS.MYNTRA
+    card_id: FLIPKART_AXIS
+    rule_name: Myntra 5% (shares Flipkart cap)
+    match_type: MERCHANT
+    match_value: MYNTRA
+    priority: 20
+    reward_rate_bps: 500
+    is_capped: true
+    cap_amount_paise: 400000
+    cap_window_type: QUARTER
+    cap_group: FK_5PCT
+  - rule_id: FLIPKART_AXIS.PARTNER_FOOD
+    card_id: FLIPKART_AXIS
+    rule_name: Preferred partner food 4%
+    match_type: CATEGORY
+    match_value: FOOD
+    priority: 30
+    reward_rate_bps: 400
+    is_capped: true
+    cap_amount_paise: 400000
+    cap_window_type: QUARTER
+    cap_group: FK_4PCT
+  - {rule_id: FLIPKART_AXIS.DEFAULT, card_id: FLIPKART_AXIS, rule_name: Base cashback, match_type: DEFAULT, priority: 100, reward_rate_bps: 150}
+
+  # ---------------- AURORA_TRAVEL (synthetic): MONTH and YEAR caps, min txn ----------------
+  - {rule_id: AURORA_TRAVEL.EXCL_FUEL, card_id: AURORA_TRAVEL, rule_name: Fuel excluded, match_type: CATEGORY, match_value: FUEL, priority: 10, reward_rate_bps: 0, is_excluded: true}
+  - {rule_id: AURORA_TRAVEL.EXCL_RENT, card_id: AURORA_TRAVEL, rule_name: Rent excluded, match_type: CATEGORY, match_value: RENT, priority: 10, reward_rate_bps: 0, is_excluded: true}
+  - rule_id: AURORA_TRAVEL.TRAVEL
+    card_id: AURORA_TRAVEL
+    rule_name: Travel 6% (monthly cap)
+    match_type: CATEGORY
+    match_value: TRAVEL
+    priority: 20
+    reward_rate_bps: 600
+    min_txn_paise: 50000          # only txns >= INR 500
+    is_capped: true
+    cap_amount_paise: 300000      # INR 3,000 value per calendar month
+    cap_window_type: MONTH
+    cap_group: AURORA_TRAVEL_MONTHLY
+  - rule_id: AURORA_TRAVEL.DINING
+    card_id: AURORA_TRAVEL
+    rule_name: Dining 3% (yearly cap)
+    match_type: CATEGORY
+    match_value: FOOD
+    priority: 30
+    reward_rate_bps: 300
+    is_capped: true
+    cap_amount_paise: 2400000     # INR 24,000 value per calendar year
+    cap_window_type: YEAR
+    cap_group: AURORA_DINING_YEARLY
+  - {rule_id: AURORA_TRAVEL.DEFAULT, card_id: AURORA_TRAVEL, rule_name: Base points, match_type: DEFAULT, priority: 100, reward_rate_bps: 100}
+
+  # ---------------- NOVA_CASHBACK (synthetic): CYCLE and QUARTER caps, no cap on base ----------------
+  - {rule_id: NOVA_CASHBACK.EXCL_WALLET, card_id: NOVA_CASHBACK, rule_name: Wallet excluded, match_type: CATEGORY, match_value: WALLET, priority: 10, reward_rate_bps: 0, is_excluded: true}
+  - {rule_id: NOVA_CASHBACK.EXCL_UTIL,   card_id: NOVA_CASHBACK, rule_name: Utilities excluded, match_type: CATEGORY, match_value: UTILITIES, priority: 10, reward_rate_bps: 0, is_excluded: true}
+  - rule_id: NOVA_CASHBACK.GROCERY
+    card_id: NOVA_CASHBACK
+    rule_name: Grocery 5% (cycle cap)
+    match_type: CATEGORY
+    match_value: GROCERY
+    priority: 20
+    reward_rate_bps: 500
+    is_capped: true
+    cap_amount_paise: 20000       # INR 200 per cycle
+    cap_window_type: CYCLE
+    cap_group: NOVA_GROCERY
+  - rule_id: NOVA_CASHBACK.ENTERTAINMENT
+    card_id: NOVA_CASHBACK
+    rule_name: Entertainment 2.5% (quarter cap)
+    match_type: CATEGORY
+    match_value: ENTERTAINMENT
+    priority: 30
+    reward_rate_bps: 250
+    is_capped: true
+    cap_amount_paise: 100000      # INR 1,000 per quarter
+    cap_window_type: QUARTER
+    cap_group: NOVA_ENTERTAINMENT
+  - {rule_id: NOVA_CASHBACK.DEFAULT, card_id: NOVA_CASHBACK, rule_name: Base cashback, match_type: DEFAULT, priority: 100, reward_rate_bps: 100}

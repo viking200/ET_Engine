@@ -1,25 +1,3 @@
-# Merchant normalization -> cfg_merchant_map. Card-agnostic.
-# Raw merchant text is trimmed + upper-cased, then matched by match_kind (EXACT | PREFIX | CONTAINS).
-# Lowest priority wins. Unmatched merchants fall back to canonical = raw, category = OTHER (see dq.py).
-# Categories: FASHION, SHOPPING, FOOD, TRAVEL, FUEL, GROCERY, UTILITIES, WALLET, RENT, ENTERTAINMENT, OTHER
-merchant_map:
-  - {map_id: M001, match_kind: PREFIX,   merchant_pattern: FLIPKART,   canonical_merchant: FLIPKART,   category: SHOPPING,      priority: 10}
-  - {map_id: M002, match_kind: PREFIX,   merchant_pattern: MYNTRA,     canonical_merchant: MYNTRA,     category: FASHION,       priority: 10}
-  - {map_id: M003, match_kind: CONTAINS, merchant_pattern: AMAZON,     canonical_merchant: AMAZON,     category: SHOPPING,      priority: 10}
-  - {map_id: M004, match_kind: PREFIX,   merchant_pattern: AJIO,       canonical_merchant: AJIO,       category: FASHION,       priority: 10}
-  - {map_id: M005, match_kind: CONTAINS, merchant_pattern: SWIGGY,     canonical_merchant: SWIGGY,     category: FOOD,          priority: 10}
-  - {map_id: M006, match_kind: CONTAINS, merchant_pattern: ZOMATO,     canonical_merchant: ZOMATO,     category: FOOD,          priority: 10}
-  - {map_id: M007, match_kind: CONTAINS, merchant_pattern: UBER,       canonical_merchant: UBER,       category: TRAVEL,        priority: 10}
-  - {map_id: M008, match_kind: CONTAINS, merchant_pattern: MAKEMYTRIP, canonical_merchant: MAKEMYTRIP, category: TRAVEL,        priority: 10}
-  - {map_id: M009, match_kind: CONTAINS, merchant_pattern: IRCTC,      canonical_merchant: IRCTC,      category: TRAVEL,        priority: 10}
-  - {map_id: M010, match_kind: CONTAINS, merchant_pattern: INDIGO,     canonical_merchant: INDIGO,     category: TRAVEL,        priority: 10}
-  - {map_id: M011, match_kind: CONTAINS, merchant_pattern: BIGBASKET,  canonical_merchant: BIGBASKET,  category: GROCERY,       priority: 10}
-  - {map_id: M012, match_kind: CONTAINS, merchant_pattern: BLINKIT,    canonical_merchant: BLINKIT,    category: GROCERY,       priority: 10}
-  - {map_id: M013, match_kind: CONTAINS, merchant_pattern: PETROL,     canonical_merchant: FUEL_STATION, category: FUEL,        priority: 20}
-  - {map_id: M014, match_kind: CONTAINS, merchant_pattern: HPCL,       canonical_merchant: HPCL,       category: FUEL,          priority: 10}
-  - {map_id: M015, match_kind: CONTAINS, merchant_pattern: PAYTM WALLET, canonical_merchant: PAYTM_WALLET, category: WALLET,    priority: 5}
-  - {map_id: M016, match_kind: CONTAINS, merchant_pattern: PHONEPE WALLET, canonical_merchant: PHONEPE_WALLET, category: WALLET, priority: 5}
-  - {map_id: M017, match_kind: CONTAINS, merchant_pattern: RENT,       canonical_merchant: RENT_PAYMENT, category: RENT,        priority: 20}
-  - {map_id: M018, match_kind: CONTAINS, merchant_pattern: ELECTRICITY, canonical_merchant: ELECTRICITY, category: UTILITIES,   priority: 10}
-  - {map_id: M019, match_kind: CONTAINS, merchant_pattern: NETFLIX,    canonical_merchant: NETFLIX,    category: ENTERTAINMENT, priority: 10}
-  - {map_id: M020, match_kind: CONTAINS, merchant_pattern: BOOKMYSHOW, canonical_merchant: BOOKMYSHOW, category: ENTERTAINMENT, priority: 10}
+# Starter file: EMPTY on purpose. Merchant mappings are created per user at runtime via the UI/API
+# (stored in cfg_merchant_map). Entry shape: see tests/fixtures/merchant_map.yaml.
+mappings: []
