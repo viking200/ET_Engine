@@ -2,39 +2,56 @@
 
 ## Status
 Phase 1 in progress. Done: DDLs (user-scoped), empty `config/` starters, 4 test card profiles in `tests/fixtures/`,
-`src/cc_engine/models.py`, `src/cc_engine/config_loader.py`. Not started: bronze.py, silver.py, gold.py, dq.py, pipeline.py.
+`models.py`, `config_loader.py`, **`control.py`, `parsing.py`, `bronze.py`, `silver.py`**.
+Not started: `gold.py`, `dq.py`, `pipeline.py`. **Paused before gold.py for review.**
 
 ## Tests
-0 pytest tests written yet (test files are stubs). models/config_loader were smoke-checked with ad-hoc scripts
-(outside the repo): blank-slate load, fixture load under 2 users with no DB collision, DB round-trip,
-and 11 rejection cases (float/bool/str money, bad caps, foreign-user entry, unknown card, dup ids, pooled-cap conflict).
+`pytest -v` -> **119 passed** (Python 3.13, duckdb 2.0.1, pydantic 2.14, pytest 9.2; deps installed in a local
+`.venv`, gitignored: `python -m venv .venv; .\.venv\Scripts\python -m pip install -e .`).
+- `test_cycle_mapper.py` (58): fixtures loaded with `strict_labels=True` + every header claim asserted; 15 hand-checked
+  boundary dates over the 4 cards (leap day, Feb 28/29 due dates, 9th->8th across year end, last-day/start-day
+  flips); exhaustive property test for start days 1..28 over 2023-2025 (contiguous, no gap/overlap, ISO key sorts);
+  invalid start days; due-day bounds 0/60; key arithmetic; DB integration incl. posted_date anchor + gap cycles.
+- `test_bronze.py` (38): amount/date parsers, verbatim raw landing, same-file no-op, overlap `rows_duplicate`,
+  identical-rows-in-one-file, 12 quarantine reason codes, bad header writes nothing, user scoping, run ownership.
+- `test_silver.py` (8): dedup + byte-identical rebuild, user scoping, merchant/MCC resolution + priority tie-break,
+  UNKNOWN_CARD reject re-admitted after config change, refund linking, OPEN->BILLED->PARTIAL->CLEARED walk with
+  `is_settled`, refresh == rebuild, refund credit FIFO.
+- `test_refunds_and_emi.py` (15): EMI invariants, independent Decimal cross-check, processing fee, DB schedule.
+- `test_rewards_and_caps.py`, `test_pipeline_idempotency.py`: still stubs (gold / pipeline).
 
 ## Schema / API changes this step
-- `models.py`: strict-int paise/bps types (floats, bools, numeric strings rejected); `*Spec` models mirror YAML
-  entries (a `user_id` key in a file is rejected); `Card`/`RewardRule`/`MerchantMapping` add `user_id` via `.bind()`;
-  `UserConfig` refuses mixed-user bundles, duplicate ids, rules for unknown cards, conflicting pooled-cap definitions
-  (same `(card_id, cap_group)` must share amount+window), duplicate active rules.
-- `config_loader.py`: `load_user_config(user_id, config_dir, strict_labels=False)`, `lint_config`, `init_schema`,
-  `register_user`, `save_config` (insert-only, atomic, user-scoped), `read_config`. YAML duplicate keys are rejected.
-- DuckDB limitation found: deletes earlier in the same transaction are invisible to FK checks, so no atomic
-  "replace" in `save_config`; updates/deletes are deferred to the Phase 2 CRUD API.
+- `cfg_merchant_map.mcc_code` (nullable, 4 digits) + `MerchantMappingSpec.mcc_code` (quoted string in YAML; a bare
+  number is rejected). Fixture mappings now carry MCCs (M017 has none on purpose).
+- Bronze: `bronze_transactions.txn_ref_raw` (source system's own reference); new `bronze_ingestion_runs`
+  (per file attempt: LOADED | SKIPPED_DUPLICATE_FILE, rows_read/loaded/quarantined/duplicate) and
+  `bronze_quarantine` (raw JSON record, reason_code, reason_detail).
+- Silver: `silver_transactions.merchant_canonical` renamed **`merchant_key`**; added `mcc_code`, `merchant_map_id`,
+  `source_txn_ref`, `is_settled`. New `silver_cycle_status` and `silver_rejects`.
+- CSV input contract: required `card_id, txn_date, amount, txn_type`; optional `posted_date, merchant, description,
+  txn_ref, ref_txn_id, is_emi_converted, emi_tenure_months`. Unknown/duplicate header -> whole file rejected.
+- New modules: `control.py` (start/finish/require run, config hash), `parsing.py` (shared float-free parsers).
 
-## Fixture label audit (tests/fixtures) - findings
-Verified against config (all OK): cycle start days 1/9/16/25; SLICE excludes FUEL/WALLET/RENT; SLICE FASHION cap
-50000 paise per CYCLE; FLIPKART + MYNTRA pooled in `FK_5PCT` (same amount + QUARTER) while FOOD is a separate bucket
-`FK_4PCT`; AURORA TRAVEL min gate 50000 + MONTH cap, DINING YEAR cap; AURORA POINTS at 25 paise/unit; NOVA CYCLE +
-QUARTER caps, zero EMI fee; each card has exactly one DEFAULT rule.
-Stale labels found and fixed:
-1. SLICE section header said "per-CYCLE capped merchant bucket" - rule is a CATEGORY (FASHION) rule, not merchant.
-2. `SLICE.FASHION_ONLINE` / "Online fashion boosted" - rule matches the whole FASHION category, nothing is
-   online-specific. Renamed to `SLICE.FASHION` / "Fashion boosted".
-3. `FLIPKART_AXIS.PARTNER_FOOD` / "Preferred partner food 4%" - rule matches the whole FOOD category, not a
-   partner list. Renamed to `FLIPKART_AXIS.FOOD` / "Food 4%".
-Automated lint (`LABEL_RATE/WINDOW/EXCLUDED/SHARED_CAP`) now guards rule_name vs rate/window/exclusion/pooling.
-Header comments are not machine-readable; tests should assert the header claims (see test plan below).
-Note: the "cap-boundary partial (CAPPED with 0 < capped < raw)" header item is a transaction scenario for tests,
-not something encoded in the config.
+## Decisions to review
+1. **row_hash** = sha256(user_id + normalized business columns + occurrence no. of that tuple in its file).
+   `description` is excluded (free text varies between exports). Two identical coffees in one file stay two rows.
+2. **Bronze vs silver checks**: bronze quarantines only structural problems; referential ones (unknown card, EMI
+   tenure not offered, refund ref unresolved/ambiguous, principal < tenure) go to `silver_rejects`, rebuilt every
+   run, so a later config change re-admits rows without re-ingesting.
+3. **Cycle anchor** = `COALESCE(posted_date, txn_date)` (statements are cut on posting).
+4. **EMI**: principal never hits its purchase cycle; installment k bills in purchase cycle + (k-1); full processing
+   fee (`max(round_half_up(P*bps/1e4), min)`) on installment 1; reducing balance with exact `Fraction` math, EMI and
+   interest rounded half-up to paise, last installment absorbs rounding. Refunds link via `ref_txn_id` ->
+   purchase `txn_ref` on the same card.
+5. **Cycle status** (SQL, `as_of` explicit; default today): due = max(0, non-EMI purchases + fees + installments -
+   refunds); credit pool (payments + refund-heavy surplus, posted <= as_of) applied oldest cycle first.
+   `is_settled`: PAYMENT once posted; EMI purchase when its last installment's cycle is CLEARED; else own cycle CLEARED.
+6. **Rebuild & DuckDB FK limitation**: a child+parent delete in one transaction fails, so `build_silver` clears in
+   tiers (gold_* + emi/status, then transactions/rejects, then cycles+inserts atomically). A crash mid-way leaves
+   that user's silver empty (derived data), never inconsistent. Silver therefore also clears that user's gold rows.
 
 ## Next task
-`silver.py` cycle mapper (`cycle_start_day` -> `billing_cycle`/dates/due_date) + `tests/test_cycle_mapper.py`,
-then rewards/caps. Add a pytest that loads fixtures with `strict_labels=True` and asserts the header claims.
+`gold.py`: reward rule resolution (lowest priority match on merchant_key/category, DEFAULT fallback), min_txn gate,
+pooled caps per (card, cap_group, window key) with CAPPED partials, POINTS conversion, refund REVERSALs,
+`gold_cycle_summary` (opening/closing chain from silver cycles + EMI installments) kept apart from
+`gold_reward_ledger`; settlement_status synced from `silver_transactions.is_settled`. Then `dq.py`, `pipeline.py`.

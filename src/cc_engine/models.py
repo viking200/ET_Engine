@@ -140,6 +140,8 @@ class MerchantMappingSpec(_Base):
     merchant_pattern: MatchKey
     canonical_merchant: MatchKey
     category: MatchKey
+    # ISO 18245 merchant category code; quote it in YAML ("5411") - a bare number is rejected, not coerced.
+    mcc_code: Annotated[str, StringConstraints(pattern=r"^[0-9]{4}$")] | None = None
     priority: Annotated[int, Field(strict=True, ge=0)]  # lower wins
     is_active: bool = True
 

@@ -246,9 +246,9 @@ def save_config(con: duckdb.DuckDBPyConnection, cfg: UserConfig) -> None:
         for m in cfg.mappings:
             con.execute(
                 "INSERT INTO cfg_merchant_map (user_id, map_id, match_kind, merchant_pattern, canonical_merchant,"
-                " category, priority, is_active) VALUES (?,?,?,?,?,?,?,?)",
+                " category, mcc_code, priority, is_active) VALUES (?,?,?,?,?,?,?,?,?)",
                 [uid, m.map_id, m.match_kind, m.merchant_pattern, m.canonical_merchant, m.category,
-                 m.priority, m.is_active])
+                 m.mcc_code, m.priority, m.is_active])
         con.commit()
     except Exception:
         con.rollback()

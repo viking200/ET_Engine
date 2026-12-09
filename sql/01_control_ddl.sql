@@ -69,6 +69,7 @@ CREATE TABLE IF NOT EXISTS cfg_merchant_map (
     merchant_pattern    VARCHAR  NOT NULL,              -- compared against upper-cased, trimmed raw merchant
     canonical_merchant  VARCHAR  NOT NULL,
     category            VARCHAR  NOT NULL,
+    mcc_code            VARCHAR  CHECK (mcc_code IS NULL OR regexp_full_match(mcc_code, '[0-9]{4}')),  -- ISO 18245 MCC
     priority            INTEGER  NOT NULL CHECK (priority >= 0),  -- lower value wins
     is_active           BOOLEAN  NOT NULL DEFAULT TRUE,
     PRIMARY KEY (user_id, map_id)

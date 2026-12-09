@@ -8,26 +8,27 @@
 #   NOVA_CASHBACK  : synthetic, cycle 25th->24th, CYCLE + QUARTER caps, zero EMI fee
 # Merchant normalization -> cfg_merchant_map. Card-agnostic.
 # Raw merchant text is trimmed + upper-cased, then matched by match_kind (EXACT | PREFIX | CONTAINS).
-# Lowest priority wins. Unmatched merchants fall back to canonical = raw, category = OTHER (see dq.py).
+# Lowest priority wins. Unmatched merchants fall back to merchant_key = normalized raw, category = OTHER,
+# mcc_code = NULL (see silver.py). mcc_code is an optional quoted 4-digit ISO 18245 code (M017 has none on purpose).
 # Categories: FASHION, SHOPPING, FOOD, TRAVEL, FUEL, GROCERY, UTILITIES, WALLET, RENT, ENTERTAINMENT, OTHER
 mappings:
-  - {map_id: M001, match_kind: PREFIX,   merchant_pattern: FLIPKART,   canonical_merchant: FLIPKART,   category: SHOPPING,      priority: 10}
-  - {map_id: M002, match_kind: PREFIX,   merchant_pattern: MYNTRA,     canonical_merchant: MYNTRA,     category: FASHION,       priority: 10}
-  - {map_id: M003, match_kind: CONTAINS, merchant_pattern: AMAZON,     canonical_merchant: AMAZON,     category: SHOPPING,      priority: 10}
-  - {map_id: M004, match_kind: PREFIX,   merchant_pattern: AJIO,       canonical_merchant: AJIO,       category: FASHION,       priority: 10}
-  - {map_id: M005, match_kind: CONTAINS, merchant_pattern: SWIGGY,     canonical_merchant: SWIGGY,     category: FOOD,          priority: 10}
-  - {map_id: M006, match_kind: CONTAINS, merchant_pattern: ZOMATO,     canonical_merchant: ZOMATO,     category: FOOD,          priority: 10}
-  - {map_id: M007, match_kind: CONTAINS, merchant_pattern: UBER,       canonical_merchant: UBER,       category: TRAVEL,        priority: 10}
-  - {map_id: M008, match_kind: CONTAINS, merchant_pattern: MAKEMYTRIP, canonical_merchant: MAKEMYTRIP, category: TRAVEL,        priority: 10}
-  - {map_id: M009, match_kind: CONTAINS, merchant_pattern: IRCTC,      canonical_merchant: IRCTC,      category: TRAVEL,        priority: 10}
-  - {map_id: M010, match_kind: CONTAINS, merchant_pattern: INDIGO,     canonical_merchant: INDIGO,     category: TRAVEL,        priority: 10}
-  - {map_id: M011, match_kind: CONTAINS, merchant_pattern: BIGBASKET,  canonical_merchant: BIGBASKET,  category: GROCERY,       priority: 10}
-  - {map_id: M012, match_kind: CONTAINS, merchant_pattern: BLINKIT,    canonical_merchant: BLINKIT,    category: GROCERY,       priority: 10}
-  - {map_id: M013, match_kind: CONTAINS, merchant_pattern: PETROL,     canonical_merchant: FUEL_STATION, category: FUEL,        priority: 20}
-  - {map_id: M014, match_kind: CONTAINS, merchant_pattern: HPCL,       canonical_merchant: HPCL,       category: FUEL,          priority: 10}
-  - {map_id: M015, match_kind: CONTAINS, merchant_pattern: PAYTM WALLET, canonical_merchant: PAYTM_WALLET, category: WALLET,    priority: 5}
-  - {map_id: M016, match_kind: CONTAINS, merchant_pattern: PHONEPE WALLET, canonical_merchant: PHONEPE_WALLET, category: WALLET, priority: 5}
+  - {map_id: M001, match_kind: PREFIX,   merchant_pattern: FLIPKART,   canonical_merchant: FLIPKART,   category: SHOPPING,      mcc_code: "5399", priority: 10}
+  - {map_id: M002, match_kind: PREFIX,   merchant_pattern: MYNTRA,     canonical_merchant: MYNTRA,     category: FASHION,       mcc_code: "5651", priority: 10}
+  - {map_id: M003, match_kind: CONTAINS, merchant_pattern: AMAZON,     canonical_merchant: AMAZON,     category: SHOPPING,      mcc_code: "5399", priority: 10}
+  - {map_id: M004, match_kind: PREFIX,   merchant_pattern: AJIO,       canonical_merchant: AJIO,       category: FASHION,       mcc_code: "5651", priority: 10}
+  - {map_id: M005, match_kind: CONTAINS, merchant_pattern: SWIGGY,     canonical_merchant: SWIGGY,     category: FOOD,          mcc_code: "5814", priority: 10}
+  - {map_id: M006, match_kind: CONTAINS, merchant_pattern: ZOMATO,     canonical_merchant: ZOMATO,     category: FOOD,          mcc_code: "5812", priority: 10}
+  - {map_id: M007, match_kind: CONTAINS, merchant_pattern: UBER,       canonical_merchant: UBER,       category: TRAVEL,        mcc_code: "4121", priority: 10}
+  - {map_id: M008, match_kind: CONTAINS, merchant_pattern: MAKEMYTRIP, canonical_merchant: MAKEMYTRIP, category: TRAVEL,        mcc_code: "4722", priority: 10}
+  - {map_id: M009, match_kind: CONTAINS, merchant_pattern: IRCTC,      canonical_merchant: IRCTC,      category: TRAVEL,        mcc_code: "4112", priority: 10}
+  - {map_id: M010, match_kind: CONTAINS, merchant_pattern: INDIGO,     canonical_merchant: INDIGO,     category: TRAVEL,        mcc_code: "4511", priority: 10}
+  - {map_id: M011, match_kind: CONTAINS, merchant_pattern: BIGBASKET,  canonical_merchant: BIGBASKET,  category: GROCERY,       mcc_code: "5411", priority: 10}
+  - {map_id: M012, match_kind: CONTAINS, merchant_pattern: BLINKIT,    canonical_merchant: BLINKIT,    category: GROCERY,       mcc_code: "5411", priority: 10}
+  - {map_id: M013, match_kind: CONTAINS, merchant_pattern: PETROL,     canonical_merchant: FUEL_STATION, category: FUEL,        mcc_code: "5541", priority: 20}
+  - {map_id: M014, match_kind: CONTAINS, merchant_pattern: HPCL,       canonical_merchant: HPCL,       category: FUEL,          mcc_code: "5541", priority: 10}
+  - {map_id: M015, match_kind: CONTAINS, merchant_pattern: PAYTM WALLET, canonical_merchant: PAYTM_WALLET, category: WALLET,    mcc_code: "6540", priority: 5}
+  - {map_id: M016, match_kind: CONTAINS, merchant_pattern: PHONEPE WALLET, canonical_merchant: PHONEPE_WALLET, category: WALLET, mcc_code: "6540", priority: 5}
   - {map_id: M017, match_kind: CONTAINS, merchant_pattern: RENT,       canonical_merchant: RENT_PAYMENT, category: RENT,        priority: 20}
-  - {map_id: M018, match_kind: CONTAINS, merchant_pattern: ELECTRICITY, canonical_merchant: ELECTRICITY, category: UTILITIES,   priority: 10}
-  - {map_id: M019, match_kind: CONTAINS, merchant_pattern: NETFLIX,    canonical_merchant: NETFLIX,    category: ENTERTAINMENT, priority: 10}
-  - {map_id: M020, match_kind: CONTAINS, merchant_pattern: BOOKMYSHOW, canonical_merchant: BOOKMYSHOW, category: ENTERTAINMENT, priority: 10}
+  - {map_id: M018, match_kind: CONTAINS, merchant_pattern: ELECTRICITY, canonical_merchant: ELECTRICITY, category: UTILITIES,   mcc_code: "4900", priority: 10}
+  - {map_id: M019, match_kind: CONTAINS, merchant_pattern: NETFLIX,    canonical_merchant: NETFLIX,    category: ENTERTAINMENT, mcc_code: "4899", priority: 10}
+  - {map_id: M020, match_kind: CONTAINS, merchant_pattern: BOOKMYSHOW, canonical_merchant: BOOKMYSHOW, category: ENTERTAINMENT, mcc_code: "7832", priority: 10}

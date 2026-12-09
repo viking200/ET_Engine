@@ -1,1 +1,278 @@
-"""Bronze layer: raw ingestion (stub)."""
+"""Bronze layer: append-only landing of transaction CSV files, scoped per user.
+
+Input file contract (CSV, UTF-8, header row required, header names case-insensitive):
+    required : card_id, txn_date, amount, txn_type
+    optional : posted_date, merchant, description, txn_ref, ref_txn_id, is_emi_converted, emi_tenure_months
+Unknown header columns are an error for the whole file (nothing is silently dropped).
+
+Guarantees
+  * Append-only: bronze never updates or deletes. Raw strings are stored verbatim.
+  * File-level idempotency: (user_id, sha256(file bytes)) is recorded in ctl_file_ingest. Re-ingesting the
+    same bytes writes nothing but a SKIPPED_DUPLICATE_FILE row in bronze_ingestion_runs.
+  * Row-level idempotency: ``row_hash`` = sha256 of user_id + normalized business columns + the occurrence
+    number of that exact tuple within its file. Overlapping exports therefore produce identical hashes
+    (silver keeps one), while two genuinely identical purchases in one file stay two rows.
+  * Structurally malformed rows go to bronze_quarantine with a reason code and are counted; they never
+    enter bronze_transactions. Referential checks (does the card exist?) belong to silver, so that a later
+    config change can re-admit rows without re-ingesting.
+
+No card-, merchant- or category-specific logic lives here.
+"""
+
+from __future__ import annotations
+
+import csv
+import hashlib
+import io
+import json
+from collections import Counter
+from dataclasses import dataclass
+from datetime import date
+from pathlib import Path
+
+import duckdb
+
+from . import parsing as p
+from .control import require_run, utc_now
+
+REQUIRED_COLUMNS = ("card_id", "txn_date", "amount", "txn_type")
+OPTIONAL_COLUMNS = ("posted_date", "merchant", "description", "txn_ref", "ref_txn_id",
+                    "is_emi_converted", "emi_tenure_months")
+ALL_COLUMNS = REQUIRED_COLUMNS + OPTIONAL_COLUMNS
+
+# CSV column -> bronze_transactions column
+RAW_COLUMNS = {
+    "card_id": "card_id_raw",
+    "txn_date": "txn_date_raw",
+    "posted_date": "posted_date_raw",
+    "merchant": "merchant_raw",
+    "description": "description_raw",
+    "amount": "amount_raw",
+    "txn_type": "txn_type_raw",
+    "txn_ref": "txn_ref_raw",
+    "ref_txn_id": "ref_txn_id_raw",
+    "is_emi_converted": "is_emi_converted_raw",
+    "emi_tenure_months": "emi_tenure_months_raw",
+}
+
+
+class BronzeFileError(Exception):
+    """The file as a whole cannot be landed (bad header, not UTF-8, ...). Nothing is written."""
+
+
+@dataclass(frozen=True)
+class ParsedRow:
+    """Typed view of one raw record. Produced by ``parse_record``; reused by silver."""
+
+    card_id: str
+    txn_date: date
+    posted_date: date | None
+    merchant_norm: str
+    amount_paise: int
+    txn_type: str
+    txn_ref: str | None
+    ref_txn_id: str | None
+    is_emi_converted: bool
+    emi_tenure_months: int | None
+
+    def business_key(self) -> list[str]:
+        """Normalized business columns that define row identity (description is free text: excluded)."""
+        return [
+            self.card_id,
+            self.txn_date.isoformat(),
+            self.posted_date.isoformat() if self.posted_date else "",
+            self.merchant_norm,
+            str(self.amount_paise),
+            self.txn_type,
+            self.txn_ref or "",
+            self.ref_txn_id or "",
+            "1" if self.is_emi_converted else "0",
+            str(self.emi_tenure_months or ""),
+        ]
+
+
+@dataclass(frozen=True)
+class RowIssue:
+    code: str
+    message: str
+
+
+@dataclass(frozen=True)
+class IngestResult:
+    ingestion_id: str
+    file_hash: str
+    source_file: str
+    status: str  # LOADED | SKIPPED_DUPLICATE_FILE
+    rows_read: int
+    rows_loaded: int
+    rows_quarantined: int
+    rows_duplicate: int
+
+
+# --- record validation -------------------------------------------------------------------------
+def parse_record(rec: dict[str, str | None]) -> tuple[ParsedRow | None, list[RowIssue]]:
+    """Type one raw record. Returns (row, []) when valid, else (None, every issue found)."""
+    issues: list[RowIssue] = []
+
+    def attempt(fn, *args):
+        try:
+            return fn(*args)
+        except p.ParseError as exc:
+            issues.append(RowIssue(exc.code, str(exc)))
+            return None
+
+    for col in REQUIRED_COLUMNS:
+        if p.clean(rec.get(col)) == "":
+            issues.append(RowIssue("MISSING_REQUIRED", f"required field {col!r} is blank"))
+    if issues:
+        return None, issues
+
+    card_id = p.clean(rec.get("card_id"))
+    txn_date = attempt(p.parse_date, rec.get("txn_date"), "txn_date")
+    posted_date = attempt(p.parse_optional_date, rec.get("posted_date"), "posted_date")
+    amount = attempt(p.parse_amount_paise, rec.get("amount"), "amount")
+    txn_type = attempt(p.parse_txn_type, rec.get("txn_type"))
+    is_emi = attempt(p.parse_bool, rec.get("is_emi_converted"), "is_emi_converted")
+    tenure = attempt(p.parse_optional_positive_int, rec.get("emi_tenure_months"), "emi_tenure_months")
+    txn_ref = p.clean(rec.get("txn_ref")) or None
+    ref_txn_id = p.clean(rec.get("ref_txn_id")) or None
+
+    if txn_date and posted_date and posted_date < txn_date:
+        issues.append(RowIssue("BAD_DATE", f"posted_date {posted_date} is before txn_date {txn_date}"))
+    if is_emi:
+        if txn_type is not None and txn_type != "PURCHASE":
+            issues.append(RowIssue("BAD_EMI", f"is_emi_converted is only valid on PURCHASE, not {txn_type}"))
+        if tenure is None and not any(i.code == "BAD_EMI" for i in issues):
+            issues.append(RowIssue("BAD_EMI", "is_emi_converted requires emi_tenure_months"))
+    elif is_emi is False and tenure is not None:
+        issues.append(RowIssue("BAD_EMI", "emi_tenure_months given but is_emi_converted is false"))
+    if txn_type == "REFUND" and ref_txn_id is None:
+        issues.append(RowIssue("REFUND_WITHOUT_REF", "REFUND requires ref_txn_id (txn_ref of the original purchase)"))
+    if txn_type is not None and txn_type != "REFUND" and ref_txn_id is not None:
+        issues.append(RowIssue("UNEXPECTED_REF", f"ref_txn_id is only valid on REFUND, not {txn_type}"))
+
+    if issues:
+        return None, issues
+    return ParsedRow(card_id, txn_date, posted_date, p.normalize_text(rec.get("merchant")), amount, txn_type,
+                     txn_ref, ref_txn_id, bool(is_emi), tenure), []
+
+
+def compute_row_hash(user_id: str, row: ParsedRow, occurrence: int) -> str:
+    payload = json.dumps([user_id, *row.business_key(), occurrence], separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def file_sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+# --- file reading ------------------------------------------------------------------------------
+def _read_csv(data: bytes, source: str) -> tuple[list[str], list[list[str]]]:
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise BronzeFileError(f"{source}: not valid UTF-8 ({exc})") from exc
+    rows = [r for r in csv.reader(io.StringIO(text, newline="")) if any(f.strip() for f in r)]
+    if not rows:
+        raise BronzeFileError(f"{source}: empty file (a header row is required)")
+    header = [h.strip().lower() for h in rows[0]]
+    dupes = sorted(h for h, n in Counter(header).items() if n > 1)
+    unknown = sorted(set(header) - set(ALL_COLUMNS))
+    missing = [c for c in REQUIRED_COLUMNS if c not in header]
+    problems = []
+    if dupes:
+        problems.append(f"duplicate columns {dupes}")
+    if unknown:
+        problems.append(f"unknown columns {unknown}")
+    if missing:
+        problems.append(f"missing required columns {missing}")
+    if problems:
+        raise BronzeFileError(f"{source}: bad header: " + "; ".join(problems))
+    return header, rows[1:]
+
+
+# --- ingestion ---------------------------------------------------------------------------------
+_BRONZE_INSERT = (
+    "INSERT INTO bronze_transactions (user_id, file_hash, source_file, source_row_number, "
+    + ", ".join(RAW_COLUMNS[c] for c in ALL_COLUMNS)
+    + ", row_hash, run_id, ingested_at) VALUES (" + ", ".join("?" * (len(ALL_COLUMNS) + 7)) + ")"
+)
+
+
+def ingest_file(con: duckdb.DuckDBPyConnection, user_id: str, path: str | Path, run_id: str) -> IngestResult:
+    """Land one CSV file for ``user_id`` under ``run_id`` (atomic per file)."""
+    require_run(con, user_id, run_id)
+    path = Path(path)
+    data = path.read_bytes()
+    fhash = file_sha256(data)
+    source = path.name
+    started = utc_now()
+    attempt_no = con.execute("SELECT count(*) FROM bronze_ingestion_runs WHERE run_id = ?", [run_id]).fetchone()[0] + 1
+    ingestion_id = f"{run_id}:{attempt_no}"
+
+    already = con.execute("SELECT 1 FROM ctl_file_ingest WHERE user_id = ? AND file_hash = ?",
+                          [user_id, fhash]).fetchone()
+    if already:
+        result = IngestResult(ingestion_id, fhash, source, "SKIPPED_DUPLICATE_FILE", 0, 0, 0, 0)
+        _record_ingestion(con, user_id, run_id, result, started)
+        return result
+
+    header, records = _read_csv(data, source)
+    loaded: list[list[object]] = []
+    quarantined: list[list[object]] = []
+    occurrences: Counter[tuple[str, ...]] = Counter()
+    for row_no, fields in enumerate(records, start=1):
+        raw_json = json.dumps(fields, ensure_ascii=False)
+        if len(fields) != len(header):
+            quarantined.append([row_no, raw_json, "FIELD_COUNT",
+                                f"expected {len(header)} fields, found {len(fields)}"])
+            continue
+        rec = dict(zip(header, fields))
+        parsed, issues = parse_record(rec)
+        if parsed is None:
+            quarantined.append([row_no, raw_json, issues[0].code, "; ".join(i.message for i in issues)])
+            continue
+        key = tuple(parsed.business_key())
+        occurrences[key] += 1
+        row_hash = compute_row_hash(user_id, parsed, occurrences[key])
+        loaded.append([row_no, [rec.get(c) for c in ALL_COLUMNS], row_hash])
+
+    hashes = [r[2] for r in loaded]
+    existing = {h for (h,) in con.execute(
+        "SELECT DISTINCT row_hash FROM bronze_transactions WHERE user_id = ? AND list_contains(?, row_hash)",
+        [user_id, hashes]).fetchall()} if hashes else set()
+    result = IngestResult(ingestion_id, fhash, source, "LOADED", len(records), len(loaded), len(quarantined),
+                          sum(1 for h in hashes if h in existing))
+    now = utc_now()
+    con.begin()
+    try:
+        con.execute("INSERT INTO ctl_file_ingest (user_id, file_hash, source_file, first_run_id, row_count, ingested_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?)", [user_id, fhash, source, run_id, len(records), now])
+        if loaded:
+            con.executemany(_BRONZE_INSERT, [[user_id, fhash, source, row_no, *raw, row_hash, run_id, now]
+                                             for row_no, raw, row_hash in loaded])
+        if quarantined:
+            con.executemany(
+                "INSERT INTO bronze_quarantine (user_id, file_hash, source_file, source_row_number, raw_record,"
+                " reason_code, reason_detail, run_id, ingested_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [[user_id, fhash, source, *q, run_id, now] for q in quarantined])
+        _record_ingestion(con, user_id, run_id, result, started)
+        con.commit()
+    except Exception:
+        con.rollback()
+        raise
+    return result
+
+
+def ingest_dir(con: duckdb.DuckDBPyConnection, user_id: str, input_dir: str | Path, run_id: str) -> list[IngestResult]:
+    """Land every ``*.csv`` in ``input_dir`` in file-name order."""
+    return [ingest_file(con, user_id, f, run_id) for f in sorted(Path(input_dir).glob("*.csv"))]
+
+
+def _record_ingestion(con: duckdb.DuckDBPyConnection, user_id: str, run_id: str, r: IngestResult, started) -> None:
+    con.execute(
+        "INSERT INTO bronze_ingestion_runs (user_id, ingestion_id, run_id, file_hash, source_file, status, rows_read,"
+        " rows_loaded, rows_quarantined, rows_duplicate, started_at, finished_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        [user_id, r.ingestion_id, run_id, r.file_hash, r.source_file, r.status, r.rows_read, r.rows_loaded,
+         r.rows_quarantined, r.rows_duplicate, started, utc_now()],
+    )

@@ -1,3 +1,5 @@
 # Starter file: EMPTY on purpose. Merchant mappings are created per user at runtime via the UI/API
-# (stored in cfg_merchant_map). Entry shape: see tests/fixtures/merchant_map.yaml.
+# (stored in cfg_merchant_map). Entry shape (see tests/fixtures/merchant_map.yaml for examples):
+#   - map_id, match_kind (EXACT|PREFIX|CONTAINS), merchant_pattern, canonical_merchant, category,
+#     mcc_code (optional, quoted 4-digit string e.g. "5411"), priority (lower wins), is_active
 mappings: []
