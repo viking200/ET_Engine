@@ -33,3 +33,9 @@ Thumbs.db
 
 # Claude local
 .claude/settings.local.json
+
+# Extra secret patterns
+*.pem
+*.key
+*.duckdb.tmp
+*.db
