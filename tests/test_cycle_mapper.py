@@ -1,1 +1,1 @@
-﻿"""Placeholder tests (stub)."""
+"""Placeholder tests (stub)."""

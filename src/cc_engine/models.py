@@ -1,1 +1,1 @@
-﻿"""Pydantic v2 models (stub)."""
+"""Pydantic v2 models (stub)."""

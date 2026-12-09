@@ -1,4 +1,4 @@
-﻿# Credit Card Expense & Rewards Data Engine
+# Credit Card Expense & Rewards Data Engine
 
 Config -> Bronze -> Silver -> Gold pipeline (Python + DuckDB). See CLAUDE.md.
 

@@ -1,1 +1,1 @@
-﻿"""Data quality checks (stub)."""
+"""Data quality checks (stub)."""

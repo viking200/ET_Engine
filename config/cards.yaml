@@ -1,2 +1,71 @@
-﻿# Placeholder: card definitions (billing windows, due dates, fees). No card-specific logic in src/.
+# Card definitions -> cfg_cards. All values are ILLUSTRATIVE test data, not issuer terms.
+# Money = integer paise, rates = integer bps (1% = 100 bps).
+# Cycle: starts on cycle_start_day each month, ends the day before the next start.
+# billing_cycle key = 'YYYY-MM' of the month in which the cycle STARTS.
+# Reward unit value: 1 unit = unit_value_paise_num / unit_value_paise_den paise.
+cards:
+  - card_id: SLICE
+    display_name: Slice Credit Card
+    issuer: Slice
+    network: RUPAY
+    currency: INR
+    cycle_start_day: 1            # calendar-month cycle
+    due_days_after_cycle_end: 15
+    reward_unit: CASHBACK
+    unit_value_paise_num: 1
+    unit_value_paise_den: 1
+    emi:
+      processing_fee_bps: 100
+      processing_fee_min_paise: 9900
+      interest_rate_bps_annual: 1500
+      allowed_tenures_months: [3, 6, 9, 12]
 
+  - card_id: FLIPKART_AXIS
+    display_name: Flipkart Axis Bank Credit Card
+    issuer: Axis Bank
+    network: MASTERCARD
+    currency: INR
+    cycle_start_day: 9            # 9th -> 8th of next month
+    due_days_after_cycle_end: 18
+    reward_unit: CASHBACK
+    unit_value_paise_num: 1
+    unit_value_paise_den: 1
+    emi:
+      processing_fee_bps: 100
+      processing_fee_min_paise: 19900
+      interest_rate_bps_annual: 1800
+      allowed_tenures_months: [3, 6, 9, 12, 18, 24]
+
+  # Synthetic card: points-based, mid-month cycle, MONTH + YEAR caps.
+  - card_id: AURORA_TRAVEL
+    display_name: Aurora Travel Rewards (synthetic)
+    issuer: Synthetic Bank A
+    network: VISA
+    currency: INR
+    cycle_start_day: 16           # 16th -> 15th of next month
+    due_days_after_cycle_end: 20
+    reward_unit: POINTS
+    unit_value_paise_num: 25      # 1 point = 0.25 INR = 25 paise
+    unit_value_paise_den: 1
+    emi:
+      processing_fee_bps: 150
+      processing_fee_min_paise: 29900
+      interest_rate_bps_annual: 1400
+      allowed_tenures_months: [6, 12, 24]
+
+  # Synthetic card: cashback, late-month cycle, CYCLE + QUARTER caps.
+  - card_id: NOVA_CASHBACK
+    display_name: Nova Cashback Plus (synthetic)
+    issuer: Synthetic Bank B
+    network: MASTERCARD
+    currency: INR
+    cycle_start_day: 25           # 25th -> 24th of next month
+    due_days_after_cycle_end: 21
+    reward_unit: CASHBACK
+    unit_value_paise_num: 1
+    unit_value_paise_den: 1
+    emi:
+      processing_fee_bps: 0
+      processing_fee_min_paise: 0
+      interest_rate_bps_annual: 1200
+      allowed_tenures_months: [3, 6, 12]

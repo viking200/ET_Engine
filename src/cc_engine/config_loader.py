@@ -1,1 +1,1 @@
-﻿"""Loads and validates config/ YAML (stub)."""
+"""Loads and validates config/ YAML (stub)."""

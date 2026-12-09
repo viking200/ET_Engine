@@ -1,4 +1,4 @@
-﻿# HANDOFF_STATE
+# HANDOFF_STATE
 
 ## Status
 Skeleton created. No implementation yet.

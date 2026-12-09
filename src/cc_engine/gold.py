@@ -1,1 +1,1 @@
-﻿"""Gold layer: cycle summary and reward ledger (stub)."""
+"""Gold layer: cycle summary and reward ledger (stub)."""

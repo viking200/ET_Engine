@@ -1,1 +1,1 @@
-﻿"""Silver layer: cleansing, cycle mapping, EMI schedules (stub)."""
+"""Silver layer: cleansing, cycle mapping, EMI schedules (stub)."""

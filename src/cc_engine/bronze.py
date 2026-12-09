@@ -1,1 +1,1 @@
-﻿"""Bronze layer: raw ingestion (stub)."""
+"""Bronze layer: raw ingestion (stub)."""
