@@ -1,13 +1,16 @@
 # HANDOFF_STATE
 
 ## Status
-**Phase 1 complete.** Done: DDLs (user-scoped), empty `config/` starters, 4 test card profiles in `tests/fixtures/`,
-`models.py`, `config_loader.py`, `control.py`, `parsing.py`, `bronze.py`, `silver.py`, **`gold.py`, `dq.py`,
-`pipeline.py`**. **Paused before Phase 2 (`api.py`) for review.**
+**Phase 1 and Phase 2 complete.** Phase 2 = `api.py` (FastAPI) + `tests/test_api.py`. `web/` is untouched (still
+only the skeleton). **Paused before Phase 3 (Stage 3A) for review.**
 
 ## Tests
-`.\.venv\Scripts\python -m pytest -v` -> **154 passed** (~36 s; Python 3.13, duckdb 2.0.1, pydantic 2.14, pytest 9.2;
-deps in a gitignored `.venv`: `python -m venv .venv; .\.venv\Scripts\python -m pip install -e .`).
+`.\.venv\Scripts\python -m pytest -v` -> **184 passed** (154 Phase 1 + 30 API; ~70 s; Python 3.13, duckdb 2.0.1,
+pydantic 2.14, fastapi 0.166, pytest 9.2; deps in a gitignored `.venv`:
+`python -m venv .venv; .\.venv\Scripts\python -m pip install -e .`).
+- `test_api.py` (30): registration, CORS, card/rule/mapping CRUD + strict int paise/bps (floats, numeric strings,
+  bools -> 422), per-user isolation, manual txn / refund / EMI / payment, CSV upload idempotency + bad-CSV handling,
+  DQ_FAILED still serves gold with `dq_failed: true`, clear-cycle, config edit -> rebuild, fixtures loadable via API.
 - `test_cycle_mapper.py` (58): strict-label fixture load + header claims; cycle boundaries; exhaustive properties.
 - `test_bronze.py` (39): parsers, landing, idempotency, quarantine codes, negative-amount refunds, scoping.
 - `test_silver.py` (8): dedup/determinism, merchant+MCC, rejects, refund links, cycle status walk, FIFO credit.
@@ -57,9 +60,39 @@ rebuild for the DuckDB FK limitation. New in gold/dq/pipeline:
    Phase 2 should decide whether to serve gold from a DQ_FAILED run.
 7. `refresh_cycle_status` (silver) changes `is_settled`; gold `settlement_status` follows only after `build_gold`.
 
+## Phase 2 API (`src/cc_engine/api.py`; `uvicorn cc_engine.api:app`, DB `$CC_ENGINE_DB`, inbox `$CC_ENGINE_INBOX`)
+No schema changes. New deps: `python-multipart` (upload), `httpx` (TestClient). `create_app(db_path, sql_dir, inbox_dir)`
+is the factory; one DuckDB connection serialised by a lock. CORS: `http://localhost:5173`, `http://127.0.0.1:5173`.
+All routes are under `/users/{user_id}` (404 for unknown user):
+- `POST /users`, `GET /users/{id}`; id generated (`u_<hex>`) when omitted; duplicate -> 409.
+- CRUD (`POST` create, `GET` list/one, `PUT` full replace, `DELETE`) on `/cards`, `/reward-rules`, `/merchant-map`.
+  Deactivate = `PUT` with `is_active=false` (rules, mappings; cards have no flag). Each write validates the *whole*
+  resulting `UserConfig` (422), returns `{card|rule|mapping, lint_warnings, pipeline}`. Deleting a card with rules -> 409.
+- `POST /transactions` (single entry, auto `txn_ref` `api-<hex>` if omitted), `POST /ingest/csv` (multipart `file`,
+  optional form `as_of`), `POST /pipeline/run`, `GET /runs/latest`, `POST /cards/{card}/payments`,
+  `POST /cycles/{card}/{YYYY-MM}/clear`. Run response: `status`, `dq_results` (gold_dq_results rows), ingest/silver/gold
+  counts; HTTP 200 for SUCCESS/WARN/DQ_FAILED, **500 with the same body for FAILED**.
+- Reads (envelope `{run, dq_failed, failing_checks, warnings, count, data}`, `limit`/`offset`): `/gold/cycle-summary`,
+  `/gold/reward-ledger`, `/gold/cap-usage`, `/silver/emi-schedules`, `/silver/cycle-status`, `/gold/dq-results`.
+
+## Phase 2 design decisions to review
+1. **Inbox**: uploads and manual entries are stored as CSVs in `data/inbox/<user_id>/` (gitignored); every run
+   re-ingests the whole inbox (file-hash dedup => idempotent). A CSV that fails header/UTF-8 validation is rejected
+   with 422 before being stored; a stored file whose run FAILED is deleted again.
+2. **Config edits clear then rebuild**: update/delete of cards/rules empties the user's silver/gold first (DuckDB FK
+   limitation), then re-runs the pipeline over the inbox if it has files (`?rebuild=false` to skip; then run
+   `POST /pipeline/run`). Card `PUT` temporarily removes and re-inserts that card's rules (UPDATE == delete+insert in
+   DuckDB). Every config write therefore creates a `ctl_pipeline_runs` row when an inbox exists.
+3. **Payments / "mark CLEARED"** are modelled as `PAYMENT` transactions (no direct status write; silver status stays
+   derived). `clear` pays everything outstanding on the card up to and including that cycle (payments apply
+   oldest-first), 409 if the cycle is OPEN. Gold books a payment in the cycle of its own date, so the paid cycle's
+   `cycle_status` flips to CLEARED while its `closing_balance_paise` is settled in the payment's cycle.
+4. **DQ_FAILED reads** return the data plus `dq_failed: true` + `failing_checks` (ERROR) and `warnings` (WARN).
+   A FAILED latest run is visible via `run.status` / `run.error_message`; the data then is whatever the last
+   successful rebuild left (possibly empty).
+
 ## Phase plan
-- Phase 1: **done**.
-- Phase 2 (next, awaiting go-ahead): `api.py` (user-scoped registration, cfg CRUD, Gold reads) + API contract tests.
+- Phase 1: **done**. Phase 2: **done**.
 - **Stage 3A (default Phase 3 target):** plain responsive web app in `web/` with light/dark toggle and progressive
   disclosure; zero service workers, zero web app manifests, zero Android emulator tasks; every flow tested on desktop.
 - **Stage 3B (deferred, BLOCKED):** PWA layer (service worker, manifest, offline/install), Vercel device deploy,
@@ -67,7 +100,5 @@ rebuild for the DuckDB FK limitation. New in gold/dq/pipeline:
 - `web/` today is only a skeleton (`package.json` name/version, `web/src/.gitkeep`); it has no PWA artefacts.
 
 ## Next task
-Phase 2 `api.py` (FastAPI): local user registration; card / rule / merchant-mapping CRUD (updates and deletes must
-clear dependent gold/silver for that user first because of the DuckDB same-transaction FK limitation); trigger a
-pipeline run; user-scoped reads of `gold_cycle_summary`, `gold_reward_ledger`, `gold_cap_usage`, `gold_dq_results`,
-latest run status. Plus API contract tests.
+Stage 3A (`web/`): Vite + TypeScript responsive app over `api.py` (register user, create card from blank slate, rules,
+mappings, add transaction / upload CSV, cycle + reward views, DQ banner when `dq_failed`). Awaiting explicit go-ahead.

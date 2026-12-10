@@ -16,6 +16,9 @@ data/warehouse/*
 *.duckdb
 *.duckdb.wal
 
+# User-uploaded / manually entered transaction CSVs (API inbox, generated)
+data/inbox/
+
 # Node / web
 node_modules/
 web/dist/

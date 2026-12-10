@@ -13,6 +13,8 @@ dependencies = [
     "pyyaml",
     "fastapi",
     "uvicorn",
+    "python-multipart",  # CSV upload endpoint
+    "httpx",             # fastapi TestClient (tests)
     "pytest",
 ]
 
