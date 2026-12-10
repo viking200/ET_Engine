@@ -5,10 +5,11 @@
 only the skeleton). **Paused before Phase 3 (Stage 3A) for review.**
 
 ## Tests
-`.\.venv\Scripts\python -m pytest -v` -> **184 passed** (154 Phase 1 + 30 API; ~70 s; Python 3.13, duckdb 2.0.1,
+`.\.venv\Scripts\python -m pytest -v` -> **196 passed** (154 Phase 1 + 42 API; ~70 s; Python 3.13, duckdb 2.0.1,
 pydantic 2.14, fastapi 0.166, pytest 9.2; deps in a gitignored `.venv`:
 `python -m venv .venv; .\.venv\Scripts\python -m pip install -e .`).
-- `test_api.py` (30): registration, CORS, card/rule/mapping CRUD + strict int paise/bps (floats, numeric strings,
+- `test_api.py` (42, incl. 12 hardening tests: env/override DB path on a tmp file, 12-thread concurrent run, rollback,
+  FK update/delete/deactivate before and after ingestion): registration, CORS, card/rule/mapping CRUD + strict int paise/bps (floats, numeric strings,
   bools -> 422), per-user isolation, manual txn / refund / EMI / payment, CSV upload idempotency + bad-CSV handling,
   DQ_FAILED still serves gold with `dq_failed: true`, clear-cycle, config edit -> rebuild, fixtures loadable via API.
 - `test_cycle_mapper.py` (58): strict-label fixture load + header claims; cycle boundaries; exhaustive properties.
@@ -79,10 +80,22 @@ All routes are under `/users/{user_id}` (404 for unknown user):
 1. **Inbox**: uploads and manual entries are stored as CSVs in `data/inbox/<user_id>/` (gitignored); every run
    re-ingests the whole inbox (file-hash dedup => idempotent). A CSV that fails header/UTF-8 validation is rejected
    with 422 before being stored; a stored file whose run FAILED is deleted again.
-2. **Config edits clear then rebuild**: update/delete of cards/rules empties the user's silver/gold first (DuckDB FK
-   limitation), then re-runs the pipeline over the inbox if it has files (`?rebuild=false` to skip; then run
-   `POST /pipeline/run`). Card `PUT` temporarily removes and re-inserts that card's rules (UPDATE == delete+insert in
-   DuckDB). Every config write therefore creates a `ctl_pipeline_runs` row when an inbox exists.
+2. **Config edits (FK-safe, hardened)**: plain columns are updated in place and derived data is NOT cleared (it is stale
+   until the rebuild, which runs automatically if the inbox has files; `?rebuild=false` skips it). DuckDB runs an UPDATE
+   of an FK column or LIST column as delete+insert, so only two cases detach children (separate transactions, never
+   same-transaction): `PUT` card with changed `emi.allowed_tenures_months` (derived cleared, the card's rules removed
+   and restored in `finally`) and `PUT` rule with a changed `card_id` (derived cleared first).
+   `DELETE` card/rule is **soft** when history references it: card = any bronze/silver/gold row for it; rule = any
+   `gold_reward_ledger` row. Response `{deleted, deactivated, action: "deleted"|"deactivated", pipeline}`. Unreferenced
+   ones are hard-deleted child-first (card with rules -> 409; its derived rows purged tier by tier). Mappings have no
+   FKs (plain update/delete).
+   **Schema change**: `cfg_cards.is_active BOOLEAN NOT NULL DEFAULT TRUE` (+ `CardSpec.is_active`; `init_schema` adds the
+   column to older DBs with `ALTER ... IF NOT EXISTS`). A deactivated card keeps its history and still builds silver/gold;
+   the API refuses new PURCHASEs on it (409) but accepts payments/refunds/fees; `PUT is_active=true` reactivates.
+   Deactivating a rule changes gold on rebuild (inactive rules are ignored), as the pipeline always did.
+2b. **Concurrency**: one connection per app behind `Store.session()` (`threading.Lock`, rollback on error); upload and all
+   routes are sync (thread pool). DB path: `create_app(db_path)` > `$CC_ENGINE_DB` > `data/warehouse/cc_engine.duckdb`;
+   `get_store` dependency is overridable; a DB file locked by another process (e.g. the CLI) -> HTTP 503.
 3. **Payments / "mark CLEARED"** are modelled as `PAYMENT` transactions (no direct status write; silver status stays
    derived). `clear` pays everything outstanding on the card up to and including that cycle (payments apply
    oldest-first), 409 if the cycle is OPEN. Gold books a payment in the cycle of its own date, so the paid cycle's

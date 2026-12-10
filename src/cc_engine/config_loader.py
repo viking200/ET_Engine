@@ -203,6 +203,8 @@ def init_schema(con: duckdb.DuckDBPyConnection, sql_dir: str | Path) -> None:
     """Run sql/01..04 DDL scripts in order (all statements are CREATE ... IF NOT EXISTS)."""
     for script in sorted(Path(sql_dir).glob("[0-9][0-9]_*.sql")):
         con.execute(script.read_text(encoding="utf-8-sig"))
+    # Databases created before cfg_cards.is_active existed: add the column in place (no-op otherwise).
+    con.execute("ALTER TABLE cfg_cards ADD COLUMN IF NOT EXISTS is_active BOOLEAN DEFAULT TRUE")
 
 
 def register_user(con: duckdb.DuckDBPyConnection, user_id: str, display_name: str) -> User:
@@ -277,11 +279,11 @@ def _insert_entities(con: duckdb.DuckDBPyConnection, uid: str, cards, rules, map
                 "INSERT INTO cfg_cards (user_id, card_id, display_name, issuer, network, currency, cycle_start_day,"
                 " due_days_after_cycle_end, reward_unit, unit_value_paise_num, unit_value_paise_den,"
                 " emi_processing_fee_bps, emi_processing_fee_min_paise, emi_interest_rate_bps_annual,"
-                " emi_allowed_tenures_months, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                " emi_allowed_tenures_months, created_at, is_active) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 [uid, c.card_id, c.display_name, c.issuer, c.network, c.currency, c.cycle_start_day,
                  c.due_days_after_cycle_end, c.reward_unit, c.unit_value_paise_num, c.unit_value_paise_den,
                  e.processing_fee_bps, e.processing_fee_min_paise, e.interest_rate_bps_annual,
-                 list(e.allowed_tenures_months), datetime.now(timezone.utc).replace(tzinfo=None)])
+                 list(e.allowed_tenures_months), datetime.now(timezone.utc).replace(tzinfo=None), c.is_active])
         for r in rules:
             con.execute(
                 "INSERT INTO cfg_reward_rules (user_id, rule_id, card_id, rule_name, match_type, match_value,"

@@ -84,6 +84,7 @@ class CardSpec(_Base):
     unit_value_paise_num: PositivePaise
     unit_value_paise_den: PositivePaise
     emi: EmiTerms = EmiTerms()
+    is_active: bool = True  # False = retired card: history stays, new transactions are refused by the API
 
     def bind(self, user_id: str) -> Card:
         return Card(user_id=user_id, **self.model_dump())

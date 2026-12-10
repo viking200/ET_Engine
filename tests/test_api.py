@@ -385,11 +385,11 @@ def test_config_change_rebuilds_gold(client):
     assert r.json()["pipeline"]["run_id"] != run_before
     assert client.get("/users/alice/gold/cycle-summary").json()["data"][0]["rewards_earned_paise"] == 2_500
 
-    # rebuild=false: derived data is cleared (FK safety) and rebuilt by an explicit run
+    # rebuild=false: the rule is updated in place; gold stays as it was (stale) until an explicit run
     r = client.put("/users/alice/reward-rules/R_DEF", json=rule_body("R_DEF", reward_rate_bps=500),
                    params={"rebuild": False})
     assert r.json()["pipeline"] is None
-    assert client.get("/users/alice/gold/cycle-summary").json()["count"] == 0
+    assert client.get("/users/alice/gold/cycle-summary").json()["data"][0]["rewards_earned_paise"] == 2_500
     assert client.post("/users/alice/pipeline/run", json={"as_of": AS_OF}).json()["status"] in ("SUCCESS", "WARN")
     assert client.get("/users/alice/gold/cycle-summary").json()["data"][0]["rewards_earned_paise"] == 5_000
 
@@ -432,3 +432,202 @@ def test_fixture_profiles_can_be_built_through_the_api(client):
     assert len(client.get("/users/fx/cards").json()) == 4
     assert client.get("/users/fx/reward-rules", params={"card_id": "SLICE"}).json()
     assert date.fromisoformat(AS_OF)
+
+
+# --- hardening: DuckDB file locking & concurrency ---------------------------------------------------
+def test_db_path_comes_from_env_and_never_touches_the_warehouse(tmp_path, monkeypatch):
+    from cc_engine.pipeline import DEFAULT_DB
+    existed = DEFAULT_DB.exists()
+    db_file = tmp_path / "isolated.duckdb"
+    monkeypatch.setenv("CC_ENGINE_DB", str(db_file))
+    monkeypatch.setenv("CC_ENGINE_INBOX", str(tmp_path / "in"))
+    with TestClient(create_app(sql_dir=SQL_DIR)) as c:
+        assert c.app.state.store.db_path == str(db_file)
+        mk_user(c)
+    assert db_file.exists()
+    assert DEFAULT_DB.exists() == existed  # the real warehouse was not created / opened
+
+
+def test_store_can_be_swapped_with_dependency_override(tmp_path):
+    from cc_engine.api import Store, get_store
+    app = create_app(str(tmp_path / "default.duckdb"), sql_dir=SQL_DIR, inbox_dir=tmp_path / "in1")
+    other = Store(str(tmp_path / "override.duckdb"), SQL_DIR, tmp_path / "in2")
+    app.dependency_overrides[get_store] = lambda: other
+    with TestClient(app) as c:
+        mk_user(c)
+        assert (tmp_path / "override.duckdb").exists() and not (tmp_path / "default.duckdb").exists()
+    other.close()
+
+
+def test_concurrent_requests_on_a_file_db_are_serialised(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    db_file = tmp_path / "conc.duckdb"
+    app = create_app(str(db_file), sql_dir=SQL_DIR, inbox_dir=tmp_path / "inbox")
+    with TestClient(app) as c:
+        mk_user(c, "shared")
+        setup_card(c, "shared")
+
+        def worker(i: int):
+            out = []
+            out.append(("new_user", c.post("/users", json={"user_id": f"user{i}", "display_name": "U"}).status_code))
+            out.append(("dup_user", c.post("/users", json={"user_id": "race", "display_name": "R"}).status_code))
+            out.append(("txn", c.post("/users/shared/transactions", json={
+                "card_id": "C1", "txn_date": "2026-01-10", "amount_paise": 1_000 + i, "txn_ref": f"T{i}",
+                "as_of": AS_OF}).status_code))
+            out.append(("read", c.get("/users/shared/gold/cycle-summary").status_code))
+            out.append(("cfg", c.put("/users/shared/reward-rules/R_DEF",
+                                     json=rule_body("R_DEF", reward_rate_bps=100 + i), params={"rebuild": False}).status_code))
+            return out
+
+        with ThreadPoolExecutor(max_workers=12) as pool:
+            results = [r for fut in [pool.submit(worker, i) for i in range(12)] for r in fut.result()]
+        by = {}
+        for kind, code in results:
+            by.setdefault(kind, []).append(code)
+        assert by["new_user"] == [201] * 12 and by["txn"] == [200] * 12
+        assert by["read"] == [200] * 12 and by["cfg"] == [200] * 12
+        assert sorted(by["dup_user"]) == [201] + [409] * 11  # exactly one racer wins
+        final = c.get("/users/shared/gold/cycle-summary").json()
+        assert final["data"][0]["purchases_paise"] == sum(1_000 + i for i in range(12))
+        assert final["run"]["status"] in ("SUCCESS", "WARN")
+    # the lock/connection were released cleanly: a fresh app opens the same file and sees everything
+    with TestClient(create_app(str(db_file), sql_dir=SQL_DIR, inbox_dir=tmp_path / "inbox")) as c2:
+        assert c2.get("/users/user11").status_code == 200
+        assert c2.get("/users/shared/gold/cycle-summary").json()["count"] == 1
+
+
+def test_failed_request_does_not_leave_a_transaction_open(tmp_path):
+    app = create_app(str(tmp_path / "tx.duckdb"), sql_dir=SQL_DIR, inbox_dir=tmp_path / "in")
+    with TestClient(app) as c:
+        mk_user(c)
+        setup_card(c)
+        # a bad update (422 after partial work would be rolled back) followed by normal traffic
+        assert c.put("/users/alice/reward-rules/R_DEF", json=rule_body("R_DEF", match_type="MERCHANT")).status_code == 422
+        assert c.put("/users/alice/reward-rules/R_DEF", json=rule_body("R_DEF", reward_rate_bps=7)).status_code == 200
+        assert c.get("/users/alice/reward-rules/R_DEF").json()["reward_rate_bps"] == 7
+
+
+# --- hardening: foreign keys on UPDATE / DELETE, before and after ingestion ---------------------------
+def history(c):
+    upload(c, "alice", csv_bytes([txn("C1", "2026-01-10", "1000.00", txn_ref="A1", merchant="S")]))
+    assert c.get("/users/alice/gold/reward-ledger").json()["count"] == 1
+
+
+def test_card_update_before_ingestion_including_tenures(client):
+    mk_user(client)
+    setup_card(client)
+    body = card_body(display_name="New", cycle_start_day=7, emi={"allowed_tenures_months": [3, 6, 12]})
+    r = client.put("/users/alice/cards/C1", json=body)
+    assert r.status_code == 200 and r.json()["card"]["emi"]["allowed_tenures_months"] == [3, 6, 12]
+    assert [x["rule_id"] for x in client.get("/users/alice/reward-rules").json()] == ["R_DEF"]  # rules survived
+    assert client.get("/users/alice/cards/C1").json()["cycle_start_day"] == 7
+
+
+def test_card_update_after_ingestion_keeps_rules_and_rebuilds(client):
+    mk_user(client)
+    setup_card(client)
+    history(client)
+    # scalar-only change: in place, rules untouched, rebuilt
+    r = client.put("/users/alice/cards/C1", json=card_body(cycle_start_day=10, emi={
+        "processing_fee_bps": 100, "processing_fee_min_paise": 9900, "interest_rate_bps_annual": 1500,
+        "allowed_tenures_months": [3, 6]}))
+    assert r.status_code == 200 and r.json()["pipeline"]["status"] in ("SUCCESS", "WARN")
+    assert client.get("/users/alice/gold/cycle-summary").json()["data"][0]["cycle_start_date"] == "2026-01-10"
+    # tenure change (LIST column => detach-children path) with history present
+    r = client.put("/users/alice/cards/C1", json=card_body(cycle_start_day=10, emi={"allowed_tenures_months": [12]}))
+    assert r.status_code == 200 and r.json()["pipeline"]["status"] in ("SUCCESS", "WARN")
+    assert client.get("/users/alice/cards/C1").json()["emi"]["allowed_tenures_months"] == [12]
+    assert [x["rule_id"] for x in client.get("/users/alice/reward-rules").json()] == ["R_DEF"]
+    assert client.get("/users/alice/gold/reward-ledger").json()["count"] == 1
+    # EMI now only allows 12 months: a 6-month plan is a silver reject, not a crash
+    e = client.post("/users/alice/transactions", json={"card_id": "C1", "txn_date": "2026-01-12", "amount_paise": 60_000,
+                                                      "is_emi_converted": True, "emi_tenure_months": 6, "as_of": AS_OF})
+    assert e.status_code == 200 and e.json()["transaction"] is None
+
+
+def test_card_delete_without_history_is_child_first_hard_delete(client):
+    mk_user(client)
+    setup_card(client)
+    assert client.delete("/users/alice/cards/C1").status_code == 409  # rules first
+    r = client.delete("/users/alice/reward-rules/R_DEF")
+    assert r.json()["action"] == "deleted" and r.json()["deleted"] == "R_DEF"
+    r = client.delete("/users/alice/cards/C1")
+    assert r.json()["action"] == "deleted" and client.get("/users/alice/cards").json() == []
+
+
+def test_card_with_history_is_deactivated_not_deleted(client):
+    mk_user(client)
+    setup_card(client)
+    history(client)
+    before = client.get("/users/alice/gold/cycle-summary").json()["data"]
+    r = client.delete("/users/alice/cards/C1")
+    assert r.status_code == 200 and r.json()["action"] == "deactivated" and r.json()["deleted"] is None
+    assert r.json()["pipeline"]["status"] in ("SUCCESS", "WARN")
+    assert client.get("/users/alice/cards/C1").json()["is_active"] is False
+    assert [x["rule_id"] for x in client.get("/users/alice/reward-rules").json()] == ["R_DEF"]
+    after = client.get("/users/alice/gold/cycle-summary").json()["data"]
+    assert [(x["billing_cycle"], x["purchases_paise"], x["rewards_earned_paise"]) for x in after] == \
+           [(x["billing_cycle"], x["purchases_paise"], x["rewards_earned_paise"]) for x in before]
+    # retired card: no new purchases, but the bill can still be paid
+    p = client.post("/users/alice/transactions", json={"card_id": "C1", "txn_date": "2026-01-11", "amount_paise": 100})
+    assert p.status_code == 409 and "deactivated" in p.json()["detail"]
+    pay = client.post("/users/alice/cards/C1/payments", json={"amount_paise": 100_000, "payment_date": "2026-02-01",
+                                                              "as_of": AS_OF})
+    assert pay.status_code == 200 and pay.json()["transaction"]["txn_type"] == "PAYMENT"
+    # reactivate through PUT
+    card = card_body()
+    assert client.put("/users/alice/cards/C1", json={**card, "is_active": True}).json()["card"]["is_active"] is True
+    assert client.post("/users/alice/transactions", json={"card_id": "C1", "txn_date": "2026-01-11",
+                                                          "amount_paise": 100, "as_of": AS_OF}).status_code == 200
+
+
+def test_rule_update_and_deactivate_with_ledger_rows(client):
+    mk_user(client)
+    setup_card(client)
+    history(client)
+    ledger = lambda: client.get("/users/alice/gold/reward-ledger").json()["data"]  # noqa: E731
+    assert ledger()[0]["reward_rate_bps"] == 100
+    # in-place update of a rule that the ledger references
+    r = client.put("/users/alice/reward-rules/R_DEF", json=rule_body("R_DEF", reward_rate_bps=300, rule_name="Renamed"))
+    assert r.status_code == 200 and ledger()[0]["reward_rate_bps"] == 300
+    # delete of a referenced rule => deactivation; ledger rebuilt without it (0 bps fallback), rule still exists
+    r = client.delete("/users/alice/reward-rules/R_DEF")
+    assert r.json()["action"] == "deactivated"
+    assert client.get("/users/alice/reward-rules/R_DEF").json()["is_active"] is False
+    assert ledger()[0]["match_type"] == "NONE" and ledger()[0]["capped_reward_paise"] == 0
+    # reactivate
+    client.put("/users/alice/reward-rules/R_DEF", json=rule_body("R_DEF", reward_rate_bps=300))
+    assert ledger()[0]["capped_reward_paise"] == 3_000
+
+
+def test_rule_delete_without_ledger_rows_is_hard_and_stale_rule_ids_are_gone(client):
+    mk_user(client)
+    setup_card(client)
+    client.post("/users/alice/reward-rules", json=rule_body("R_X", match_type="CATEGORY", match_value="FOOD", priority=5))
+    history(client)  # ledger only references R_DEF
+    r = client.delete("/users/alice/reward-rules/R_X", params={"rebuild": False})
+    assert r.json()["action"] == "deleted" and client.get("/users/alice/reward-rules/R_X").status_code == 404
+    assert client.get("/users/alice/gold/reward-ledger").json()["count"] == 1  # gold untouched (no clearing)
+
+
+def test_mapping_update_delete_with_history(client):
+    mk_user(client)
+    setup_card(client)
+    m = {"map_id": "M1", "match_kind": "CONTAINS", "merchant_pattern": "S", "canonical_merchant": "SHOP",
+         "category": "FOOD", "mcc_code": "5814", "priority": 10}
+    client.post("/users/alice/merchant-map", json=m)
+    history(client)
+    assert client.get("/users/alice/silver/cycle-status").json()["count"] >= 1
+    r = client.put("/users/alice/merchant-map/M1", json={**m, "category": "TRAVEL"})
+    assert r.status_code == 200 and r.json()["pipeline"]["status"] in ("SUCCESS", "WARN")
+    assert client.delete("/users/alice/merchant-map/M1").json()["deleted"] == "M1"
+    assert client.get("/users/alice/gold/reward-ledger").json()["count"] == 1
+
+def test_rule_repointed_to_another_card_with_ledger_rows(client):
+    mk_user(client)
+    setup_card(client)
+    client.post("/users/alice/cards", json=card_body("C2"))
+    history(client)
+    r = client.put("/users/alice/reward-rules/R_DEF", json=rule_body("R_DEF", card_id="C2", reward_rate_bps=200))
+    assert r.status_code == 200 and client.get("/users/alice/reward-rules/R_DEF").json()["card_id"] == "C2"
+    assert client.get("/users/alice/gold/reward-ledger").json()["data"][0]["match_type"] == "NONE"  # C1 has no rule now

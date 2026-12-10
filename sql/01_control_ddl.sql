@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS cfg_cards (
     emi_interest_rate_bps_annual INTEGER NOT NULL DEFAULT 0 CHECK (emi_interest_rate_bps_annual >= 0),
     emi_allowed_tenures_months   INTEGER[] NOT NULL DEFAULT [],
     created_at                 TIMESTAMP NOT NULL DEFAULT current_timestamp,
+    is_active                  BOOLEAN  NOT NULL DEFAULT TRUE,  -- FALSE = retired: history kept, API refuses new txns
     PRIMARY KEY (user_id, card_id)
 );
 
