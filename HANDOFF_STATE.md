@@ -1,8 +1,28 @@
 # HANDOFF_STATE
 
 ## Status
-**Phase 1 and Phase 2 complete.** Phase 2 = `api.py` (FastAPI) + `tests/test_api.py`. `web/` is untouched (still
-only the skeleton). **Paused before Phase 3 (Stage 3A) for review.**
+**Phase 1, Phase 2 and Stage 3A complete.** Stage 3A = `web/` (Vite + TypeScript, no framework). **Stage 3B is NOT
+started and stays blocked** until the user confirms 3A is complete and explicitly says go.
+
+## Stage 3A (`web/`)
+Run: `cd web; npm install; npm run dev` (http://127.0.0.1:5173, strict port: the API's CORS allows only
+`localhost:5173`/`127.0.0.1:5173`) with `uvicorn cc_engine.api:app` on :8000 (override with `VITE_API_BASE`).
+Checks: `npm run build` (= `tsc --noEmit && vite build`, 0 errors), `npm test` -> **43 vitest tests** (money parsing/format).
+Backend suite untouched: 196 pytest (not re-run this step; no `src/`/`sql/` changes).
+- `src/money.ts`: ₹/% text -> integer paise/bps by string/BigInt digit handling only (no floats; max 2 decimals;
+  rate <= 100%), Indian-grouped `formatPaise`. `src/api.ts`: typed client + `describeError` (404/409/413/422/503/500).
+  Strips server-added `user_id` from PUT/POST bodies (models are `extra=forbid`; this was a real bug caught in smoke test).
+- Users: local registry in `localStorage` (the API has no list-users route); verified via `GET /users/{id}` on load.
+  Register, switch, forget-on-device, reconnect by id. Theme toggle persisted (`cc.theme`).
+- Tabs: Overview (cycle summary per card, mark-cleared, EMI schedules), Transactions (manual entry incl. refund/EMI,
+  payment, CSV upload, manual pipeline re-run), Rewards (cap usage, filterable ledger with per-row breakdown),
+  Setup (cards / reward rules incl. caps + cap_group + min txn + excluded / merchant mappings: create, edit via PUT,
+  activate/deactivate, delete with soft-delete explanation), Data quality (latest run checks).
+- `dq_failed` / FAILED runs show a persistent red banner with failing checks on every tab; Gold tables stay visible.
+- Smoke-tested against a live API on a temp DB (register -> card -> capped rule -> mapping -> txns incl. EMI and refund ->
+  clear cycle -> deactivate/reactivate -> 409 card-with-rules, 409 purchase-on-inactive, 422 bad MCC, rule soft-delete).
+- Not verified end-to-end: DQ_FAILED banner and 503 DB-lock toast (code paths only). No frontend component tests beyond money.
+- No service worker, manifest, offline cache or Android work (3B boundary respected).
 
 ## Tests
 `.\.venv\Scripts\python -m pytest -v` -> **196 passed** (154 Phase 1 + 42 API; ~70 s; Python 3.13, duckdb 2.0.1,
@@ -105,13 +125,12 @@ All routes are under `/users/{user_id}` (404 for unknown user):
    successful rebuild left (possibly empty).
 
 ## Phase plan
-- Phase 1: **done**. Phase 2: **done**.
+- Phase 1: **done**. Phase 2: **done**. Stage 3A: **done, awaiting user confirmation**.
 - **Stage 3A (default Phase 3 target):** plain responsive web app in `web/` with light/dark toggle and progressive
   disclosure; zero service workers, zero web app manifests, zero Android emulator tasks; every flow tested on desktop.
 - **Stage 3B (deferred, BLOCKED):** PWA layer (service worker, manifest, offline/install), Vercel device deploy,
   Android emulator testing. Starts only after the user confirms 3A is complete AND explicitly says go for 3B.
-- `web/` today is only a skeleton (`package.json` name/version, `web/src/.gitkeep`); it has no PWA artefacts.
+- `web/` has no PWA artefacts.
 
 ## Next task
-Stage 3A (`web/`): Vite + TypeScript responsive app over `api.py` (register user, create card from blank slate, rules,
-mappings, add transaction / upload CSV, cycle + reward views, DQ banner when `dq_failed`). Awaiting explicit go-ahead.
+User review of Stage 3A on desktop. Nothing else is queued; 3B needs the user's explicit go-ahead.

@@ -1,0 +1,47 @@
+import type { RunPayload, User } from "./types";
+
+// Local-device users only (no passwords). The API has no "list users" route, so the registry of users known to
+// this browser is kept in localStorage; every entry is verified against GET /users/{id} on load.
+const USERS_KEY = "cc.users";
+const ACTIVE_KEY = "cc.activeUser";
+const THEME_KEY = "cc.theme";
+
+function read<T>(key: string, fallback: T): T {
+  try { const s = localStorage.getItem(key); return s ? (JSON.parse(s) as T) : fallback; } catch { return fallback; }
+}
+
+export const users = {
+  all: (): User[] => read<User[]>(USERS_KEY, []),
+  save(list: User[]): void { localStorage.setItem(USERS_KEY, JSON.stringify(list)); },
+  add(u: User): void {
+    const list = users.all().filter((x) => x.user_id !== u.user_id);
+    list.push({ user_id: u.user_id, display_name: u.display_name });
+    users.save(list);
+  },
+  remove(id: string): void {
+    users.save(users.all().filter((x) => x.user_id !== id));
+    if (users.activeId() === id) localStorage.removeItem(ACTIVE_KEY);
+  },
+  activeId: (): string | null => localStorage.getItem(ACTIVE_KEY),
+  setActive(id: string): void { localStorage.setItem(ACTIVE_KEY, id); },
+};
+
+export type Theme = "light" | "dark";
+export const theme = {
+  get: (): Theme => (document.documentElement.dataset.theme === "dark" ? "dark" : "light"),
+  set(t: Theme): void {
+    document.documentElement.dataset.theme = t;
+    try { localStorage.setItem(THEME_KEY, t); } catch { /* storage unavailable: theme still applies for this session */ }
+  },
+  toggle(): Theme { const n = theme.get() === "dark" ? "light" : "dark"; theme.set(n); return n; },
+};
+
+/** What every page receives. */
+export interface Ctx {
+  user: User;
+  /** Re-fetch banner + the current page (after any write). */
+  refresh(): Promise<void>;
+  /** Toast the result of the run a write triggered, then refresh. */
+  afterWrite(what: string, run: RunPayload | null | undefined): Promise<void>;
+  go(tab: string): void;
+}
