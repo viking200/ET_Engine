@@ -8,7 +8,7 @@ import { badge, empty, h, select, table } from "../ui";
 function capBar(c: CapUsage): HTMLElement {
   // percentage by integer division only (display), never fed back into any calculation
   const pct = c.cap_amount_paise > 0 ? Math.min(100, Math.trunc((c.used_paise * 100) / c.cap_amount_paise)) : 0;
-  return h("div", { class: "bar", role: "img", "aria-label": `${pct}% of cap earned` }, h("div", { class: `fill${pct >= 100 ? " full" : ""}`, style: `width:${pct}%` }));
+  return h("div", { class: "bar", role: "img", "aria-label": `${pct}% of cap earned` }, h("div", { class: `fill${pct >= 100 ? " full" : ""}`, style: `--pct:${pct}` }));
 }
 
 export async function renderRewards(ctx: Ctx): Promise<HTMLElement> {

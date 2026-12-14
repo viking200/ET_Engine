@@ -7,7 +7,19 @@ started and stays blocked** until the user confirms 3A is complete and explicitl
 ## Checkpoint — Stage 3A cleanup committed (2026-12-15)
 All cleanup work logged below (up to the CSV import batch fixes) is committed together. Verified before the commit:
 **331 pytest**, **234 vitest**, `tsc --noEmit` and `npm run build` 0 errors. No browser re-check in this step.
-Next: user review of Stage 3A (see "Next task"); styling/theme pass not started.
+Next: user review of Stage 3A (see "Next task").
+
+## Stage 3A — Light/Dark palette + CSS transitions (2026-12-15)
+Tests: **234 vitest**, `tsc --noEmit` and `npm run build` 0 errors (no `src/`/`sql/` changes; pytest not re-run).
+Headless Chrome (scratch DB) at 375px and 1280px, both themes: no horizontal page overflow, no console errors.
+- `web/src/style.css`: semantic tokens ("Crisp Fintech" / "Midnight Slate"); small text and pills use `--ok-text` /
+  `--warn-text`; `tabular-nums` on body; CSS-only hover, reveal and bar animations; reduced-motion rule.
+- Panels get a border change on hover, never a transform (it would mis-place the fixed ⋮ menu); only buttons lift.
+- `pages/rewards.ts`: cap bar passes `--pct`, filled with `transform: scaleX()`.
+- Fixed: 34px overflow on Transactions at 375px with a long card name (`.history-controls`).
+- Light contrast (user decision): secondary text is `#617188` (4.6:1 on `#F4F6F9`); inputs/selects use
+  `--field-border` `#CBD5E1` (hover `#94A3B8`), cards/panels keep `#E2E8F0`. No text below AA on the screens checked.
+  Field outlines are about 1.5:1 on white, under the 3:1 non-text guideline.
 
 ## Stage 3A — Import CSV batch fixes: re-import after delete, refund bounds, DQ banner (2026-12-14)
 Tests: **331 pytest** (+6 in `test_csv_import_refunds.py`, on the tester's `sampleTransactionsTesting_02.csv`), **234
