@@ -4,6 +4,13 @@
 **Phase 1, Phase 2 and Stage 3A complete.** Stage 3A = `web/` (Vite + TypeScript, no framework). **Stage 3B is NOT
 started and stays blocked** until the user confirms 3A is complete and explicitly says go.
 
+## Fix — files of an interrupted profile deletion (2026-12-15)
+Tests: **341 pytest** (+3 in `test_profile_delete.py`); `web/` unchanged.
+- The `profile_deletions` row is now removed only after `data/inbox/<id>/` is gone: `init_schema(purge_files=)` (the
+  API passes `Store.purge_inbox`) finishes a crashed or failed removal at the next start. An opener without it (CLI)
+  deletes the rows and keeps the journal row; `register_user` refuses that id meanwhile. `DELETE /users/{id}` adds
+  `inbox_files_pending`.
+
 ## Stage 3A — Forget profile / Delete profile (2026-12-15)
 Tests: **338 pytest** (+7 `tests/test_profile_delete.py`), **240 vitest** (+`web/src/profileActions.test.ts`),
 `tsc --noEmit` and `npm run build` 0 errors. Headless Edge (CDP), 375x812 and 1280x800, light and dark: 31 checks each,

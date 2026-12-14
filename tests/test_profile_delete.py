@@ -176,14 +176,76 @@ def test_an_interrupted_deletion_is_finished_on_the_next_open(tmp_path):
     cl._delete_rows_child_first(con, TEST_USER, _tables(con)[:5], [])
     con.close()
     con = duckdb.connect(path)
-    init_schema(con, SQL_DIR)
+    init_schema(con, SQL_DIR, purge_files=lambda uid: None)
     assert {t: r for t, r in _rows(con, TEST_USER).items() if r} == {}
     assert _rows(con, OTHER_USER) == other
     assert con.execute("SELECT count(*) FROM profile_deletions").fetchone()[0] == 0
     con.close()
 
 
+def test_the_journal_outlives_the_rows_until_the_files_are_purged(tmp_path):
+    path = str(tmp_path / "files.duckdb")
+    con = duckdb.connect(path)
+    init_schema(con, SQL_DIR)
+    register_user(con, TEST_USER, "Test User")
+    con.execute("INSERT INTO profile_deletions VALUES (?, now()::TIMESTAMP)", [TEST_USER])
+    pending = "SELECT count(*) FROM profile_deletions"
+
+    init_schema(con, SQL_DIR)  # an opener that knows no inbox (the pipeline CLI): rows go, the journal stays
+    assert _rows(con, TEST_USER)["users"] == [] and con.execute(pending).fetchone()[0] == 1
+    with pytest.raises(cl.ConfigError, match="still being deleted"):
+        register_user(con, TEST_USER, "Someone New")  # or the next open would delete the new profile
+
+    def locked(uid):
+        raise PermissionError("file in use")
+
+    init_schema(con, SQL_DIR, purge_files=locked)  # does not block the open; retried next time
+    assert con.execute(pending).fetchone()[0] == 1
+
+    purged = []
+    init_schema(con, SQL_DIR, purge_files=purged.append)
+    assert purged == [TEST_USER] and con.execute(pending).fetchone()[0] == 0
+    con.close()
+
+
 # --- API ---------------------------------------------------------------------------------------------
+def test_api_startup_removes_the_files_of_an_interrupted_deletion(tmp_path):
+    db, inbox = str(tmp_path / "api.duckdb"), tmp_path / "inbox"
+    con = duckdb.connect(db)
+    init_schema(con, SQL_DIR)
+    register_user(con, "alice", "Alice")
+    con.execute("INSERT INTO profile_deletions VALUES ('alice', now()::TIMESTAMP)")
+    con.close()
+    for uid in ("alice", "bob"):
+        (inbox / uid).mkdir(parents=True)
+        write_csv(inbox / uid / "stmt.csv", ROWS[:1])
+
+    with TestClient(create_app(db, sql_dir=SQL_DIR, inbox_dir=inbox)) as c:
+        assert c.get("/users/alice").status_code == 404
+    assert not (inbox / "alice").exists() and (inbox / "bob").is_dir()
+
+
+def test_api_delete_keeps_the_journal_when_the_files_cannot_be_removed(tmp_path, monkeypatch):
+    db, inbox = str(tmp_path / "api.duckdb"), tmp_path / "inbox"
+    (inbox / "alice").mkdir(parents=True)
+    write_csv(inbox / "alice" / "stmt.csv", ROWS[:1])
+
+    def locked(path, *a, **k):
+        raise PermissionError("file in use")
+
+    with TestClient(create_app(db, sql_dir=SQL_DIR, inbox_dir=inbox)) as c:
+        assert c.post("/users", json={"user_id": "alice", "display_name": "Alice"}).status_code == 201
+        with monkeypatch.context() as m:
+            m.setattr("shutil.rmtree", locked)
+            r = c.delete("/users/alice")
+        assert r.status_code == 200 and r.json()["inbox_files_pending"] is True
+        assert r.json()["inbox_files_deleted"] == 0 and (inbox / "alice").is_dir()
+
+    with TestClient(create_app(db, sql_dir=SQL_DIR, inbox_dir=inbox)) as c:  # restart finishes the job
+        assert c.get("/users/alice").status_code == 404
+    assert not (inbox / "alice").exists()
+
+
 def test_api_delete_profile_route(tmp_path):
     with TestClient(create_app(":memory:", sql_dir=SQL_DIR, inbox_dir=tmp_path / "inbox")) as c:
         card = {"card_id": "C1", "display_name": "My Card", "cycle_start_day": 1, "due_days_after_cycle_end": 15}

@@ -11,7 +11,9 @@ This module contains no card-, merchant- or category-specific logic.
 
 from __future__ import annotations
 
+import logging
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -35,6 +37,8 @@ from .models import (
     UserConfig,
     profile_name_key,
 )
+
+log = logging.getLogger(__name__)
 
 # SQL mirror of models.rule_rank (used only to re-rank rows stored before precedence was auto-assigned).
 _RANK_SQL = (
@@ -234,7 +238,8 @@ def _ddl_scripts(sql_dir: str | Path) -> list[str]:
     return [p.read_text(encoding="utf-8-sig") for p in sorted(Path(sql_dir).glob("[0-9][0-9]_*.sql"))]
 
 
-def init_schema(con: duckdb.DuckDBPyConnection, sql_dir: str | Path) -> None:
+def init_schema(con: duckdb.DuckDBPyConnection, sql_dir: str | Path,
+                purge_files: Callable[[str], None] | None = None) -> None:
     """Run sql/01..04 DDL scripts in order (all statements are CREATE ... IF NOT EXISTS), then upgrade older files."""
     scripts = _ddl_scripts(sql_dir)
     for script in scripts:
@@ -264,7 +269,7 @@ def init_schema(con: duckdb.DuckDBPyConnection, sql_dir: str | Path) -> None:
     # are re-ranked in place (plain column: no FK trouble). gold orders by the derived rank regardless.
     con.execute(f"UPDATE cfg_reward_rules SET priority = {_RANK_SQL} WHERE priority <> {_RANK_SQL}")
     # A profile deletion interrupted by a crash is finished first (the user confirmed it; see delete_profile).
-    resume_profile_deletions(con)
+    resume_profile_deletions(con, purge_files)
     # Profile names are unique by strip().casefold(): resolve collisions left by older versions (removing only
     # profiles that own no data) and backfill user_name_keys. A no-op when everything is consistent.
     dedupe_profiles(con)
@@ -360,6 +365,9 @@ def register_user(con: duckdb.DuckDBPyConnection, user_id: str, display_name: st
     user = User(user_id=user_id, display_name=display_name)
     if con.execute("SELECT 1 FROM users WHERE user_id = ?", [user.user_id]).fetchone():
         raise ConfigError(f"user {user.user_id!r} is already registered")
+    if con.execute("SELECT 1 FROM profile_deletions WHERE user_id = ?", [user.user_id]).fetchone():
+        # its journal row is still there (files not purged yet): the next open would delete the new profile
+        raise ConfigError(f"user {user.user_id!r} is still being deleted")
     taken = profile_owning_name(con, user.display_name)
     if taken:
         raise ProfileNameTaken(user.display_name, *taken)
@@ -464,7 +472,19 @@ def _delete_rows_child_first(con: duckdb.DuckDBPyConnection, user_id: str, table
         done.append(t)
 
 
-def delete_profile(con: duckdb.DuckDBPyConnection, user_id: str) -> dict[str, int]:
+def _finish_deletion(con: duckdb.DuckDBPyConnection, user_id: str, purge_files: Callable[[str], None]) -> None:
+    """Remove the profile's files, then its journal row. If the files cannot be removed the row stays, so the
+    next open with a ``purge_files`` tries again."""
+    try:
+        purge_files(user_id)
+    except OSError:
+        log.warning("files of a deleted profile could not be removed; retrying on the next open", exc_info=True)
+        return
+    con.execute("DELETE FROM profile_deletions WHERE user_id = ?", [user_id])
+
+
+def delete_profile(con: duckdb.DuckDBPyConnection, user_id: str,
+                   purge_files: Callable[[str], None] | None = None) -> dict[str, int]:
     """Permanently delete one profile and every row it owns, touching no other profile. All-or-nothing.
 
     Every statement is ``DELETE FROM <table> WHERE user_id = ?`` (all 21 per-profile tables carry ``user_id``),
@@ -477,6 +497,9 @@ def delete_profile(con: duckdb.DuckDBPyConnection, user_id: str) -> dict[str, in
       4. if the process dies mid-way, the journal row survives and ``init_schema`` finishes the deletion on the
          next open (the user had confirmed it).
     Returns rows deleted per table (tables with none are omitted). Raises ``ProfileNotFound``.
+
+    ``purge_files(user_id)`` removes what the profile owns outside the database (the API's inbox). It runs after
+    the rows are gone, and the journal row is kept until it succeeds.
     """
     if not con.execute("SELECT 1 FROM users WHERE user_id = ?", [user_id]).fetchone():
         raise ProfileNotFound(f"profile {user_id!r} not found")
@@ -496,7 +519,8 @@ def delete_profile(con: duckdb.DuckDBPyConnection, user_id: str) -> dict[str, in
     done: list[str] = []
     try:
         _delete_rows_child_first(con, user_id, tables, done)
-        con.execute("DELETE FROM profile_deletions WHERE user_id = ?", [user_id])
+        if purge_files is None:
+            con.execute("DELETE FROM profile_deletions WHERE user_id = ?", [user_id])
     except Exception:
         con.begin()
         try:
@@ -510,15 +534,20 @@ def delete_profile(con: duckdb.DuckDBPyConnection, user_id: str) -> dict[str, in
     finally:
         for s in snap.values():
             con.execute(f"DROP TABLE IF EXISTS {s}")
+    if purge_files is not None:  # outside the try: the rows are gone for good, nothing to restore
+        _finish_deletion(con, user_id, purge_files)
     return {t: n for t, n in counts.items() if n}
 
 
-def resume_profile_deletions(con: duckdb.DuckDBPyConnection) -> list[str]:
-    """Finish deletions a crash interrupted (journal rows left in ``profile_deletions``). Returns their user_ids."""
+def resume_profile_deletions(con: duckdb.DuckDBPyConnection,
+                             purge_files: Callable[[str], None] | None = None) -> list[str]:
+    """Finish deletions a crash interrupted (journal rows left in ``profile_deletions``). Returns their user_ids.
+    Without ``purge_files`` only the database rows go; the journal row is kept for an opener that knows the files."""
     pending = [u for (u,) in con.execute("SELECT user_id FROM profile_deletions ORDER BY user_id").fetchall()]
     for uid in pending:
         _delete_rows_child_first(con, uid, profile_tables_child_first(con), [])
-        con.execute("DELETE FROM profile_deletions WHERE user_id = ?", [uid])
+        if purge_files is not None:
+            _finish_deletion(con, uid, purge_files)
     return pending
 
 

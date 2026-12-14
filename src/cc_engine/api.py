@@ -160,7 +160,7 @@ class Store:
                 if self.db_path != ":memory:":
                     Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
                 self._con = duckdb.connect(self.db_path)
-                init_schema(self._con, self.sql_dir)
+                init_schema(self._con, self.sql_dir, purge_files=self.purge_inbox)
             try:
                 yield self._con
             except BaseException:
@@ -179,6 +179,11 @@ class Store:
 
     def inbox(self, user_id: str) -> Path:
         return self.inbox_dir / user_id
+
+    def purge_inbox(self, user_id: str) -> None:
+        inbox = self.inbox(user_id)  # user_ids match ^[A-Za-z0-9_-]{1,64}$, so this stays inside the inbox root
+        if inbox.is_dir():
+            shutil.rmtree(inbox)
 
 
 def get_store(request: Request) -> Store:
@@ -589,18 +594,19 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 (flat route table)
     def delete_profile_route(store: StoreDep, user_id: UserPath) -> dict[str, Any]:
         """Permanently delete a profile and everything it owns (cards, rules, mappings, transactions, refunds,
         payments, EMI schedules, cycles, rewards, caps, runs, DQ results), plus its inbox files. No other profile's
-        rows are touched. All-or-nothing (see ``config_loader.delete_profile``). 404 if the profile does not exist."""
+        rows are touched. All-or-nothing (see ``config_loader.delete_profile``). 404 if the profile does not exist.
+        ``inbox_files_pending`` is true when the files could not be removed yet (retried at the next start)."""
         with store.session() as con:
             _require_user(con, user_id)
+            inbox = store.inbox(user_id)
+            files = len(list(inbox.glob("*"))) if inbox.is_dir() else 0
             try:
-                rows = delete_profile(con, user_id)
+                rows = delete_profile(con, user_id, purge_files=store.purge_inbox)
             except ProfileNotFound as exc:
                 raise HTTPException(404, str(exc)) from exc
-            inbox = store.inbox(user_id)  # user_id matched ^[A-Za-z0-9_-]{1,64}$, so this stays inside the inbox root
-            files = len(list(inbox.glob("*"))) if inbox.is_dir() else 0
-            if inbox.is_dir():
-                shutil.rmtree(inbox)
-            return {"deleted": True, "rows_deleted": rows, "inbox_files_deleted": files}
+            pending = inbox.is_dir()  # could not be removed now: the journal keeps it for the next start
+            return {"deleted": True, "rows_deleted": rows, "inbox_files_deleted": 0 if pending else files,
+                    "inbox_files_pending": pending}
 
     @app.put("/users/{user_id}")
     def rename_profile(store: StoreDep, user_id: UserPath, body: UserRenameIn) -> dict[str, Any]:
