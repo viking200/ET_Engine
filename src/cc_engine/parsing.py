@@ -97,14 +97,14 @@ def parse_optional_date(value: str | None, field: str = "date") -> date | None:
     return None if clean(value) == "" else parse_date(value, field)
 
 
-def parse_bool(value: str | None, field: str = "flag") -> bool:
-    """Blank -> False. Accepts TRUE/FALSE, Y/N, YES/NO, 1/0 (case-insensitive)."""
+def parse_bool(value: str | None, field: str = "flag", code: str = "BAD_EMI") -> bool:
+    """Blank -> False. Accepts TRUE/FALSE, Y/N, YES/NO, 1/0 (case-insensitive). ``code`` = quarantine reason."""
     s = clean(value).upper()
     if s in _TRUE:
         return True
     if s in _FALSE:
         return False
-    raise ParseError("BAD_EMI", f"{field} {value!r} is not a boolean (TRUE/FALSE, Y/N, 1/0)")
+    raise ParseError(code, f"{field} {value!r} is not a boolean (TRUE/FALSE, Y/N, 1/0)")
 
 
 def parse_optional_positive_int(value: str | None, field: str = "value") -> int | None:

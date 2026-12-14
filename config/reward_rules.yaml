@@ -1,4 +1,5 @@
 # Starter file: EMPTY on purpose. Reward rules are created per user/card at runtime via the UI/API
 # (stored in cfg_reward_rules). Entry shape: see tests/fixtures/reward_rules.yaml.
-# Money/caps in paise, rates in bps.
+# Money/caps in paise, rates in bps. `priority` is optional and ignored: precedence is auto-assigned
+# from the rule type (excluded MERCHANT > excluded CATEGORY > MERCHANT > CATEGORY > DEFAULT).
 rules: []

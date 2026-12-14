@@ -11,7 +11,9 @@ import pytest
 
 from cc_engine.bronze import ingest_file
 from cc_engine.config_loader import lint_config, load_user_config
-from cc_engine.silver import build_silver, cycle_key_add, cycle_range, cycle_window, map_cycle
+from cc_engine.silver import (
+    build_silver, cycle_key_add, cycle_range, cycle_start_date, cycle_window, days_in_month, map_cycle,
+)
 
 from conftest import FIXTURES_DIR, TEST_USER, fetch_dicts, txn, write_csv
 
@@ -106,7 +108,7 @@ def test_fixture_card_boundaries(card_terms, card_id, d, key, start, end, due):
 
 
 # --- pure mapper: exhaustive properties -------------------------------------------------------
-@pytest.mark.parametrize("start_day", range(1, 29))
+@pytest.mark.parametrize("start_day", range(1, 32))
 def test_every_day_maps_into_a_contiguous_cycle(start_day):
     due_days = 21
     d, last = date(2023, 1, 1), date(2025, 12, 31)  # includes leap year 2024
@@ -114,7 +116,9 @@ def test_every_day_maps_into_a_contiguous_cycle(start_day):
     while d <= last:
         w = map_cycle(d, start_day, due_days)
         assert w.cycle_start_date <= d <= w.cycle_end_date
-        assert w.cycle_start_date.day == start_day
+        # start day is the configured day, clamped to the month's last day when the month is shorter
+        s = w.cycle_start_date
+        assert s.day == min(start_day, days_in_month(s.year, s.month))
         assert w.billing_cycle == f"{w.cycle_start_date.year:04d}-{w.cycle_start_date.month:02d}"
         assert w.due_date - w.cycle_end_date == timedelta(days=due_days)
         nxt = map_cycle(w.cycle_end_date + timedelta(days=1), start_day, due_days)
@@ -126,10 +130,80 @@ def test_every_day_maps_into_a_contiguous_cycle(start_day):
         d += timedelta(days=1)
 
 
-@pytest.mark.parametrize("bad", [0, 29, 31, -1])
-def test_start_day_outside_1_to_28_is_rejected(bad):
+@pytest.mark.parametrize("bad", [0, 32, -1])
+def test_start_day_outside_1_to_31_is_rejected(bad):
     with pytest.raises(ValueError):
         map_cycle(date(2026, 1, 15), bad, 10)
+
+
+# --- month-end clamping for cycle_start_day 29 / 30 / 31 ----------------------------------------
+@pytest.mark.parametrize("y, m, start_day, expected", [
+    (2025, 2, 29, "2025-02-28"), (2024, 2, 29, "2024-02-29"),      # non-leap / leap February
+    (2025, 2, 30, "2025-02-28"), (2024, 2, 30, "2024-02-29"),
+    (2025, 2, 31, "2025-02-28"), (2024, 2, 31, "2024-02-29"),
+    (2026, 4, 31, "2026-04-30"), (2026, 6, 31, "2026-06-30"),      # 30-day months
+    (2026, 9, 30, "2026-09-30"), (2026, 11, 29, "2026-11-29"),
+    (2026, 3, 31, "2026-03-31"), (2026, 5, 31, "2026-05-31"),      # 31-day months: no clamp, back to the 31st
+])
+def test_cycle_start_date_clamps_to_month_end(y, m, start_day, expected):
+    assert cycle_start_date(y, m, start_day) == D(expected)
+
+
+@pytest.mark.parametrize("start_day, d, key, start, end", [
+    # 31: Feb clamps to 28 (non-leap) / 29 (leap); the cycle before ends the day before that clamped start
+    (31, "2025-02-27", "2025-01", "2025-01-31", "2025-02-27"),
+    (31, "2025-02-28", "2025-02", "2025-02-28", "2025-03-30"),
+    (31, "2025-03-30", "2025-02", "2025-02-28", "2025-03-30"),
+    (31, "2025-03-31", "2025-03", "2025-03-31", "2025-04-29"),
+    (31, "2024-02-28", "2024-01", "2024-01-31", "2024-02-28"),
+    (31, "2024-02-29", "2024-02", "2024-02-29", "2024-03-30"),
+    (31, "2026-04-30", "2026-04", "2026-04-30", "2026-05-30"),     # 30-day month clamps to the 30th
+    (31, "2026-05-31", "2026-05", "2026-05-31", "2026-06-29"),
+    # 30
+    (30, "2025-02-28", "2025-02", "2025-02-28", "2025-03-29"),
+    (30, "2024-02-29", "2024-02", "2024-02-29", "2024-03-29"),
+    (30, "2024-02-28", "2024-01", "2024-01-30", "2024-02-28"),
+    (30, "2026-04-30", "2026-04", "2026-04-30", "2026-05-29"),
+    (30, "2026-05-31", "2026-05", "2026-05-30", "2026-06-29"),
+    # 29
+    (29, "2025-02-28", "2025-02", "2025-02-28", "2025-03-28"),     # non-leap: clamps to 28th
+    (29, "2025-02-27", "2025-01", "2025-01-29", "2025-02-27"),
+    (29, "2024-02-29", "2024-02", "2024-02-29", "2024-03-28"),     # leap: the 29th exists
+    (29, "2024-02-28", "2024-01", "2024-01-29", "2024-02-28"),
+    (29, "2026-04-29", "2026-04", "2026-04-29", "2026-05-28"),
+])
+def test_month_end_clamped_cycle_boundaries(start_day, d, key, start, end):
+    w = map_cycle(D(d), start_day, 20)
+    assert (w.billing_cycle, w.cycle_start_date, w.cycle_end_date) == (key, D(start), D(end))
+    assert w.due_date == D(end) + timedelta(days=20)
+    assert cycle_window(key, start_day, 20) == w
+
+
+def test_clamped_card_31st_through_silver(db, run_id, tmp_path):
+    """A user card created with cycle_start_day 31 maps Feb / 30-day-month spend through build_silver."""
+    from cc_engine.config_loader import save_config
+    from cc_engine.models import CardSpec, UserConfig
+
+    card = CardSpec(card_id="EOM", display_name="Month-end card", issuer="Bank", cycle_start_day=31,
+                    due_days_after_cycle_end=20, reward_unit="CASHBACK", unit_value_paise_num=1,
+                    unit_value_paise_den=1).bind(TEST_USER)
+    save_config(db, UserConfig(user_id=TEST_USER, cards=(card,)))
+    f = write_csv(tmp_path / "eom.csv", [
+        txn("EOM", "2025-02-27", "100", merchant="AMAZON"),
+        txn("EOM", "2025-02-28", "100", merchant="AMAZON"),
+        txn("EOM", "2025-04-30", "100", merchant="AMAZON"),
+    ])
+    ingest_file(db, TEST_USER, f, run_id)
+    build_silver(db, TEST_USER, run_id, as_of=date(2025, 7, 1))
+    got = [(str(r["txn_date"]), r["billing_cycle"]) for r in fetch_dicts(
+        db, "SELECT txn_date, billing_cycle FROM silver_transactions WHERE card_id = 'EOM' ORDER BY txn_date")]
+    assert got == [("2025-02-27", "2025-01"), ("2025-02-28", "2025-02"), ("2025-04-30", "2025-04")]
+    cycles = {r["billing_cycle"]: (str(r["cycle_start_date"]), str(r["cycle_end_date"]))
+              for r in fetch_dicts(db, "SELECT * FROM silver_billing_cycles WHERE card_id = 'EOM'")}
+    assert cycles == {
+        "2025-01": ("2025-01-31", "2025-02-27"), "2025-02": ("2025-02-28", "2025-03-30"),
+        "2025-03": ("2025-03-31", "2025-04-29"), "2025-04": ("2025-04-30", "2025-05-30"),
+    }
 
 
 @pytest.mark.parametrize("due_days, expected", [(0, "2026-01-31"), (60, "2026-04-01")])

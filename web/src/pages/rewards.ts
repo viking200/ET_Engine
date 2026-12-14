@@ -1,74 +1,82 @@
 import { api } from "../api";
 import { formatBps, formatPaise } from "../money";
+import { attribution, capStatusLabel, cardName, filterCaps, LEDGER_NOTE, remainingText, windowPeriod, windowType, windowValue, type CapFilter } from "../rewardsView";
 import type { Ctx } from "../state";
-import type { CapUsage, Card, LedgerRow } from "../types";
-import { badge, disclosure, empty, h, select, table } from "../ui";
-
-const WINDOW_LABEL: Record<string, string> = { CYCLE: "billing cycle", MONTH: "month", QUARTER: "quarter", YEAR: "year", ROLLING_90D: "rolling 90 days" };
+import type { CapUsage, LedgerRow } from "../types";
+import { badge, empty, h, select, table } from "../ui";
 
 function capBar(c: CapUsage): HTMLElement {
   // percentage by integer division only (display), never fed back into any calculation
   const pct = c.cap_amount_paise > 0 ? Math.min(100, Math.trunc((c.used_paise * 100) / c.cap_amount_paise)) : 0;
-  return h("div", { class: "bar", title: `${pct}% used` }, h("div", { class: `fill${pct >= 100 ? " full" : ""}`, style: `width:${pct}%` }));
+  return h("div", { class: "bar", role: "img", "aria-label": `${pct}% of cap earned` }, h("div", { class: `fill${pct >= 100 ? " full" : ""}`, style: `width:${pct}%` }));
 }
-
-const unitText = (cards: Card[], cardId: string, units: number): string => {
-  const c = cards.find((x) => x.card_id === cardId);
-  return c?.reward_unit === "POINTS" ? `${units} pts` : formatPaise(units);
-};
 
 export async function renderRewards(ctx: Ctx): Promise<HTMLElement> {
   const uid = ctx.user.user_id;
-  const filter = { card_id: "", entry_type: "", cap_status: "" };
+  const filter = { card_id: "", entry_type: "" };
+  const capFilter: CapFilter = { card_id: "", merchant: "", category: "", window: "" };
   const [cards, caps] = await Promise.all([api.listCards(uid), api.capUsage(uid)]);
   const root = h("div", { class: "stack" });
   if (!cards.length) return h("div", { class: "panel" }, empty("No cards yet — add one in Setup."));
+  const cardOptions: [string, string][] = [["", "All cards"], ...cards.map((c) => [c.card_id, c.display_name] as [string, string])];
 
-  // --- cap usage (concise by default)
+  // --- cap usage
   const capSec = h("section", { class: "panel" }, h("h2", null, "Reward cap usage"));
   if (!caps.data.length) capSec.append(h("p", { class: "muted" }, "No capped reward rules have been used yet."));
-  else capSec.append(table<CapUsage>([
-    { head: "Card / group", cell: (c) => h("div", null, h("strong", null, c.cap_group), h("div", { class: "muted" }, c.card_id)) },
-    { head: "Window", cell: (c) => h("div", null, c.cap_window_key, h("div", { class: "muted" }, WINDOW_LABEL[c.cap_window_type] ?? c.cap_window_type)) },
-    { head: "Used", cls: "num", cell: (c) => `${formatPaise(c.used_paise)} / ${formatPaise(c.cap_amount_paise)}` },
-    { head: "", cell: capBar },
-    { head: "Left", cls: "num", cell: (c) => formatPaise(c.remaining_paise) },
-  ], caps.data), disclosure("How caps are counted", h("p", { class: "muted" },
-    "Used = accrued − clawed back. Rules sharing a cap group share one bucket. A transaction that crosses the cap is PARTIAL_CAP: only the headroom is granted.")));
+  else {
+    const capHost = h("div");
+    const show = () => {
+      const rows = filterCaps(caps.data, capFilter);
+      capHost.replaceChildren(rows.length ? table<CapUsage>([
+        { head: "Card", cell: (c) => h("div", null, h("strong", null, cardName(cards, c.card_id)), h("div", { class: "muted" }, c.rule_names.join(", "))) },
+        { head: "Window", cell: (c) => h("div", null, windowPeriod(c.cap_window_key), h("div", { class: "muted" }, windowType(c.cap_window_type))) },
+        { head: "Cashback Earned", cls: "num", cell: (c) => formatPaise(c.used_paise) },
+        { head: "Remaining", cls: "num", cell: remainingText },
+        { head: "", cell: capBar },
+      ], rows) : h("p", { class: "muted" }, "No caps match."));
+    };
+    const picker = (key: keyof CapFilter, label: string, options: [string, string][]) => {
+      const s = select(`cap_${key}`, options, "");
+      s.setAttribute("aria-label", label);
+      s.addEventListener("change", () => { capFilter[key] = s.value; show(); });
+      return s;
+    };
+    const unique = (values: string[]): [string, string][] => [...new Set(values)].sort().map((v) => [v, v]);
+    const windows = new Map(caps.data.map((c) => [windowValue(c), `${windowPeriod(c.cap_window_key)} · ${windowType(c.cap_window_type)}`]));
+    capSec.append(h("div", { class: "filter-grid" },
+      picker("card_id", "Card", cardOptions),
+      picker("merchant", "Merchant", [["", "All merchants"], ...unique(caps.data.flatMap((c) => c.merchants))]),
+      picker("category", "Category", [["", "All categories"], ...unique(caps.data.flatMap((c) => c.categories))]),
+      picker("window", "Window", [["", "All windows"], ...[...windows].sort((a, b) => b[0].localeCompare(a[0]))])), capHost);
+    show();
+  }
 
   // --- ledger with filters
   const host = h("div");
   const load = async () => {
     host.replaceChildren(h("p", { class: "muted" }, "Loading…"));
-    const env = await api.rewardLedger(uid, { card_id: filter.card_id, entry_type: filter.entry_type, cap_status: filter.cap_status });
+    const env = await api.rewardLedger(uid, filter);
     host.replaceChildren(env.data.length ? table<LedgerRow>([
-      { head: "Date", cell: (r) => r.txn_date },
-      { head: "Card", cell: (r) => r.card_id },
+      { head: "Transaction", cls: "txn-cell", cell: (r) => h("div", null, h("strong", null, attribution(r)), h("div", { class: "muted" }, [cardName(cards, r.card_id), r.rule_name].filter(Boolean).join(" · "))) },
       { head: "Type", cell: (r) => badge(r.entry_type) },
       { head: "Eligible", cls: "num", cell: (r) => formatPaise(r.eligible_spend_paise) },
       { head: "Rate", cls: "num", cell: (r) => formatBps(r.reward_rate_bps) },
-      { head: "Granted", cls: "num", cell: (r) => h("strong", { class: r.signed_reward_paise < 0 ? "neg" : "" }, unitText(cards, r.card_id, r.signed_reward_units)) },
-      { head: "Cap status", cell: (r) => badge(r.cap_status) },
+      { head: "Reward", cls: "num", cell: (r) => h("strong", { class: r.signed_reward_paise < 0 ? "neg" : "" },
+        cards.find((c) => c.card_id === r.card_id)?.reward_unit === "POINTS" ? `${r.signed_reward_units} pts` : formatPaise(r.signed_reward_units)) },
+      { head: "Cap status", cell: (r) => badge(capStatusLabel(r.cap_status), r.cap_status.toLowerCase().replace(/_/g, "-")) },
       { head: "Settlement", cell: (r) => r.settlement_status.toLowerCase() },
-      { head: "Details", cell: (r) => disclosure("Breakdown", h("dl", { class: "dl" },
-        ...([
-          ["Cycle", r.billing_cycle], ["Rule", r.rule_id ?? "none (0% fallback)"], ["Match", r.match_type],
-          ["Raw reward", formatPaise(r.raw_reward_paise)], ["After cap", formatPaise(r.capped_reward_paise)],
-          r.cap_group ? ["Cap bucket", `${r.cap_group} · ${r.cap_window_key} (${formatPaise(r.cap_amount_paise)} per ${WINDOW_LABEL[r.cap_window_type ?? ""] ?? r.cap_window_type})`] : null,
-          r.cap_headroom_before_paise !== null ? ["Headroom before", formatPaise(r.cap_headroom_before_paise)] : null,
-          r.ref_txn_id ? ["Reverses", `${r.ref_txn_id} (${r.ref_billing_cycle})${r.clawback_on_cleared_cycle ? " — original cycle was already cleared" : ""}`] : null,
-          ["Txn", r.txn_id],
-        ] as ([string, string] | null)[]).filter((x): x is [string, string] => x !== null).flatMap(([k, v]) => [h("dt", null, k), h("dd", null, v)]))) },
     ], env.data) : h("p", { class: "muted" }, "No ledger entries match."));
   };
   const on = (key: keyof typeof filter) => (e: Event) => { filter[key] = (e.target as HTMLSelectElement).value; void load(); };
-  const fCard = select("card", [["", "All cards"], ...cards.map((c) => [c.card_id, c.display_name] as [string, string])], "");
+  const fCard = select("card", cardOptions, "");
   const fType = select("type", [["", "All entries"], ["ACCRUAL", "Accruals"], ["CLAWBACK", "Clawbacks"]], "");
-  const fCap = select("cap", [["", "Any cap status"], ["APPLIED", "Applied"], ["PARTIAL_CAP", "Partial cap"], ["CAPPED", "Capped"], ["EXCLUDED", "Excluded"]], "");
-  fCard.addEventListener("change", on("card_id")); fType.addEventListener("change", on("entry_type")); fCap.addEventListener("change", on("cap_status"));
+  fCard.setAttribute("aria-label", "Card");
+  fType.setAttribute("aria-label", "Entry type");
+  fCard.addEventListener("change", on("card_id")); fType.addEventListener("change", on("entry_type"));
   await load();
 
   root.append(capSec, h("section", { class: "panel" }, h("h2", null, "Reward ledger"),
-    h("div", { class: "row wrap filters" }, fCard, fType, fCap), host));
+    h("p", { class: "muted" }, LEDGER_NOTE),
+    h("div", { class: "filter-grid" }, fCard, fType), host));
   return root;
 }

@@ -4,6 +4,279 @@
 **Phase 1, Phase 2 and Stage 3A complete.** Stage 3A = `web/` (Vite + TypeScript, no framework). **Stage 3B is NOT
 started and stays blocked** until the user confirms 3A is complete and explicitly says go.
 
+## Checkpoint — Stage 3A cleanup committed (2026-12-15)
+All cleanup work logged below (up to the CSV import batch fixes) is committed together. Verified before the commit:
+**331 pytest**, **234 vitest**, `tsc --noEmit` and `npm run build` 0 errors. No browser re-check in this step.
+Next: user review of Stage 3A (see "Next task"); styling/theme pass not started.
+
+## Stage 3A — Import CSV batch fixes: re-import after delete, refund bounds, DQ banner (2026-12-14)
+Tests: **331 pytest** (+6 in `test_csv_import_refunds.py`, on the tester's `sampleTransactionsTesting_02.csv`), **234
+vitest** (+5 sample-CSV cases, +3 `dqBanner.test.ts`), `tsc --noEmit` / `npm run build` 0 errors. Headless Chrome (CDP,
+scratch DB, the tester's CSV) at 375px and 1280px: no horizontal overflow; Cases 2/3/4 and the banner flows pass.
+- Root cause of "ORPHAN_REFUND after linking" and "Add anyways drops the batch": rows the user had deleted are
+  tombstoned, so re-importing them was silently skipped (identical bytes: whole file SKIPPED; otherwise each deleted
+  row quarantined DELETED_BY_USER), leaving the refund without its purchase / only the new refund landing.
+- Fix: `POST /ingest/csv` form field `restore_deleted` (sent by the web import only): `bronze.ingest_file(revive=True)`
+  re-lands the tombstoned rows of that upload and lifts their tombstones in the same transaction; for byte-identical
+  re-uploads only those rows are landed (`run_pipeline(revive_files=...)`). CLI / other uploads keep tombstones
+  (`test_deleted_row_is_not_relanded_by_an_overlapping_statement` unchanged).
+- `_csv_refund_problems`: a refund naming a deleted purchase that the upload does not bring back -> 422 (it could only
+  ever become an orphan). Over-refund bound (0 < amount <= remaining refundable) unchanged and covered.
+- Import UI: refunds are bounded by recorded purchases too (`RecordedPurchases`: date + remaining refundable), in file
+  order. A file row that is already recorded is offered only under "Already recorded" (its recorded refunds count).
+  NEEDS FIX rows never reach the upload.
+- DQ banner: `×` dismiss (per run, sessionStorage), status re-read on every navigation as well as after writes; a later
+  failing run shows it again, a passing one clears it (`dqBanner.showDqBanner`).
+- Decision to review: a web import re-adds a previously deleted transaction if it is in the uploaded rows (e.g. an
+  overlapping statement); the preview does not mark such rows yet.
+
+## Stage 3A — Import CSV: column picks, Category, same-file refunds, "Add anyways" (2026-12-14)
+Tests: **325 pytest** (+8 `test_csv_import_refunds.py`), **226 vitest** (+14 `csvImport.test.ts`), `tsc --noEmit` and
+`npm run build` 0 errors. Headless Chrome (CDP, scratch DB) at 375px and 1280px: no horizontal overflow; Vendor ->
+Merchant and Spend Type -> Category picks kept on the same `<select>` (focus kept, keyboard arrows register per press);
+06 Dec refund linked to the 02 Dec purchase of the same file; "Add anyways" refund imported unlinked.
+- Column editor: a user pick beats an auto-detected column (that one falls back to unmatched and is listed); the latest
+  of two picks wins (`withRole`). Listed columns never vanish (`pinnedColumns` + `editorColumns`), and the selects are
+  patched in place instead of re-rendered. New role/alias **Category** (`category`, `merchant category`, ...).
+- Same-file refunds: picker groups "In this file" (ready purchases, same card, dated on/before the refund; `ref_line`)
+  and "Already recorded". Refundable room in the file is counted in file order (as `_csv_refund_problems`). Export fills
+  the purchase's (generated) reference.
+- "Add anyways": on a refund row with no purchase picked; mutually exclusive with "Skip this row" (`setSkip` /
+  `setUnlinked`); exported as `is_unlinked_refund = true`, blank `ref_txn_id`. History shows "Refund · unlinked".
+- **Schema:** bronze `category_raw`, `is_unlinked_refund_raw`; silver `is_unlinked_refund` (CHECK: a refund is linked
+  XOR unlinked); gold `CLAWBACK` may have NULL `ref_txn_id` / `ref_billing_cycle`. Older files upgrade through
+  `rebuild_schema` (`config_loader._ADDED_COLUMNS` / `missing_columns`). Neither new CSV column enters `business_key`.
+- Category: silver uses the file's category (normalized like cfg match keys) only when no merchant mapping applies.
+- Unlinked clawback (gold): rule of the refund's own merchant/category at its amount, floor(amount*bps/10000); EXCLUDED /
+  no rule = 0; capped rules bounded by what the window granted less earlier unlinked claws. No accrual, cap slot or
+  purchase refundable is touched. DQ ORPHAN_REFUND skips `is_unlinked_refund`.
+- Next concrete task: none open from this step. Decision to review: an unlinked refund under a capped rule does not
+  restore cap headroom (the reversed purchase is unknown).
+
+## Stage 3A UX & backend cleanup — Overview "Mark cleared" + cycle status badge (2026-12-14)
+Tests: **317 pytest**, **212 vitest**, `tsc --noEmit` and `npm run build` 0 errors. Headless Chrome (CDP, scratch DB:
+open Dec + unpaid Nov + part-paid Oct) at 375px and 1280px: no horizontal overflow; Mark cleared on Nov recorded ₹900.00
+(Oct + Nov), then Amount due ₹0.00 "All statements paid", both statements Paid, Dec still "Not billed yet".
+- "Mark paid" -> "Mark cleared" (matches the Transactions note). Shown only when `cycleView.canMarkCleared`: a generated
+  statement (not OPEN, started) with `outstanding_paise > 0`. Never on the open cycle, a paid statement or a surplus.
+- Cycle badge via `cycleView.cycleStatusLabel`: an OPEN cycle shows "Not billed yet" (never "Unpaid"; it is outside
+  Amount due); generated statements keep the server payment status. Amount due sub-line says "No statement yet"
+  when no statement exists yet.
+- No API/SQL change: the existing `POST .../cycles/{card}/{cycle}/clear` already records one exact payment and 409s on
+  OPEN. Contract now covered by 3 new tests in `test_payment_status.py` (billed, open, surplus).
+
+## Stage 3A UX & backend cleanup — profile menu at narrow widths (2026-12-14)
+Tests: **120 vitest**, **296 pytest**, `npm run build` 0 errors. Headless Edge (mocked API) at 320/375/1280px with
+short and long names: menu fully inside the viewport, no horizontal overflow.
+- `web/src/menuPosition.ts` (`menuLeft`) right-aligns the menu with its trigger and clamps it to an 8px gutter; re-placed
+  on resize. CSS caps the width at the viewport and wraps long labels.
+
+## Stage 3A UX & backend cleanup — Overview date labels (2026-12-14)
+Tests: **296 pytest**, **116 vitest**, `npm run build` 0 errors. Layout check not re-run (ports busy).
+- Current Cycle card no longer repeats the closing date. Rows: "Statement date" (current cycle = billing date) and
+  "Due date" (`due_date`, any cycle with something outstanding). Amount due sub-line reads "Due date …".
+
+## Stage 3A UX & backend cleanup — Overview copy trim (2026-12-14)
+Tests: **296 pytest**, **113 vitest**, `npm run build` 0 errors. Layout check not re-run (ports busy).
+- "This cycle so far" -> "Current Cycle"; removed the cashback sub-note and the formula paragraph under Statement
+  details. "Credit surplus" now appears only under a negative Closing in Statement details: cycle rows omit a negative
+  closing, and a negative Opening shows signed (`-₹…`) in rows and table. Supersedes the labelling notes below.
+
+## Stage 3A UX & backend cleanup — Phase 4 declutter + sign alignment on Overview (2026-12-14)
+Tests: **296 pytest**, **111 vitest**, `npm run build` 0 errors. Headless Edge (temp DB, two cards incl. surplus, EMI,
+large amounts, all sections open): no horizontal overflow at 375px or 1280px, no console errors.
+- Removed the cashback clawback sub-lines (KPI and Statement details; history is on Rewards) and the duplicate
+  "Credit — lowers your next bill." row note. The note under a negative Amount due remains.
+- Cycle rows show Refunds/Payments as positive amounts, like Statement details. Negative Opening/Closing show as a
+  positive amount labelled "credit surplus" (`cycleView.balanceView` / `cycleFacts`). Amount due stays signed.
+- No DOM test env: declutter is guarded by source-text checks in `cycleView.test.ts` (`overview.ts?raw`).
+
+## Stage 3A UX & backend cleanup — Phase 5: Rewards page (2026-12-14)
+Tests: **296 pytest passed**, **107 vitest** (`rewardsView.test.ts`), `npm run build` 0 errors. Headless Edge at 375px and
+1280px: no horizontal overflow (one-card seed).
+- API (additive, no SQL schema change): reward-ledger rows add `merchant`, `category`, `txn_amount_paise`, `rule_name`;
+  cap-usage rows add `rule_names`, `merchants`, `categories`.
+- Page: names only (no internal ids), Cashback Earned / "X of Y cap", cap filters Card/Merchant/Category/Window,
+  accrual/clawback note; breakdown, cap explainer and cap-status filter removed.
+
+## Stage 3A UX & backend cleanup — Phase 4 fixes 1A/1B: balance reconciliation, clawbacks, negative amount due (2026-12-14)
+Tests: **296 pytest passed** (`test_payment_status.py` 35), `npm run build` 0 errors, **101 vitest**
+(`cycleView.test.ts` 10). Delete regressions (7 + 2 API) pass unchanged. NOT re-checked in a browser (tools unavailable).
+- **Root cause (1A)**: Overview rows showed the settlement view (as-of charges, payments *applied* FIFO, net_due) while
+  Statement details showed the booking view (every txn, payments *received*, running closing); an extra payment or
+  post-bill refund appeared in only one. Now gold's statement CTE counts only txns posted by the build's as-of date
+  (same ledger as `silver_cycle_status`; `build_gold` reads `max(as_of_date)`), and a CHECK enforces
+  `billed_paise = purchases + emi_installments + fees`, so `closing = opening + billed - refunds - payments` on every
+  row. `refunded_paise` dropped (equal to `refunds_paise`). DQ STATEMENT_RECONCILIATION recomputes with the same
+  as-of filter. A future-posted txn now enters gold balances once it posts (catch-up), like EMI installments.
+- **gold_cycle_summary** + `amount_due_paise` (signed: closing when < 0, else outstanding of generated statements up
+  to the cycle; `settlement.amount_due` mirror; CHECK `>= 0 OR = closing`) and `reward_units_clawed_back`.
+  Upgrade marker `("gold_cycle_summary", "amount_due_paise")`.
+- **Overview**: Amount due = latest started row's `amount_due_paise`; negative renders e.g. `-₹5,799.00` in green with
+  inline note "Lowers your next bill; credit limit stays unchanged". Rows: Opening, Billed, Refunds, Payments,
+  Closing (same numbers as Statement details), Left to pay, Due by; negative closing note "Credit — lowers your next
+  bill.". Statement details "Cashback (net)" adds "−₹X clawback" under refund cycles; cashback KPI sub "After ₹X
+  clawed back on refunds". Available credit unchanged (server clamp at the limit).
+- Gold reward ledger / clawback math unchanged.
+
+## Stage 3A UX & backend cleanup — Phase 4: Overview, ordered settlement, credit rollover, credit limit (2026-12-13)
+Tests: **291 pytest passed** (`tests/test_payment_status.py` 30), `npm run build` 0 errors, **100 vitest**
+(`cycleView.test.ts` 9). Delete regressions (7 `test_delete_transaction.py` + 2 API delete tests) pass unchanged.
+Visual check (desktop + 375 px, no horizontal overflow, Mark paid flow) was done on the first Phase 4 iteration
+(2026-12-12); the credit-note / available-credit additions were NOT re-checked in a browser (tools unavailable).
+- **New `src/cc_engine/settlement.py`** (pure): per cycle `billed` (non-EMI purchases + fees + posted EMI
+  installments) and `refunds` (in the refund's own cycle), posted by as_of. Settlement events = payments + surplus
+  refund credit (refunds > billed), walked by **(effective_date, event_rank [CHARGE 0 < REFUND_CREDIT 1 < PAYMENT 2],
+  id)**; each settles the oldest cycle with a due first, the rest rolls forward (also to cycles billed later).
+  `net_due = billed - refunds - credit_applied - payments_applied`; PAID `net_due <= 0`, PARTIALLY_PAID payments > 0,
+  UNPAID otherwise (**carried credit is not a payment**). `available_credit = min(limit, limit - max(0, outstanding))`.
+  Totals per cycle are identical to the old SQL FIFO pool; only the payment/credit split is order-dependent.
+- **silver_cycle_status** + `billed_paise`, `refunds_paise`, `payments_applied_paise`, `credit_applied_paise`,
+  `net_due_paise` (old columns kept; `paid_applied = payments + credit`). BILLED/PARTIAL now keyed on payments:
+  a cycle covered partly by refund credit only is **BILLED** (was PARTIAL) — 2 tests updated
+  (`test_silver` FIFO credit, `test_rewards_and_caps` refund of unpaid cycle). CLEARED = net_due <= 0.
+- **gold_cycle_summary** + `as_of_date`, `billed_paise`, `refunded_paise`, `payments_applied_paise`,
+  `credit_applied_paise`, `net_due_paise`, `outstanding_paise`, `payment_status`, `credit_limit_paise`,
+  `available_credit_paise` (exposure = closing + EMI principal not billed yet). DDL CHECKs tie them together.
+- **cfg_cards.credit_limit_paise** (nullable, > 0; `CardSpec`, YAML schema comment, API create/PUT, Setup form
+  field + fact; `init_schema` ALTER for old files). Only reported, never changes balances.
+- **Upgrade**: `_STALE_DERIVED_COLUMNS` (silver_cycle_status / gold_cycle_summary missing `net_due_paise` /
+  `available_credit_paise`) -> derived data cleared, tables recreated, rebuilt by the next run / catch-up.
+- API: `GET /gold/cycle-summary?payment_status=`. clear-cycle unchanged (sums `outstanding_paise`).
+- **Overview**: KPIs Amount due (+ inline "Credit balance ₹X — offsets your next statement" when the latest closing
+  is negative), This cycle so far (billed), Available credit "of ₹limit" (only with a limit), EMI principal left,
+  cashback. Cycle rows: Billed, Refunds, Credit used, Paid, Balance (negative in green) + inline "₹X credit carried
+  forward to your next statement.", Due by, Mark paid. Not-started cycles excluded. No ids, no tooltips.
+- Not changed: reward-ledger ordering (already `(txn_date, posted, purchase-before-refund, txn_id)`), delete logic.
+- Open: the current (open) cycle also shows a payment badge (tagged "Current cycle").
+## Stage 3A — Phase 3 Fix 2A: refund flow, remaining-refundable bound (2026-12-14)
+Tests: **299 pytest passed** (incl. 3 new refund-bound API tests), `npm run build` 0 errors, **141 vitest** (incl.
+21 in `refund.test.ts`). 375 px + 1280 px checked with headless Edge on a temp DB (temporary harness page, deleted):
+0 px horizontal overflow, pre-fill, boundaries, inline errors, submit blocked with no request, exact-remaining refund.
+- **Bound**: `0 < refund_amount_paise <= remaining_refundable_paise`, remaining = purchase amount - refunds recorded
+  against it in silver (so a deleted refund frees exactly its amount; a purchase with refunds still cannot be deleted).
+  API (`api._refund_problem`): manual REFUND -> 422 with a ₹ message (zero/negative already 422 from the model); a
+  refund whose original purchase is not on that card -> 422 (was: stored, then silver-rejected). CSV upload ->
+  422 listing rows; partial refunds in one file accumulate; rows already landed (re-upload / overlapping export) or
+  tombstoned are skipped by row_hash so idempotent re-uploads stay accepted; unresolved refs still go to silver as
+  before. Messages carry no internal references. Engine (silver/gold) unchanged: CLI loads stay tolerant
+  (REFUND_EXCEEDS_PURCHASE WARN, over-refund claws back 0).
+- `/silver/transactions` adds `refunded_paise` / `refundable_paise` (purchases only).
+- Web: single Refund type; "Original purchase" now sits right under Type; options show `₹X refundable`, fully refunded
+  ones are listed disabled. Picking a purchase pre-fills Amount with the remaining refundable amount (editable; a
+  user-typed amount is never overwritten on re-pick — bug found by the harness and fixed), hint "Up to ₹X refundable
+  (₹Y already refunded)", live inline error (`aria-invalid`), submit blocked locally; API 422s for refunds are shown
+  inline too. Pure logic in `web/src/refund.ts`. Import editor rows are bounded by the API's upload check (no
+  client-side over-refund flag there yet).
+
+## Stage 3A cleanup — Phase 3 follow-up: delete any transaction, time-aware EMI (2026-12-12)
+Tests: **261 pytest passed** (+17: `test_delete_transaction.py` 7, EMI posting/refund-date 5, API 4, schema upgrade 1),
+`npm run build` 0 errors, **91 vitest**. Desktop + 375 px smoke test on the previous (old-schema) smoke DB: live
+upgrade + catch-up, refund-blocked delete, refund delete, EMI delete (balances dropped by exactly the plan), API 422
+for an early refund, schedule expand, no horizontal overflow.
+- **Delete a transaction** (`pipeline.delete_transaction`, `DELETE /users/{id}/transactions/{txn_id}`): refused with
+  409 while silver refunds point at the purchase (`DeleteRefused HAS_REFUNDS`; 404 NOT_FOUND). Otherwise every bronze
+  copy of the row_hash is deleted + tombstoned in **new `ctl_deleted_transactions`** (one transaction,
+  `bronze.remove_landed_rows`), then the pipeline rebuilds silver/gold: EMI plan + all installments, ledger rows,
+  cap headroom (later txns re-evaluated), cycles/balances. Failed rebuild -> rows + tombstone restored and the old state
+  rebuilt, 500 with the run body. Tests assert the rebuilt silver/gold equal a fresh DB that never had the row
+  (regular, capped, EMI). A tombstoned row met in a later file is quarantined `DELETED_BY_USER` (not a DQ warning).
+  Inbox CSVs are left as uploaded (the tombstone, not the file, keeps the row out).
+- **Refund dated before its purchase** is rejected: manual POST 422, CSV upload pre-validated 422 (same-file or recorded
+  purchase; nothing stored), silver reject `REFUND_REF_BEFORE_PURCHASE` (counted by ORPHAN_REFUND, ERROR) for anything
+  else in bronze; UI picker/import editor flag it too. Also fixed gold ordering: a same-day refund of a later-*posted*
+  purchase was processed before it (no clawback); the refund now sorts after its purchase on both date keys.
+- **Time-aware EMI**: `silver_emi_schedules` keeps the full schedule + `posts_on` (cycle start; installment 1 = the
+  purchase's posting date) + `is_posted` (`posts_on <= as_of`); its FK to `silver_billing_cycles` is gone, and billing
+  cycles cover transactions + posted installments only (no future cycles). Status/gold/DQ count posted installments
+  only. **New `silver_emi_plans`** (OPEN while posted < tenure, CLOSED at tenure/tenure; posted_paise, remaining
+  principal, next_cycle/next_posts_on). `refresh_cycle_status` does not re-post (needs `build_silver`).
+- **Schema upgrade**: `init_schema` detects the old FK (`stale_derived_tables`), empties every user's derived tables
+  (`silver.clear_derived`, tiered), drops + recreates `silver_emi_schedules`; data is rebuilt by the next run.
+  **`POST /users/{id}/pipeline/catch-up`** re-runs as of today when silver's as-of date is older (or missing) and the
+  inbox has files; the web app calls it on load, so new cycles/installments appear without a write.
+- New reads: `/silver/transactions` adds `emi_id`, `emi_status`, `emi_installments_posted`, `refund_count`;
+  `GET /silver/emi-plans`; `/silver/emi-schedules?txn_id=` used by the UI.
+- **Web**: "Transaction history" = every transaction, 25 per page + Show more, card filter, ⋮ Delete… on each row with a
+  confirm describing what goes (a purchase with refunds explains to delete them first). EMI rows show `EMI <n>m` +
+  OPEN/CLOSED + posted count; "Schedule ▸" loads the schedule on demand (posted vs upcoming with post dates).
+  Overview's EMI table shows Posted/Upcoming.
+- Gap: silver-*rejected* rows (e.g. a legacy early refund) are not in the history, so they cannot be deleted from the
+  UI and keep DQ_FAILED until removed (pre-existing for unresolved refunds).
+
+## Stage 3A UX & backend cleanup — Phase 3: Transactions page (2026-12-12)
+Tests: **244 pytest passed** (+2 API), `npm run build` 0 errors, **90 vitest** (+47 `csvImport.test.ts`). Desktop +
+375 px smoke test on a temp DB (fee note, merchant combobox, refund picker, EMI tenures incl. after a Setup change,
+EMI purchase, statement import with preamble/Debit-Credit/flagged rows; no horizontal overflow at 375 px).
+- **New read routes (no schema change)**: `GET /users/{id}/silver/transactions` (`card_id`, `txn_type`, newest first)
+  and `GET /users/{id}/merchants` (history merchants + active mappings: `name`, `category`, `entry_text`, `uses`,
+  `source`). `entry_text` = the latest raw text seen, or the mapping's own pattern, so submitting it makes silver resolve
+  the same merchant/category (tested).
+- **Transactions page**: removed Posted date, Custom txn ref, As-of date, the Pipeline re-run block and the raw
+  file/row-count tables (writes still trigger the run; outcome via toast). Type = Purchase / Refund / Card fee; a Card
+  fee note (0% rewards) shows only for Card fee. Merchant = searchable combobox (`ui.combobox`, ARIA, click/keyboard,
+  no hover) with free text. Refund shows **Original purchase** picker (recent purchases on the card with a
+  `source_txn_ref`, **only those dated on/before the refund**: gold processes by date, so an earlier-dated refund is an
+  orphan -> ORPHAN_REFUND DQ_FAILED; seen in smoke test before the filter). EMI tenures load fresh from `GET /cards/{id}`
+  on toggle/card change. New Recent transactions list (10, Show more).
+- **Import CSV** = highlighted secondary button opening an inline panel. `web/src/csvImport.ts` (pure): header aliases
+  (Date/Txn Date/Narration/Debit/Credit/Dr-Cr…), preamble skip, DD/MM + named-month dates, Dr/Cr/minus/brackets
+  amounts (string -> paise via money.ts), debit -> PURCHASE (fee text -> FEE), payment-like credit -> PAYMENT, other
+  credits flagged. Only unrecognised columns and invalid rows are shown for editing (date, amount, type incl. Refund
+  with picker, skip); ready rows go straight through. Output = engine-format CSV, deterministic, rows without a ref get
+  `csv-<FNV-1a of row+occurrence>` (re-import is de-duplicated; imported purchases are refundable). An untouched
+  engine-format file is uploaded byte-for-byte.
+- Not done: no server-side guard rejecting a refund dated before its purchase (UI prevents it; API/CSV still accept it
+  and the run ends DQ_FAILED). No DOM/component tests for the page (vitest has no DOM env).
+
+## Stage 3A UX & backend cleanup — Phase 1 (2026-12-11)
+Tests: **237 pytest passed** (was 196; +41: clamping/property cases for start days 29-31, auto rule rank, fee
+zero-reward, no manual PAYMENT, API day-31 card). `npm run build` 0 errors, **43 vitest** passed. Desktop smoke test
+on a temp DB: register -> Add profile -> switch via menu -> day-31 card (cycle 2025-02-28..2025-03-30) -> WARN run
+(no banner, footer "System Health · 1 warning") -> System Health page -> rule created without priority.
+- **cycle_start_day 1-31** (`CardSpec`, DDL CHECK). `silver.cycle_start_date` clamps the start to the month's last day
+  per month (31 -> Feb 28/29, Apr 30, back to the 31st in 31-day months); end = day before the next clamped start.
+  Older DB files with the stale `BETWEEN 1 AND 28` CHECK are **upgraded automatically by `init_schema`**
+  (`stale_checks` reads `duckdb_constraints()`; `rebuild_schema` copies every DDL table to temp, drops child-first,
+  recreates from `sql/`, refills parent-first by column name, all in one transaction; `tests/test_schema_upgrade.py`).
+  Verified on a copy of the old warehouse file (all rows kept). `data/warehouse/cc_engine.duckdb` was then deleted and
+  recreated blank on 2026-12-12; cards with day 29/30/31 registered via the API (verification profile removed after).
+  The old `data/inbox/u_*` CSVs belong to profiles that no longer exist. The `duckdb.ConstraintException` -> 422
+  handler stays as a safety net.
+- **Repayment removed from manual entry**: `POST /transactions` accepts `PURCHASE | REFUND | FEE` only; PAYMENT rows
+  are written only by `POST /cards/{card}/payments` and the clear-cycle route (internal `_PaymentTxn`). CSV statement
+  uploads still accept PAYMENT rows (bank exports contain repayments).
+- **Card Fee = 0 rewards**: gold only accrues on PURCHASE (`EARNING_TXN_TYPES`) and claws back on REFUND; FEE/PAYMENT
+  never reach rule matching (no ledger row, no cap headroom used). Behaviour was already so; now explicit + tested.
+- **Rule precedence auto-assigned**: `models.rule_rank(match_type, is_excluded)`: excl. MERCHANT 10 < excl. CATEGORY 20
+  < MERCHANT 30 < CATEGORY 40 < DEFAULT 100 (an excluded DEFAULT still ranks last). `RewardRuleSpec.priority` is
+  optional and always overwritten with the rank (old clients/YAML may still send it); gold orders by the derived rank
+  then rule_id; `init_schema` re-ranks stored rows in place (verified on a copy of the live DB). Lint
+  `DEFAULT_NOT_LAST` removed (impossible now). Note: an excluded CATEGORY now beats a positive MERCHANT rule.
+- **Web shell**: nav = Overview / Transactions / Rewards / Setup only; `+ User` and `Forget` removed from the top bar;
+  `<name> ▾` click menu (no hover) lists profiles to switch, **Add profile** (register / reconnect) and "Remove <name>
+  from this device"; toast `Welcome <name>` (no user id) on register / switch / reconnect; yellow WARN banner removed
+  (red FAILED / DQ_FAILED banners kept); footer **System Health** link (`#/health`, old `#/dq` still works) with a
+  muted warning count. Rule form has no priority input (rules listed in applied order); card form hint says 1-31;
+  manual txn types are Purchase / Refund / Card fee. All `title=` tooltips removed.
+- **Follow-up cleanup**: the reconnect-by-`user_id` form is gone (onboarding screen and Add profile dialog); the
+  onboarding profile list shows names only. The Setup page no longer shows Merchant mappings (section + `+ Add mapping`);
+  the `/merchant-map` API routes, the `api.ts` client methods and pipeline mapping logic are unchanged. With no
+  reconnect UI, "Remove <name> from this device" now warns that the profile cannot be re-added from the app.
+
+## Fix 5A — profile-name uniqueness (2026-12-14)
+- Key = `models.profile_name_key(name) = name.strip().casefold()`. **Schema**: new `user_name_keys(name_key PK,
+  user_id UNIQUE FK users)` (separate table so a rename never updates an indexed `users` column). `register_user`
+  stores the trimmed name, raises `ProfileNameTaken`; new `rename_user`. API: `POST /users` and new
+  `PUT /users/{id}` answer 409 `{code: PROFILE_NAME_TAKEN, message, existing: {user_id, display_name}}`.
+- `dedupe_profiles(con, apply=)` (run by `init_schema` on every open): per collision group removes only profiles
+  owning no row in any user-scoped table; profiles with data are all kept, the later ones renamed "<name> (2)";
+  untrimmed names trimmed; backfills keys. Live DB had 1 profile, no duplicates (backup in scratchpad before upgrade).
+- Web: `src/profiles.ts` (key mirror, dedupe, 409 parsing, inline warning); Add-profile form blocks local duplicates
+  before any request and shows the server's 409 the same way, with "Use <name>" to switch; `users.add` replaces
+  same-name entries; `verifyUsers` dedupes (active wins). Tests: `tests/test_profiles.py` (12), `web/src/profiles.test.ts`.
+  Headless-Edge check at 375x812 and 1280x800: no horizontal overflow, menu inside viewport, warning + switching OK.
+
 ## Stage 3A (`web/`)
 Run: `cd web; npm install; npm run dev` (http://127.0.0.1:5173, strict port: the API's CORS allows only
 `localhost:5173`/`127.0.0.1:5173`) with `uvicorn cc_engine.api:app` on :8000 (override with `VITE_API_BASE`).
@@ -133,4 +406,6 @@ All routes are under `/users/{user_id}` (404 for unknown user):
 - `web/` has no PWA artefacts.
 
 ## Next task
-User review of Stage 3A on desktop. Nothing else is queued; 3B needs the user's explicit go-ahead.
+User review of the Stage 3A cleanup (Phase 1 shell/rules + Phase 3 Transactions page, delete + time-aware EMI,
+Phase 4 Overview + settlement/credit) on desktop incl. a 375 px re-check of the credit notes; decide whether the open cycle should show a payment badge; decide whether rejected rows (System Health) should get a delete action. 3B still needs the user's explicit
+go-ahead.

@@ -23,11 +23,24 @@ import yaml
 from pydantic import BaseModel, ValidationError
 
 from .models import (
+    RULE_RANK_CATEGORY,
+    RULE_RANK_DEFAULT,
+    RULE_RANK_EXCLUDED_CATEGORY,
+    RULE_RANK_EXCLUDED_MERCHANT,
+    RULE_RANK_MERCHANT,
     CardsFile,
     MerchantMapFile,
     RewardRulesFile,
     User,
     UserConfig,
+    profile_name_key,
+)
+
+# SQL mirror of models.rule_rank (used only to re-rank rows stored before precedence was auto-assigned).
+_RANK_SQL = (
+    f"(CASE WHEN match_type = 'DEFAULT' THEN {RULE_RANK_DEFAULT}"
+    f" WHEN match_type = 'MERCHANT' THEN (CASE WHEN is_excluded THEN {RULE_RANK_EXCLUDED_MERCHANT} ELSE {RULE_RANK_MERCHANT} END)"
+    f" ELSE (CASE WHEN is_excluded THEN {RULE_RANK_EXCLUDED_CATEGORY} ELSE {RULE_RANK_CATEGORY} END) END)"
 )
 
 CARDS_FILE = "cards.yaml"
@@ -188,33 +201,281 @@ def lint_config(cfg: UserConfig) -> list[ConfigIssue]:
         card_rules = [r for r in active if r.card_id == card.card_id]
         if not card_rules:
             continue
-        defaults = [r for r in card_rules if r.match_type == "DEFAULT"]
-        if not defaults:
+        # Precedence is derived from rule type (models.rule_rank), so DEFAULT is always evaluated last.
+        if not any(r.match_type == "DEFAULT" for r in card_rules):
             issues.append(ConfigIssue("WARN", "NO_DEFAULT_RULE", f"card {card.card_id}",
                                       "has active rules but no DEFAULT rule; unmatched spend would earn nothing"))
-        elif any(r.priority >= defaults[0].priority for r in card_rules if r.match_type != "DEFAULT"):
-            issues.append(ConfigIssue("WARN", "DEFAULT_NOT_LAST", f"card {card.card_id}",
-                                      "DEFAULT rule priority must be higher (lower precedence) than all other rules"))
     return issues
 
 
 # --- persistence (cfg_* tables) ----------------------------------------------------------------
+_CREATE_TABLE_RE = re.compile(r"CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+(\w+)", re.IGNORECASE)
+# CHECKs relaxed since a database file may have been created (DuckDB cannot ALTER a CHECK in place):
+# (table, constraint expression as an old file stores it).
+_STALE_CHECKS = (("cfg_cards", "(cycle_start_day BETWEEN 1 AND 28)"),)
+# Derived (silver/gold) tables whose stored definition predates the current DDL, recognised by an FK they no longer
+# have: (table, referenced table). silver_emi_schedules lost its FK to silver_billing_cycles when installments
+# started posting only once their cycle opens (scheduled ones reference cycles that do not exist yet).
+_STALE_DERIVED_FKS = (("silver_emi_schedules", "silver_billing_cycles"),)
+# Derived tables created before a NOT NULL column was added, recognised by that column missing: (table, column).
+# silver_cycle_status / gold_cycle_summary gained the ordered settlement split (net_due, payments vs credit
+# applied) and gold the per-cycle payment status + available credit.
+_STALE_DERIVED_COLUMNS = (("silver_cycle_status", "net_due_paise"), ("gold_cycle_summary", "net_due_paise"),
+                          ("gold_cycle_summary", "available_credit_paise"), ("gold_cycle_summary", "amount_due_paise"))
+# Columns added together with relaxed CHECKs, recognised by the column missing: (table, column). Upgraded with
+# ``rebuild_schema`` (rows kept; the new columns take their default). Explicitly unlinked refunds brought
+# bronze.category_raw / is_unlinked_refund_raw, silver_transactions.is_unlinked_refund and, in the same DDL
+# generation, the relaxed refund-link CHECKs on silver_transactions and gold_reward_ledger.
+_ADDED_COLUMNS = (("bronze_transactions", "category_raw"), ("bronze_transactions", "is_unlinked_refund_raw"),
+                  ("silver_transactions", "is_unlinked_refund"))
+
+
+def _ddl_scripts(sql_dir: str | Path) -> list[str]:
+    return [p.read_text(encoding="utf-8-sig") for p in sorted(Path(sql_dir).glob("[0-9][0-9]_*.sql"))]
+
+
 def init_schema(con: duckdb.DuckDBPyConnection, sql_dir: str | Path) -> None:
-    """Run sql/01..04 DDL scripts in order (all statements are CREATE ... IF NOT EXISTS)."""
-    for script in sorted(Path(sql_dir).glob("[0-9][0-9]_*.sql")):
-        con.execute(script.read_text(encoding="utf-8-sig"))
+    """Run sql/01..04 DDL scripts in order (all statements are CREATE ... IF NOT EXISTS), then upgrade older files."""
+    scripts = _ddl_scripts(sql_dir)
+    for script in scripts:
+        con.execute(script)
     # Databases created before cfg_cards.is_active existed: add the column in place (no-op otherwise).
     con.execute("ALTER TABLE cfg_cards ADD COLUMN IF NOT EXISTS is_active BOOLEAN DEFAULT TRUE")
+    stale = stale_derived_tables(con)
+    if stale:
+        from .silver import clear_derived  # local: silver -> bronze -> control -> config_loader at import time
+
+        # Derived data only: empty every user's silver/gold (child-first), recreate the outdated tables from the
+        # scripts; the next pipeline run (any write, or the API's catch-up) rebuilds them. Done before
+        # rebuild_schema, which could not refill rows lacking the new NOT NULL columns.
+        clear_derived(con, None)
+        for t in stale:
+            con.execute(f"DROP TABLE {t}")
+        for script in scripts:
+            con.execute(script)
+    if stale_checks(con) or missing_columns(con):
+        rebuild_schema(con, scripts)
+    # Flat EMI processing fee (alternative to the % fee) was added later; existing cards keep 0 = no flat fee.
+    con.execute("ALTER TABLE cfg_cards ADD COLUMN IF NOT EXISTS emi_processing_fee_flat_paise BIGINT DEFAULT 0")
+    con.execute("UPDATE cfg_cards SET emi_processing_fee_flat_paise = 0 WHERE emi_processing_fee_flat_paise IS NULL")
+    # Optional credit limit was added later; existing cards have none (NULL).
+    con.execute("ALTER TABLE cfg_cards ADD COLUMN IF NOT EXISTS credit_limit_paise BIGINT")
+    # Rule precedence is auto-assigned (models.rule_rank). Rows stored before that, with user-entered priorities,
+    # are re-ranked in place (plain column: no FK trouble). gold orders by the derived rank regardless.
+    con.execute(f"UPDATE cfg_reward_rules SET priority = {_RANK_SQL} WHERE priority <> {_RANK_SQL}")
+    # Profile names are unique by strip().casefold(): resolve collisions left by older versions (removing only
+    # profiles that own no data) and backfill user_name_keys. A no-op when everything is consistent.
+    dedupe_profiles(con)
+
+
+def stale_checks(con: duckdb.DuckDBPyConnection) -> list[tuple[str, str]]:
+    """(table, expression) of every known-outdated CHECK constraint still present in this database."""
+    found = []
+    for table, expr in _STALE_CHECKS:
+        hit = con.execute("SELECT 1 FROM duckdb_constraints() WHERE schema_name = 'main' AND table_name = ?"
+                          " AND constraint_type = 'CHECK' AND expression = ?", [table, expr]).fetchone()
+        if hit:
+            found.append((table, expr))
+    return found
+
+
+def missing_columns(con: duckdb.DuckDBPyConnection) -> list[tuple[str, str]]:
+    """(table, column) of every ``_ADDED_COLUMNS`` entry an existing table still lacks."""
+    return [(t, c) for t, c in _ADDED_COLUMNS
+            if con.execute("SELECT 1 FROM duckdb_tables() WHERE schema_name = 'main' AND table_name = ?", [t]).fetchone()
+            and not con.execute("SELECT 1 FROM duckdb_columns() WHERE schema_name = 'main' AND table_name = ?"
+                                " AND column_name = ?", [t, c]).fetchone()]
+
+
+def stale_derived_tables(con: duckdb.DuckDBPyConnection) -> list[str]:
+    """Derived tables whose stored definition is outdated: still carrying a foreign key the current DDL dropped
+    (``_STALE_DERIVED_FKS``) or lacking a column it added (``_STALE_DERIVED_COLUMNS``)."""
+    stale = [table for table, ref in _STALE_DERIVED_FKS if con.execute(
+        "SELECT 1 FROM duckdb_constraints() WHERE schema_name = 'main' AND table_name = ?"
+        " AND constraint_type = 'FOREIGN KEY' AND referenced_table = ?", [table, ref]).fetchone()]
+    for table, column in _STALE_DERIVED_COLUMNS:
+        exists = con.execute("SELECT 1 FROM duckdb_tables() WHERE schema_name = 'main' AND table_name = ?",
+                             [table]).fetchone()
+        has_col = con.execute("SELECT 1 FROM duckdb_columns() WHERE schema_name = 'main' AND table_name = ?"
+                              " AND column_name = ?", [table, column]).fetchone()
+        if exists and not has_col and table not in stale:
+            stale.append(table)
+    return stale
+
+
+def rebuild_schema(con: duckdb.DuckDBPyConnection, scripts: list[str]) -> None:
+    """Recreate every DDL table from the current scripts, keeping all rows, in ONE transaction.
+
+    Used when a constraint must change (DuckDB cannot drop/alter a CHECK). Tables are copied to temp tables,
+    dropped child-first (reverse DDL order, so FKs never dangle), recreated from the scripts and refilled
+    parent-first by column name (columns the new table no longer has are dropped; new ones take their default).
+    Any failure (e.g. an old row that violates a current constraint) rolls the whole upgrade back.
+    """
+    existing = {r[0] for r in con.execute(
+        "SELECT table_name FROM duckdb_tables() WHERE schema_name = 'main'").fetchall()}
+    order = [t for s in scripts for t in _CREATE_TABLE_RE.findall(s) if t in existing]
+    con.begin()
+    try:
+        for t in order:
+            con.execute(f"CREATE TEMP TABLE _upgrade_{t} AS SELECT * FROM main.{t}")
+        for t in reversed(order):
+            con.execute(f"DROP TABLE main.{t}")
+        for script in scripts:
+            con.execute(script)
+        for t in order:
+            new_cols = [r[0] for r in con.execute(
+                "SELECT column_name FROM duckdb_columns() WHERE schema_name = 'main' AND table_name = ?"
+                " ORDER BY column_index", [t]).fetchall()]
+            old_cols = {r[0] for r in con.execute(
+                "SELECT column_name FROM duckdb_columns() WHERE database_name = 'temp' AND table_name = ?",
+                [f"_upgrade_{t}"]).fetchall()}
+            cols = ", ".join(f'"{c}"' for c in new_cols if c in old_cols)
+            con.execute(f"INSERT INTO main.{t} ({cols}) SELECT {cols} FROM _upgrade_{t}")
+            con.execute(f"DROP TABLE _upgrade_{t}")
+        con.commit()
+    except Exception:
+        con.rollback()
+        raise
+
+
+class ProfileNameTaken(ConfigError):
+    """The (trimmed, case-insensitive) profile name already belongs to another profile."""
+
+    def __init__(self, name: str, existing_user_id: str, existing_name: str) -> None:
+        super().__init__(f"A profile named “{existing_name}” already exists. Select that profile instead of "
+                         f"creating “{name}”.")
+        self.existing_user_id, self.existing_name = existing_user_id, existing_name
+
+
+def profile_owning_name(con: duckdb.DuckDBPyConnection, display_name: str) -> tuple[str, str] | None:
+    """(user_id, display_name) of the profile whose name collides with ``display_name``, if any."""
+    return con.execute("SELECT u.user_id, u.display_name FROM user_name_keys k JOIN users u USING (user_id)"
+                       " WHERE k.name_key = ?", [profile_name_key(display_name)]).fetchone()
 
 
 def register_user(con: duckdb.DuckDBPyConnection, user_id: str, display_name: str) -> User:
+    """Create a profile. The name is stored trimmed; a case/whitespace collision raises ``ProfileNameTaken``."""
     user = User(user_id=user_id, display_name=display_name)
     if con.execute("SELECT 1 FROM users WHERE user_id = ?", [user.user_id]).fetchone():
         raise ConfigError(f"user {user.user_id!r} is already registered")
+    taken = profile_owning_name(con, user.display_name)
+    if taken:
+        raise ProfileNameTaken(user.display_name, *taken)
     created_at = datetime.now(timezone.utc).replace(tzinfo=None)
     con.execute("INSERT INTO users (user_id, display_name, created_at) VALUES (?, ?, ?)",
                 [user.user_id, user.display_name, created_at])
+    try:  # the PRIMARY KEY on name_key is the authoritative check
+        con.execute("INSERT INTO user_name_keys (name_key, user_id) VALUES (?, ?)",
+                    [profile_name_key(user.display_name), user.user_id])
+    except duckdb.ConstraintException:
+        con.execute("DELETE FROM users WHERE user_id = ?", [user.user_id])
+        taken = profile_owning_name(con, user.display_name)
+        raise ProfileNameTaken(user.display_name, *(taken or (user.user_id, user.display_name))) from None
     return user.model_copy(update={"created_at": created_at})
+
+
+def rename_user(con: duckdb.DuckDBPyConnection, user_id: str, display_name: str) -> User:
+    """Rename a profile (trimmed). Changing only case/spacing of its own name is allowed; another profile's is not."""
+    _require_user(con, user_id)
+    user = User(user_id=user_id, display_name=display_name)
+    taken = profile_owning_name(con, user.display_name)
+    if taken and taken[0] != user_id:
+        raise ProfileNameTaken(user.display_name, *taken)
+    new_key = profile_name_key(user.display_name)
+    con.begin()
+    try:
+        if not taken:  # key changes: swap the key row (users.display_name is a plain, unindexed column)
+            con.execute("DELETE FROM user_name_keys WHERE user_id = ?", [user_id])
+            con.execute("INSERT INTO user_name_keys (name_key, user_id) VALUES (?, ?)", [new_key, user_id])
+        con.execute("UPDATE users SET display_name = ? WHERE user_id = ?", [user.display_name, user_id])
+        con.commit()
+    except duckdb.ConstraintException:
+        con.rollback()
+        taken = profile_owning_name(con, user.display_name)
+        raise ProfileNameTaken(user.display_name, *(taken or (user_id, user.display_name))) from None
+    except Exception:
+        con.rollback()
+        raise
+    created_at = con.execute("SELECT created_at FROM users WHERE user_id = ?", [user_id]).fetchone()[0]
+    return user.model_copy(update={"created_at": created_at})
+
+
+@dataclass(frozen=True)
+class ProfileCleanup:
+    """What ``dedupe_profiles`` did (or would do): removed empty duplicates, renamed duplicates that hold data,
+    names that were only re-trimmed."""
+    removed: tuple[tuple[str, str], ...] = ()             # (user_id, display_name)
+    renamed: tuple[tuple[str, str, str], ...] = ()        # (user_id, old name, new name)
+    trimmed: tuple[tuple[str, str, str], ...] = ()        # (user_id, old name, new name)
+
+    @property
+    def changed(self) -> bool:
+        return bool(self.removed or self.renamed or self.trimmed)
+
+
+def _tables_owning_user_rows(con: duckdb.DuckDBPyConnection) -> list[str]:
+    return [t for (t,) in con.execute(
+        "SELECT DISTINCT table_name FROM duckdb_columns() WHERE schema_name = 'main' AND column_name = 'user_id'"
+        " AND table_name NOT IN ('users', 'user_name_keys') ORDER BY table_name").fetchall()]
+
+
+def dedupe_profiles(con: duckdb.DuckDBPyConnection, *, apply: bool = True) -> ProfileCleanup:
+    """Resolve profiles whose names collide under ``profile_name_key`` and backfill ``user_name_keys``.
+
+    Never deletes anything a profile owns. Per collision group (oldest first, then user_id):
+      * profiles owning no row in any user-scoped table (cards, rules, mappings, runs, bronze/silver/gold...) are
+        removed, unless the whole group is empty, in which case the oldest is kept;
+      * every profile that owns data is kept: the oldest keeps the name, the others get the first free
+        "<name> (2)", "<name> (3)", ...
+    Names stored with surrounding whitespace are trimmed. One transaction; ``apply=False`` only reports.
+    """
+    rows = con.execute("SELECT user_id, display_name FROM users ORDER BY created_at, user_id").fetchall()
+    tables = _tables_owning_user_rows(con)
+
+    def owns_data(uid: str) -> bool:
+        return any(con.execute(f"SELECT 1 FROM {t} WHERE user_id = ? LIMIT 1", [uid]).fetchone() for t in tables)
+
+    groups: dict[str, list[tuple[str, str]]] = {}
+    for uid, name in rows:
+        groups.setdefault(profile_name_key(name), []).append((uid, name))
+    used = set(groups)
+    removed, renamed, trimmed, final = [], [], [], {}
+    for key, members in groups.items():
+        keep = [m for m in members if owns_data(m[0])] if len(members) > 1 else members
+        keep = keep or members[:1]
+        removed += [m for m in members if m not in keep]
+        base = keep[0][1].strip()
+        for i, (uid, name) in enumerate(keep):
+            new = base
+            if i:
+                n = 2
+                while profile_name_key(f"{base} ({n})") in used:
+                    n += 1
+                new = f"{base} ({n})"
+                used.add(profile_name_key(new))
+                renamed.append((uid, name, new))
+            elif new != name:
+                trimmed.append((uid, name, new))
+            final[uid] = new
+    report = ProfileCleanup(tuple(removed), tuple(renamed), tuple(trimmed))
+    stored = dict(con.execute("SELECT user_id, name_key FROM user_name_keys").fetchall())
+    if not apply or (not report.changed and all(stored.get(u) == profile_name_key(n) for u, n in final.items())
+                     and len(stored) == len(final)):
+        return report
+    con.begin()
+    try:
+        con.execute("DELETE FROM user_name_keys")  # rebuilt below; nothing references this table
+        for uid, _ in removed:
+            con.execute("DELETE FROM users WHERE user_id = ?", [uid])
+        for uid, _, new in renamed + trimmed:
+            con.execute("UPDATE users SET display_name = ? WHERE user_id = ?", [new, uid])
+        con.executemany("INSERT INTO user_name_keys (name_key, user_id) VALUES (?, ?)",
+                        [[profile_name_key(n), u] for u, n in final.items()])
+        con.commit()
+    except Exception:
+        con.rollback()
+        raise
+    return report
 
 
 def save_config(con: duckdb.DuckDBPyConnection, cfg: UserConfig) -> None:
@@ -278,12 +539,14 @@ def _insert_entities(con: duckdb.DuckDBPyConnection, uid: str, cards, rules, map
             con.execute(
                 "INSERT INTO cfg_cards (user_id, card_id, display_name, issuer, network, currency, cycle_start_day,"
                 " due_days_after_cycle_end, reward_unit, unit_value_paise_num, unit_value_paise_den,"
-                " emi_processing_fee_bps, emi_processing_fee_min_paise, emi_interest_rate_bps_annual,"
-                " emi_allowed_tenures_months, created_at, is_active) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                " emi_processing_fee_bps, emi_processing_fee_min_paise, emi_processing_fee_flat_paise,"
+                " emi_interest_rate_bps_annual, emi_allowed_tenures_months, created_at, is_active, credit_limit_paise)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 [uid, c.card_id, c.display_name, c.issuer, c.network, c.currency, c.cycle_start_day,
                  c.due_days_after_cycle_end, c.reward_unit, c.unit_value_paise_num, c.unit_value_paise_den,
-                 e.processing_fee_bps, e.processing_fee_min_paise, e.interest_rate_bps_annual,
-                 list(e.allowed_tenures_months), datetime.now(timezone.utc).replace(tzinfo=None), c.is_active])
+                 e.processing_fee_bps, e.processing_fee_min_paise, e.processing_fee_flat_paise,
+                 e.interest_rate_bps_annual, list(e.allowed_tenures_months), datetime.now(timezone.utc).replace(tzinfo=None), c.is_active,
+                 c.credit_limit_paise])
         for r in rules:
             con.execute(
                 "INSERT INTO cfg_reward_rules (user_id, rule_id, card_id, rule_name, match_type, match_value,"
@@ -319,6 +582,7 @@ def read_config(con: duckdb.DuckDBPyConnection, user_id: str) -> UserConfig:
         row["emi"] = {
             "processing_fee_bps": row.pop("emi_processing_fee_bps"),
             "processing_fee_min_paise": row.pop("emi_processing_fee_min_paise"),
+            "processing_fee_flat_paise": row.pop("emi_processing_fee_flat_paise") or 0,
             "interest_rate_bps_annual": row.pop("emi_interest_rate_bps_annual"),
             "allowed_tenures_months": tuple(row.pop("emi_allowed_tenures_months")),
         }

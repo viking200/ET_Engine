@@ -200,5 +200,9 @@ def test_refund_credit_settles_oldest_cycle_first(db, run_id, tmp_path):
     ingest_file(db, TEST_USER, write_csv(tmp_path / "c.csv", rows), run_id)
     build_silver(db, TEST_USER, run_id, as_of=D("2026-05-01"))
     s = _status(db)
-    assert s["2026-03"] == ("PARTIAL", 150000, 100000, 50000)
+    # April's surplus credit settles March first; credit is not a payment, so March stays BILLED (unpaid)
+    assert s["2026-03"] == ("BILLED", 150000, 100000, 50000)
     assert s["2026-04"] == ("CLEARED", 0, 0, 0)
+    net = {r["billing_cycle"]: (r["credit_applied_paise"], r["net_due_paise"]) for r in fetch_dicts(
+        db, "SELECT * FROM silver_cycle_status WHERE card_id = 'SLICE'")}
+    assert net == {"2026-03": (100000, 50000), "2026-04": (0, -100000)}

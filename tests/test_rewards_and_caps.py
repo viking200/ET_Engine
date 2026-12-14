@@ -65,16 +65,65 @@ def test_pure_helpers_are_integer_and_floor():
     assert window_key("ROLLING_90D", d, "x") == "2026-01-01..2026-03-31"
 
 
-def test_rule_precedence_priority_then_specificity_then_min_txn_fallthrough():
-    def rule(rid, mt, mv, prio, bps, min_txn=0):
-        return Rule(rid, "C", mt, mv, prio, bps, False, min_txn, False, None, "NONE", None)
-    rules = order_rules([rule("d", "DEFAULT", None, 100, 100), rule("c", "CATEGORY", "SHOPPING", 20, 300),
-                         rule("m", "MERCHANT", "FLIPKART", 20, 500), rule("g", "CATEGORY", "TRAVEL", 10, 600, 50_000)])
-    assert select_rule(rules, "FLIPKART", "SHOPPING", 100).rule_id == "m"   # same priority: MERCHANT beats CATEGORY
-    assert select_rule(rules, "AMAZON", "SHOPPING", 100).rule_id == "c"
+def _rule(rid, mt, mv, prio, bps, min_txn=0, excluded=False):
+    return Rule(rid, "C", mt, mv, prio, bps, excluded, min_txn, False, None, "NONE", None)
+
+
+def test_rule_precedence_by_type_then_min_txn_fallthrough():
+    # stored priorities are deliberately "wrong": precedence is derived from the rule type only
+    rules = order_rules([_rule("d", "DEFAULT", None, 0, 100), _rule("c", "CATEGORY", "SHOPPING", 1, 300),
+                         _rule("m", "MERCHANT", "FLIPKART", 99, 500), _rule("g", "CATEGORY", "TRAVEL", 10, 600, 50_000)])
+    assert [r.rule_id for r in rules] == ["m", "c", "g", "d"]
+    assert select_rule(rules, "FLIPKART", "SHOPPING", 100).rule_id == "m"   # MERCHANT beats CATEGORY
+    assert select_rule(rules, "AMAZON", "SHOPPING", 100).rule_id == "c"     # CATEGORY beats DEFAULT
     assert select_rule(rules, "UBER", "TRAVEL", 49_999).rule_id == "d"      # gated by min_txn -> falls through
     assert select_rule(rules, "UBER", "TRAVEL", 50_000).rule_id == "g"
     assert select_rule([r for r in rules if r.match_type != "DEFAULT"], "X", "OTHER", 100) is None
+
+
+def test_excluded_beats_merchant_beats_category_beats_default():
+    rules = order_rules([
+        _rule("base", "DEFAULT", None, 0, 100),
+        _rule("cat_fuel", "CATEGORY", "FUEL", 0, 300),
+        _rule("m_hpcl", "MERCHANT", "HPCL", 0, 500),
+        _rule("x_fuel", "CATEGORY", "FUEL_EXCL", 500, 0, excluded=True),
+        _rule("x_wallet", "CATEGORY", "WALLET", 500, 0, excluded=True),
+        _rule("x_m", "MERCHANT", "PAYTM", 500, 0, excluded=True),
+    ])
+    assert [r.rule_id for r in rules] == ["x_m", "x_fuel", "x_wallet", "m_hpcl", "cat_fuel", "base"]
+    # an excluded category outranks a positive merchant rule for the same transaction
+    assert select_rule(rules, "HPCL", "WALLET", 10_000).rule_id == "x_wallet"
+    assert select_rule(rules, "HPCL", "FUEL", 10_000).rule_id == "m_hpcl"
+    assert select_rule(rules, "PAYTM", "FUEL", 10_000).rule_id == "x_m"
+    assert select_rule(rules, "SHELL", "FUEL", 10_000).rule_id == "cat_fuel"
+    assert select_rule(rules, "SHELL", "OTHER", 10_000).rule_id == "base"
+
+
+def test_rule_rank_is_auto_assigned_on_specs():
+    from cc_engine.models import rule_rank
+    spec = RewardRuleSpec(rule_id="r", card_id="C", rule_name="Fuel excluded", match_type="CATEGORY",
+                          match_value="FUEL", priority=999, reward_rate_bps=0, is_excluded=True)
+    assert spec.priority == rule_rank("CATEGORY", True) == 20
+    no_prio = RewardRuleSpec(rule_id="r", card_id="C", rule_name="Base", match_type="DEFAULT", reward_rate_bps=100)
+    assert no_prio.priority == 100 and no_prio.bind(TEST_USER).priority == 100
+    assert rule_rank("DEFAULT", True) == 100  # an excluded DEFAULT still ranks last
+    assert rule_rank("MERCHANT", True) < rule_rank("CATEGORY", True) < rule_rank("MERCHANT", False) \
+        < rule_rank("CATEGORY", False) < rule_rank("DEFAULT", False)
+
+
+def test_card_fees_accrue_zero_even_when_rules_match(db, tmp_path):
+    """FEE rows (card fees) never reach rule matching: no ledger row, 0 reward, whatever matches."""
+    build_all(db, tmp_path, [
+        txn("FLIPKART_AXIS", "2026-03-10", "1,000", "FEE", merchant="Flipkart", txn_ref="FEE1"),  # MERCHANT 5% rule
+        txn("FLIPKART_AXIS", "2026-03-10", "500", "FEE", merchant="Swiggy", txn_ref="FEE2"),      # CATEGORY 4% rule
+        txn("FLIPKART_AXIS", "2026-03-10", "250", "FEE", merchant="", txn_ref="FEE3"),            # DEFAULT 1.5%
+        buy("FLIPKART_AXIS", "2026-03-10", "1,000", "Flipkart", "B1"),
+    ], as_of="2026-05-01")
+    led = ledger_by_ref(db)
+    assert set(led) == {"B1"} and _r(led, "B1") == ("FLIPKART_AXIS.FLIPKART", 5000, 5000, "APPLIED")
+    cs = fetch_dicts(db, "SELECT * FROM gold_cycle_summary WHERE card_id = 'FLIPKART_AXIS' AND billing_cycle = '2026-03'")[0]
+    assert cs["fees_paise"] == 175_000 and cs["rewards_earned_paise"] == 5_000
+    assert _usage(db, "FK_5PCT") == {"2026-Q1": (5000, 0, 5000, 395000)}  # fees consumed no cap headroom
 
 
 # --- SLICE -------------------------------------------------------------------------------------------
@@ -332,8 +381,10 @@ def test_refund_of_billed_but_unpaid_cycle_is_not_flagged(db, tmp_path):
     build_all(db, tmp_path, [buy("SLICE", "2026-03-05", "1,000", "AMAZON", "U"),
                              buy("SLICE", "2026-03-06", "2,000", "AMAZON", "V"),
                              refund("SLICE", "2026-04-10", "500", "U", "UR")], as_of="2026-06-01")
-    status = db.execute("SELECT status FROM silver_cycle_status WHERE billing_cycle = '2026-03'").fetchone()[0]
-    assert status == "PARTIAL"                                      # the refund credit covers only part of March
+    status, credit, paid = db.execute("SELECT status, credit_applied_paise, payments_applied_paise"
+                                      " FROM silver_cycle_status WHERE billing_cycle = '2026-03'").fetchone()
+    # the refund credit covers only part of March; carried credit is not a payment, so it stays BILLED (unpaid)
+    assert (status, credit, paid) == ("BILLED", 50_000, 0)
     led = ledger_by_ref(db)
     assert led["UR"]["clawback_on_cleared_cycle"] is False and led["UR"]["capped_reward_paise"] == 1000
 

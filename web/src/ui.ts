@@ -1,3 +1,4 @@
+import { runToast, type ToastKind } from "./actionToast";
 import { describeError } from "./api";
 import type { RunPayload } from "./types";
 
@@ -25,7 +26,6 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Attrs | 
 export const clear = (el: Element) => { while (el.firstChild) el.removeChild(el.firstChild); };
 
 // --- toasts -----------------------------------------------------------------------------------
-type ToastKind = "ok" | "warn" | "error" | "info";
 let toastHost: HTMLElement | null = null;
 
 export function toast(kind: ToastKind, title: string, lines: string[] = [], ms = kind === "error" ? 9000 : 4500): void {
@@ -48,14 +48,8 @@ export function toastError(e: unknown): void {
 
 /** Report the outcome of a pipeline run that a write triggered. */
 export function toastRun(run: RunPayload | null | undefined, what: string): void {
-  if (!run || !run.status) { toast("ok", what); return; }
-  switch (run.status) {
-    case "SUCCESS": toast("ok", `${what} — pipeline SUCCESS`); break;
-    case "WARN": toast("warn", `${what} — pipeline finished with warnings`, run.dq_results.filter((d) => !d.passed).map((d) => `${d.check_name}: ${d.detail}`)); break;
-    case "DQ_FAILED": toast("error", `${what} — data-quality gate FAILED`, run.dq_results.filter((d) => !d.passed && d.severity === "ERROR").map((d) => `${d.check_name}: ${d.detail}`), 12000); break;
-    case "FAILED": toast("error", `${what} — pipeline FAILED`, [run.error ?? "unknown error"], 12000); break;
-    default: toast("info", `${what} — pipeline ${run.status}`);
-  }
+  const t = runToast(run, what);  // plain acknowledgement; check detail stays in System Health
+  toast(t.kind, t.title, t.lines, t.ms);
 }
 
 // --- async button wrapper -----------------------------------------------------------------------
@@ -121,6 +115,96 @@ export function badge(text: string, kind = ""): HTMLElement {
 
 export function disclosure(summary: string, ...body: Child[]): HTMLElement {
   return h("details", { class: "disclosure" }, h("summary", null, summary), h("div", { class: "disclosure-body" }, ...body));
+}
+
+// --- row action menu (⋮) --------------------------------------------------------------------------
+export interface MenuAction { label: string; run: () => void | Promise<void>; danger?: boolean }
+
+let openKebab: { list: HTMLElement; btn: HTMLElement } | null = null;
+function closeKebab(): void {
+  if (!openKebab) return;
+  openKebab.list.hidden = true;
+  openKebab.btn.setAttribute("aria-expanded", "false");
+  openKebab = null;
+}
+let kebabWired = false;
+function wireKebab(): void {
+  if (kebabWired) return;
+  kebabWired = true;
+  document.addEventListener("click", (e) => { if (openKebab && !openKebab.list.contains(e.target as Node) && e.target !== openKebab.btn) closeKebab(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeKebab(); });
+  window.addEventListener("resize", closeKebab);
+  window.addEventListener("scroll", closeKebab, true);
+}
+
+/** Compact ⋮ menu. Opens on click (no hover behaviour, no tooltips); the list is fixed-positioned so it is never clipped. */
+export function kebab(label: string, actions: MenuAction[]): HTMLElement {
+  wireKebab();
+  const list = h("div", { class: "kebab-list", role: "menu", hidden: true },
+    actions.map((a) => h("button", {
+      type: "button", role: "menuitem", class: `menu-item${a.danger ? " danger" : ""}`,
+      onclick: () => { closeKebab(); void Promise.resolve(a.run()).catch(toastError); },
+    }, a.label)));
+  const btn = h("button", { type: "button", class: "btn ghost kebab-btn", "aria-label": label, "aria-haspopup": "menu", "aria-expanded": "false" }, "⋮");
+  btn.addEventListener("click", () => {
+    if (openKebab?.btn === btn) { closeKebab(); return; }
+    closeKebab();
+    list.hidden = false;
+    const r = btn.getBoundingClientRect();
+    const w = list.offsetWidth, ht = list.offsetHeight;
+    const left = Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8));
+    const top = r.bottom + 4 + ht > window.innerHeight ? Math.max(8, r.top - ht - 4) : r.bottom + 4;
+    list.style.left = `${left}px`; list.style.top = `${top}px`;
+    btn.setAttribute("aria-expanded", "true");
+    openKebab = { list, btn };
+  });
+  return h("div", { class: "kebab" }, btn, list);
+}
+
+// --- searchable combobox ----------------------------------------------------------------------------
+export interface ComboOption { value: string; label: string; meta?: string; keywords?: string }
+let comboSeq = 0;
+
+/** Free-text input with a filtered suggestion list (ARIA combobox). Opens on typing/focus/ArrowDown, picks on
+ *  click or Enter; the typed text is always kept as the value when nothing is picked. No hover behaviour. */
+export function combobox(name: string, options: ComboOption[], o: { placeholder?: string; maxLength?: number; onChange?: (v: string, picked: ComboOption | null) => void } = {}): { el: HTMLElement; input: HTMLInputElement; setOptions(opts: ComboOption[]): void } {
+  const id = `combo-${++comboSeq}`;
+  const input = h("input", { name, type: "text", placeholder: o.placeholder, maxLength: o.maxLength, autocomplete: "off",
+    role: "combobox", "aria-autocomplete": "list", "aria-expanded": "false", "aria-controls": id });
+  const list = h("ul", { class: "combo-list", role: "listbox", id, hidden: true });
+  let opts = options, shown: ComboOption[] = [], active = -1;
+  const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
+  const exact = (text: string) => opts.find((x) => norm(x.value) === norm(text) || norm(x.label) === norm(text)) ?? null;
+  const close = () => { list.hidden = true; input.setAttribute("aria-expanded", "false"); input.removeAttribute("aria-activedescendant"); active = -1; };
+  const setActive = (i: number) => {
+    active = i;
+    [...list.children].forEach((li, n) => { li.classList.toggle("active", n === i); li.setAttribute("aria-selected", String(n === i)); });
+    if (i >= 0) { input.setAttribute("aria-activedescendant", `${id}-${i}`); (list.children[i] as HTMLElement).scrollIntoView({ block: "nearest" }); }
+  };
+  const pick = (opt: ComboOption) => { input.value = opt.value; close(); o.onChange?.(opt.value, opt); };
+  const open = () => {
+    const t = norm(input.value);
+    shown = opts.filter((x) => !t || norm(`${x.label} ${x.value} ${x.keywords ?? ""}`).includes(t)).slice(0, 8);
+    list.replaceChildren(...shown.map((x, i) => h("li", { id: `${id}-${i}`, role: "option", class: "combo-opt", "aria-selected": "false",
+      onmousedown: (e: Event) => { e.preventDefault(); pick(x); } },
+      h("span", { class: "combo-label" }, x.label), x.meta ? h("span", { class: "combo-meta" }, x.meta) : null)));
+    list.hidden = shown.length === 0;
+    input.setAttribute("aria-expanded", String(!list.hidden));
+    active = -1;
+  };
+  input.addEventListener("input", () => { open(); o.onChange?.(input.value, exact(input.value)); });
+  input.addEventListener("focus", open);
+  input.addEventListener("blur", close);
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown") { e.preventDefault(); if (list.hidden) open(); setActive(Math.min(active + 1, shown.length - 1)); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); setActive(Math.max(active - 1, 0)); }
+    else if (e.key === "Enter" && !list.hidden && active >= 0) { e.preventDefault(); pick(shown[active]!); }
+    else if (e.key === "Escape" && !list.hidden) { e.preventDefault(); close(); }
+  });
+  return {
+    el: h("div", { class: "combo" }, input, list), input,
+    setOptions(next: ComboOption[]) { opts = next; },
+  };
 }
 
 export function empty(msg: string, action?: HTMLElement): HTMLElement {

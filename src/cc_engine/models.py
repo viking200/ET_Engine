@@ -49,6 +49,13 @@ class _Base(BaseModel):
 
 
 # --- users -----------------------------------------------------------------------------------
+def profile_name_key(name: str) -> str:
+    """Uniqueness key of a profile name: ``name.strip().casefold()`` ('Kabira', ' kabira ' and 'KABIRA' collide).
+
+    Stored in ``user_name_keys.name_key`` (PRIMARY KEY), so the database enforces it too."""
+    return name.strip().casefold()
+
+
 class User(_Base):
     user_id: UserId
     display_name: Name
@@ -59,8 +66,16 @@ class User(_Base):
 class EmiTerms(_Base):
     processing_fee_bps: Bps = 0
     processing_fee_min_paise: Paise = 0
+    # Alternative to the % fee: a fixed amount per EMI plan. Mutually exclusive with the % fee and its minimum.
+    processing_fee_flat_paise: Paise = 0
     interest_rate_bps_annual: Bps = 0
     allowed_tenures_months: tuple[Annotated[int, Field(strict=True, gt=0, le=120)], ...] = ()
+
+    @model_validator(mode="after")
+    def _fee_kind_exclusive(self) -> EmiTerms:
+        if self.processing_fee_flat_paise and (self.processing_fee_bps or self.processing_fee_min_paise):
+            raise ValueError("processing fee is either flat or percentage (with optional minimum), not both")
+        return self
 
     @field_validator("allowed_tenures_months")
     @classmethod
@@ -73,18 +88,22 @@ class EmiTerms(_Base):
 class CardSpec(_Base):
     card_id: EntityId
     display_name: Name
-    issuer: Name
+    # issuer / network / currency / reward unit and unit value are not asked for in the UI; they default here.
+    issuer: Name = "Unspecified"
     network: Name | None = None
     currency: Annotated[str, StringConstraints(pattern=r"^[A-Z]{3}$")] = "INR"
-    # Cycle starts on cycle_start_day each month, ends the day before the next start.
-    cycle_start_day: Annotated[int, Field(strict=True, ge=1, le=28)]
+    # Cycle starts on cycle_start_day each month, ends the day before the next start. 29/30/31 are clamped to
+    # the last day of shorter months (e.g. 31 -> Feb 28/29, Apr 30); see silver.cycle_start_date.
+    cycle_start_day: Annotated[int, Field(strict=True, ge=1, le=31)]
     due_days_after_cycle_end: Annotated[int, Field(strict=True, ge=0, le=60)]
-    reward_unit: RewardUnit
+    reward_unit: RewardUnit = "CASHBACK"
     # 1 reward unit == unit_value_paise_num / unit_value_paise_den paise (integer ratio, no floats).
-    unit_value_paise_num: PositivePaise
-    unit_value_paise_den: PositivePaise
+    unit_value_paise_num: PositivePaise = 1
+    unit_value_paise_den: PositivePaise = 1
     emi: EmiTerms = EmiTerms()
     is_active: bool = True  # False = retired card: history stays, new transactions are refused by the API
+    # Sanctioned credit limit (optional). Only used to report available credit; never changes balances.
+    credit_limit_paise: PositivePaise | None = None
 
     def bind(self, user_id: str) -> Card:
         return Card(user_id=user_id, **self.model_dump())
@@ -95,13 +114,37 @@ class Card(CardSpec):
 
 
 # --- reward rules ----------------------------------------------------------------------------
+# Deterministic rule precedence, derived from the rule's type only (no user-entered numbers):
+#   excluded MERCHANT > excluded CATEGORY > MERCHANT > CATEGORY > DEFAULT   (lower rank wins)
+# A DEFAULT rule always ranks last, even when excluded ("unmatched spend earns nothing"): an exclusion only
+# outranks positive rules when it targets a merchant or category.
+RULE_RANK_EXCLUDED_MERCHANT = 10
+RULE_RANK_EXCLUDED_CATEGORY = 20
+RULE_RANK_MERCHANT = 30
+RULE_RANK_CATEGORY = 40
+RULE_RANK_DEFAULT = 100
+
+
+def rule_rank(match_type: str, is_excluded: bool) -> int:
+    """Internal precedence rank of a reward rule (stored in cfg_reward_rules.priority; lower wins)."""
+    if match_type == "DEFAULT":
+        return RULE_RANK_DEFAULT
+    if match_type == "MERCHANT":
+        return RULE_RANK_EXCLUDED_MERCHANT if is_excluded else RULE_RANK_MERCHANT
+    if match_type == "CATEGORY":
+        return RULE_RANK_EXCLUDED_CATEGORY if is_excluded else RULE_RANK_CATEGORY
+    raise ValueError(f"unknown match_type {match_type!r}")
+
+
 class RewardRuleSpec(_Base):
     rule_id: EntityId
     card_id: EntityId
     rule_name: Name
     match_type: MatchType
     match_value: MatchKey | None = None  # canonical merchant or category; None only for DEFAULT
-    priority: Annotated[int, Field(strict=True, ge=0)]  # lower wins; DEFAULT should be the highest
+    # Auto-assigned from (match_type, is_excluded) by ``rule_rank``; any value supplied by a client or an older
+    # YAML file is accepted for compatibility and overwritten, so precedence never depends on user input.
+    priority: Annotated[int, Field(strict=True, ge=0)] | None = None
     reward_rate_bps: Bps
     is_excluded: bool = False
     min_txn_paise: Paise = 0
@@ -125,6 +168,8 @@ class RewardRuleSpec(_Base):
             raise ValueError("cap_amount_paise / cap_window_type / cap_group are only allowed when is_capped is true")
         if self.is_excluded and self.reward_rate_bps != 0:
             raise ValueError("an excluded rule must have reward_rate_bps == 0")
+        # frozen model: set the derived rank directly (validation is the only place it is ever assigned)
+        object.__setattr__(self, "priority", rule_rank(self.match_type, self.is_excluded))
         return self
 
     def bind(self, user_id: str) -> RewardRule:

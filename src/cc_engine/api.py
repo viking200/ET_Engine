@@ -32,7 +32,9 @@ import io
 import os
 import threading
 import uuid
+from collections import Counter
 from contextlib import asynccontextmanager, contextmanager
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from typing import Annotated, Any, Iterator, Literal
@@ -43,13 +45,19 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
 
-from .bronze import ALL_COLUMNS, BronzeFileError, _read_csv
-from .config_loader import ConfigError, _insert_entities, init_schema, lint_config, read_config, register_user
+from .bronze import ALL_COLUMNS, BronzeFileError, _read_csv, compute_row_hash, parse_record
+from .config_loader import (
+    ConfigError, ProfileNameTaken, _insert_entities, init_schema, lint_config, read_config, register_user,
+    rename_user,
+)
 from .models import (
     CardSpec, EntityId, MerchantMappingSpec, Name, PositivePaise, RewardRuleSpec, UserConfig, UserId,
 )
-from .pipeline import DEFAULT_DB, DEFAULT_SQL_DIR, PROJECT_ROOT, PipelineError, PipelineResult, run_pipeline
-from .silver import _clear_tier
+from .pipeline import (
+    DEFAULT_DB, DEFAULT_SQL_DIR, PROJECT_ROOT, DeleteRefused, PipelineError, PipelineResult, delete_transaction,
+    run_pipeline,
+)
+from .silver import clear_derived
 
 CORS_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]
 DEFAULT_INBOX = PROJECT_ROOT / "data" / "inbox"
@@ -72,8 +80,22 @@ class UserIn(_In):
     display_name: Name
 
 
+class UserRenameIn(_In):
+    display_name: Name
+
+
+def _name_taken(exc: ProfileNameTaken) -> HTTPException:
+    """409 with a machine-readable code so the UI can offer the existing profile instead."""
+    return HTTPException(409, {"code": "PROFILE_NAME_TAKEN", "message": str(exc),
+                               "existing": {"user_id": exc.existing_user_id, "display_name": exc.existing_name}})
+
+
 class TransactionIn(_In):
-    """One manually entered transaction. ``amount_paise`` is a positive magnitude; direction = txn_type."""
+    """One manually entered transaction. ``amount_paise`` is a positive magnitude; direction = txn_type.
+
+    Bill payments (repayments) are NOT accepted here: they go through ``POST .../cards/{card_id}/payments``
+    (or the clear-cycle route). FEE = a card fee; it never earns rewards (see gold.py).
+    """
 
     card_id: EntityId
     txn_date: date
@@ -81,7 +103,7 @@ class TransactionIn(_In):
     merchant: Annotated[str, StringConstraints(max_length=200)] = ""
     description: Annotated[str, StringConstraints(max_length=400)] = ""
     amount_paise: PositivePaise
-    txn_type: Literal["PURCHASE", "REFUND", "PAYMENT", "FEE"] = "PURCHASE"
+    txn_type: Literal["PURCHASE", "REFUND", "FEE"] = "PURCHASE"
     txn_ref: Annotated[str, StringConstraints(min_length=1, max_length=64)] | None = None  # generated if omitted
     ref_txn_id: Annotated[str, StringConstraints(min_length=1, max_length=64)] | None = None  # REFUND: original txn_ref
     is_emi_converted: bool = False
@@ -99,6 +121,12 @@ class TransactionIn(_In):
         if self.posted_date and self.posted_date < self.txn_date:
             raise ValueError("posted_date is before txn_date")
         return self
+
+
+class _PaymentTxn(TransactionIn):
+    """Internal only: the PAYMENT row the payment / clear-cycle routes write. Never a request body."""
+
+    txn_type: Literal["PAYMENT"] = "PAYMENT"
 
 
 class PaymentIn(_In):
@@ -176,6 +204,12 @@ def create_app(db_path: str | None = None, *, sql_dir: str | Path = DEFAULT_SQL_
     async def _db_unavailable(_: Request, exc: duckdb.IOException) -> JSONResponse:
         # e.g. another process (the pipeline CLI) holds the database file lock
         return JSONResponse({"detail": f"database unavailable: {exc}"}, status_code=503)
+
+    @app.exception_handler(duckdb.ConstraintException)
+    async def _db_constraint(_: Request, exc: duckdb.ConstraintException) -> JSONResponse:
+        # Models mirror the DDL, so this only fires on a database file whose CHECKs predate a relaxed rule
+        # (e.g. cycle_start_day 29-31 against a pre-1..31 cfg_cards table). Report it, don't 500.
+        return JSONResponse({"detail": f"database constraint rejected the change: {exc}"}, status_code=422)
     app.add_middleware(CORSMiddleware, allow_origins=CORS_ORIGINS, allow_methods=["*"], allow_headers=["*"])
 
     _register_routes(app)
@@ -210,16 +244,13 @@ def _validated(uid: str, cards, rules, mappings) -> UserConfig:
 
 def _clear_derived(con: duckdb.DuckDBPyConnection, uid: str) -> None:
     """Empty the user's silver/gold (FK parents of cfg_*), tier by tier. The next pipeline run rebuilds them."""
-    _clear_tier(con, uid, ["gold_reward_ledger", "gold_cycle_summary", "gold_cap_usage",
-                           "silver_emi_schedules", "silver_cycle_status"])
-    _clear_tier(con, uid, ["silver_transactions", "silver_rejects"])
-    _clear_tier(con, uid, ["silver_billing_cycles"])
+    clear_derived(con, uid)
 
 
 def _purge_card_derived(con: duckdb.DuckDBPyConnection, uid: str, card_id: str) -> None:
     """Delete one card's silver/gold rows child-first, one transaction per tier (DuckDB FK limitation)."""
     for tier in (["gold_reward_ledger", "gold_cycle_summary", "gold_cap_usage", "silver_emi_schedules",
-                  "silver_cycle_status"], ["silver_transactions"], ["silver_billing_cycles"]):
+                  "silver_emi_plans", "silver_cycle_status"], ["silver_transactions"], ["silver_billing_cycles"]):
         _in_tx(con, lambda tier=tier: [con.execute(f"DELETE FROM {t} WHERE user_id = ? AND card_id = ?", [uid, card_id])
                                        for t in tier])
 
@@ -280,10 +311,11 @@ def _run_payload(con: duckdb.DuckDBPyConnection, uid: str, result: PipelineResul
     return out
 
 
-def _execute_run(store: Store, con: duckdb.DuckDBPyConnection, uid: str, as_of: date | None) -> tuple[dict[str, Any], int]:
+def _execute_run(store: Store, con: duckdb.DuckDBPyConnection, uid: str, as_of: date | None,
+                 revive: tuple[str, ...] = ()) -> tuple[dict[str, Any], int]:
     store.inbox(uid).mkdir(parents=True, exist_ok=True)
     try:
-        result = run_pipeline(con, uid, store.inbox(uid), as_of=as_of)
+        result = run_pipeline(con, uid, store.inbox(uid), as_of=as_of, revive_files=revive)
     except PipelineError as exc:
         return _run_payload(con, uid, error=exc), 500
     return _run_payload(con, uid, result), 200
@@ -318,9 +350,127 @@ def _store_inbox_bytes(store: Store, uid: str, prefix: str, data: bytes) -> tupl
     return path, created
 
 
+@dataclass
+class _Original:
+    """A purchase a refund can name: its date, amount and what has already been refunded against it."""
+
+    txn_date: date
+    amount_paise: int
+    refunded_paise: int
+
+    @property
+    def refundable_paise(self) -> int:
+        return max(self.amount_paise - self.refunded_paise, 0)
+
+
+def _rupees(paise: int) -> str:
+    """Integer paise -> '₹1,23,456.78' (Indian grouping) for error messages; integer math only."""
+    whole, frac = divmod(paise, 100)
+    digits = str(whole)
+    head, tail = digits[:-3], digits[-3:]
+    groups = []
+    while len(head) > 2:
+        groups.insert(0, head[-2:])
+        head = head[:-2]
+    if head:
+        groups.insert(0, head)
+    return f"₹{','.join(groups + [tail])}.{frac:02d}"
+
+
+def _originals(con: duckdb.DuckDBPyConnection, uid: str) -> dict[tuple[str, str], list[_Original]]:
+    """(card_id, source txn_ref) -> recorded purchases carrying that reference, with refunds already against them."""
+    out: dict[tuple[str, str], list[_Original]] = {}
+    for card_id, ref, d, amount, refunded in con.execute("""
+            SELECT p.card_id, p.source_txn_ref, p.txn_date, p.amount_paise, COALESCE(SUM(r.amount_paise), 0)
+            FROM silver_transactions p
+            LEFT JOIN silver_transactions r
+              ON r.user_id = p.user_id AND r.txn_type = 'REFUND' AND r.ref_txn_id = p.txn_id
+            WHERE p.user_id = ? AND p.txn_type = 'PURCHASE' AND p.source_txn_ref IS NOT NULL
+            GROUP BY p.txn_id, p.card_id, p.source_txn_ref, p.txn_date, p.amount_paise""", [uid]).fetchall():
+        out.setdefault((card_id, ref), []).append(_Original(d, amount, int(refunded)))
+    return out
+
+
+def _refund_problem(refund_date: date, amount_paise: int, orig: _Original) -> str | None:
+    """Why a refund of ``amount_paise`` on ``refund_date`` cannot be booked against ``orig`` (None when it can).
+
+    Bounds: 0 < amount <= remaining refundable (purchase amount - refunds already recorded against it); the
+    refund may not predate the purchase. (amount > 0 is also enforced by the request model / bronze parser.)"""
+    if refund_date < orig.txn_date:
+        return f"a refund cannot be dated before its original purchase ({orig.txn_date})"
+    if amount_paise <= 0:
+        return "the refund amount must be greater than ₹0.00"
+    if orig.refundable_paise == 0:
+        return f"the original purchase ({_rupees(orig.amount_paise)}) is already fully refunded"
+    if amount_paise > orig.refundable_paise:
+        return (f"a refund of {_rupees(amount_paise)} is more than the {_rupees(orig.refundable_paise)} still refundable"
+                f" on the original purchase ({_rupees(orig.amount_paise)}, {_rupees(orig.refunded_paise)} already"
+                " refunded)")
+    return None
+
+
+def _csv_refund_problems(con: duckdb.DuckDBPyConnection, uid: str, data: bytes, name: str,
+                         restore: bool = False) -> list[str]:
+    """Refund rows of an upload that break the refund bounds against their original purchase (recorded, or in the
+    same file). Rows already landed (a re-upload / overlapping export) are not new refunds and are skipped, so
+    idempotent re-uploads stay accepted; so are rows the user deleted, unless ``restore`` (the upload re-lands
+    them: they count as new). A refund naming a purchase the user deleted, that this upload does not bring back,
+    is a problem (it could never link). Refunds whose purchase cannot be found at all are left to silver
+    (REFUND_REF_UNRESOLVED), as before."""
+    header, records = _read_csv(data, name)
+    deleted = {h for (h,) in con.execute("SELECT row_hash FROM ctl_deleted_transactions WHERE user_id = ?",
+                                         [uid]).fetchall()}
+    landed = {h for (h,) in con.execute("SELECT row_hash FROM bronze_transactions WHERE user_id = ?",
+                                        [uid]).fetchall()} | (set() if restore else deleted)
+    deleted_purchases = {(c, r) for c, r in con.execute(
+        "SELECT card_id, source_txn_ref FROM ctl_deleted_transactions WHERE user_id = ? AND txn_type = 'PURCHASE'"
+        " AND source_txn_ref IS NOT NULL", [uid]).fetchall()}
+    occurrences: Counter[tuple[str, ...]] = Counter()
+    new_rows = []
+    for row_no, fields in enumerate(records, start=1):
+        if len(fields) != len(header):
+            continue
+        p, _issues = parse_record(dict(zip(header, fields)))
+        if p is None:
+            continue
+        key = tuple(p.business_key())
+        occurrences[key] += 1
+        if compute_row_hash(uid, p, occurrences[key]) not in landed:
+            new_rows.append((row_no, p))
+    originals = _originals(con, uid)
+    for _row_no, p in new_rows:
+        if p.txn_type == "PURCHASE" and p.txn_ref:
+            originals.setdefault((p.card_id, p.txn_ref), []).append(_Original(p.txn_date, p.amount_paise, 0))
+    problems = []
+    for row_no, p in new_rows:  # in file order: partial refunds in one file accumulate
+        if p.txn_type != "REFUND":
+            continue
+        cands = originals.get((p.card_id, p.ref_txn_id or ""), [])
+        if not cands and (p.card_id, p.ref_txn_id) in deleted_purchases:
+            problems.append(f"row {row_no}: its original purchase was deleted; import that purchase again (or pick"
+                            " another one) first")
+            continue
+        if len(cands) != 1:
+            continue
+        problem = _refund_problem(p.txn_date, p.amount_paise, cands[0])
+        if problem:
+            problems.append(f"row {row_no}: {problem}")
+        else:
+            cands[0].refunded_paise += p.amount_paise
+    return problems
+
+
 def _record_transaction(store: Store, con: duckdb.DuckDBPyConnection, uid: str, t: TransactionIn) -> tuple[dict[str, Any], int]:
     if not con.execute("SELECT 1 FROM cfg_cards WHERE user_id = ? AND card_id = ?", [uid, t.card_id]).fetchone():
         raise HTTPException(422, f"card {t.card_id!r} does not exist for user {uid!r}")
+    if t.txn_type == "REFUND":
+        cands = _originals(con, uid).get((t.card_id, t.ref_txn_id or ""), [])
+        if not cands:
+            raise HTTPException(422, "the original purchase was not found on this card; pick it from the card's"
+                                     " purchases")
+        problem = _refund_problem(t.txn_date, t.amount_paise, cands[0]) if len(cands) == 1 else None
+        if problem:
+            raise HTTPException(422, problem)
     if t.txn_type == "PURCHASE" and not con.execute(
             "SELECT is_active FROM cfg_cards WHERE user_id = ? AND card_id = ?", [uid, t.card_id]).fetchone()[0]:
         raise HTTPException(409, f"card {t.card_id!r} is deactivated; reactivate it before adding purchases")
@@ -331,6 +481,7 @@ def _record_transaction(store: Store, con: duckdb.DuckDBPyConnection, uid: str, 
         "description": t.description, "amount": _money(t.amount_paise), "txn_type": t.txn_type,
         "txn_ref": txn_ref, "ref_txn_id": t.ref_txn_id or "",
         "is_emi_converted": "true" if t.is_emi_converted else "", "emi_tenure_months": str(t.emi_tenure_months or ""),
+        "category": "", "is_unlinked_refund": "",
     }
     path = _write_inbox_csv(store, uid, "manual", [[row_by_col[c] for c in ALL_COLUMNS]])
     payload, code = _execute_run(store, con, uid, t.as_of)
@@ -375,6 +526,39 @@ def _dump(model: Any) -> dict[str, Any]:
     return model.model_dump(mode="json")
 
 
+def _add_ledger_names(con: duckdb.DuckDBPyConnection, uid: str, rows: list[dict[str, Any]]) -> None:
+    """Human-readable attribution per ledger row. A clawback names the merchant/category of the purchase it
+    reverses; date and amount are its own transaction (the refund)."""
+    txns = {r["txn_id"]: r for r in _rows(
+        con, "SELECT txn_id, merchant_key, category, amount_paise FROM silver_transactions WHERE user_id = ?", [uid])}
+    rules = dict(con.execute("SELECT rule_id, rule_name FROM cfg_reward_rules WHERE user_id = ?", [uid]).fetchall())
+    for row in rows:
+        own = txns.get(row["txn_id"], {})
+        source = txns.get(row["ref_txn_id"], own)
+        row.update(merchant=source.get("merchant_key"), category=source.get("category"),
+                   txn_amount_paise=own.get("amount_paise"), rule_name=rules.get(row["rule_id"]))
+
+
+def _add_cap_names(con: duckdb.DuckDBPyConnection, uid: str, rows: list[dict[str, Any]]) -> None:
+    """Per cap bucket: the names of the rules sharing it, and the merchants / categories it covers (rule targets
+    plus what was actually spent against this window)."""
+    rules = _rows(con, "SELECT card_id, cap_group, rule_name, match_type, match_value FROM cfg_reward_rules"
+                       " WHERE user_id = ? AND is_capped ORDER BY rule_name", [uid])
+    spent = _rows(con, "SELECT l.card_id, l.cap_group, l.cap_window_key, t.merchant_key, t.category"
+                       " FROM gold_reward_ledger l JOIN silver_transactions t"
+                       " ON t.user_id = l.user_id AND t.txn_id = l.txn_id"
+                       " WHERE l.user_id = ? AND l.cap_group IS NOT NULL", [uid])
+    for row in rows:
+        bucket = (row["card_id"], row["cap_group"])
+        mine = [r for r in rules if (r["card_id"], r["cap_group"]) == bucket]
+        used = [s for s in spent if (s["card_id"], s["cap_group"]) == bucket
+                and s["cap_window_key"] == row["cap_window_key"]]
+        targets = lambda kind: {r["match_value"] for r in mine if r["match_type"] == kind}  # noqa: E731
+        row.update(rule_names=list(dict.fromkeys(r["rule_name"] for r in mine)),
+                   merchants=sorted(targets("MERCHANT") | {s["merchant_key"] for s in used}),
+                   categories=sorted(targets("CATEGORY") | {s["category"] for s in used}))
+
+
 # --- routes -------------------------------------------------------------------------------------
 def _register_routes(app: FastAPI) -> None:  # noqa: C901 (flat route table)
 
@@ -389,6 +573,8 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 (flat route table)
         with store.session() as con:
             try:
                 user = register_user(con, uid, body.display_name)
+            except ProfileNameTaken as exc:
+                raise _name_taken(exc) from exc
             except ConfigError as exc:
                 raise HTTPException(409, str(exc)) from exc
             return _dump(user)
@@ -397,6 +583,16 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 (flat route table)
     def get_user(store: StoreDep, user_id: UserPath) -> dict[str, Any]:
         with store.session() as con:
             return _require_user(con, user_id)
+
+    @app.put("/users/{user_id}")
+    def rename_profile(store: StoreDep, user_id: UserPath, body: UserRenameIn) -> dict[str, Any]:
+        """Rename a profile; the same case/whitespace-insensitive uniqueness as creation applies."""
+        with store.session() as con:
+            _require_user(con, user_id)
+            try:
+                return _dump(rename_user(con, user_id, body.display_name))
+            except ProfileNameTaken as exc:
+                raise _name_taken(exc) from exc
 
     # -- cards --
     @app.post("/users/{user_id}/cards", status_code=201)
@@ -410,6 +606,19 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 (flat route table)
             new = _validated(user_id, cfg.cards + (card,), cfg.rules, cfg.mappings)
             _insert_entities(con, user_id, [card], [], [])
             return _config_response(store, con, user_id, card, new, rebuild, "card", card.card_id)
+
+    @app.get("/users/{user_id}/config-checks")
+    def config_checks(store: StoreDep, user_id: UserPath) -> list[dict[str, Any]]:
+        """Config lint (rule names vs their settings, dead rules, ...) for System Health. Subjects are named by
+        their display/rule names, never internal ids; action toasts only say that something needs a look."""
+        with store.session() as con:
+            _require_user(con, user_id)
+            cfg = read_config(con, user_id)
+            names = {f"card {c.card_id}": f"Card “{c.display_name}”" for c in cfg.cards}
+            names.update({f"rule {r.rule_id}": f"Rule “{r.rule_name}”" for r in cfg.rules})
+            names.update({f"mapping {m.map_id}": f"Merchant mapping “{m.merchant_pattern}”" for m in cfg.mappings})
+            return [{"severity": i.severity, "code": i.code, "subject": names.get(i.subject, i.subject.split(" ")[0]),
+                     "detail": i.message} for i in lint_config(cfg)]
 
     @app.get("/users/{user_id}/cards")
     def list_cards(store: StoreDep, user_id: UserPath) -> list[dict[str, Any]]:
@@ -438,12 +647,14 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 (flat route table)
             scalar_sql = (
                 "UPDATE cfg_cards SET display_name=?, issuer=?, network=?, currency=?, cycle_start_day=?,"
                 " due_days_after_cycle_end=?, reward_unit=?, unit_value_paise_num=?, unit_value_paise_den=?,"
-                " emi_processing_fee_bps=?, emi_processing_fee_min_paise=?, emi_interest_rate_bps_annual=?,"
-                " is_active=? WHERE user_id=? AND card_id=?")
+                " emi_processing_fee_bps=?, emi_processing_fee_min_paise=?, emi_processing_fee_flat_paise=?,"
+                " emi_interest_rate_bps_annual=?,"
+                " is_active=?, credit_limit_paise=? WHERE user_id=? AND card_id=?")
             scalar_args = [card.display_name, card.issuer, card.network, card.currency, card.cycle_start_day,
                            card.due_days_after_cycle_end, card.reward_unit, card.unit_value_paise_num,
                            card.unit_value_paise_den, e.processing_fee_bps, e.processing_fee_min_paise,
-                           e.interest_rate_bps_annual, card.is_active, user_id, card_id]
+                           e.processing_fee_flat_paise, e.interest_rate_bps_annual, card.is_active,
+                           card.credit_limit_paise, user_id, card_id]
             # Scalar columns are updated in place (no FK trouble). DuckDB runs an UPDATE of the LIST column
             # emi_allowed_tenures_months as delete+insert, which trips every FK that references the card; so
             # that column is only touched when it changed, and then children go first: derived data is
@@ -613,7 +824,11 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 (flat route table)
 
     @app.post("/users/{user_id}/ingest/csv")
     def ingest_csv(store: StoreDep, user_id: UserPath, file: Annotated[UploadFile, File()],
-                         as_of: Annotated[date | None, Form()] = None) -> JSONResponse:
+                   as_of: Annotated[date | None, Form()] = None,
+                   restore_deleted: Annotated[bool, Form()] = False) -> JSONResponse:
+        """Upload a CSV and run the pipeline. ``restore_deleted``: the user is importing these rows on purpose (the
+        web import, after reviewing every row), so rows of it they had deleted before are added back instead of
+        being skipped as deleted; also when the identical file was uploaded before."""
         data = file.file.read(MAX_UPLOAD_BYTES + 1)
         if len(data) > MAX_UPLOAD_BYTES:
             raise HTTPException(413, f"file larger than {MAX_UPLOAD_BYTES} bytes")
@@ -621,13 +836,17 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 (flat route table)
             _read_csv(data, file.filename or "upload.csv")  # header / encoding check before anything is stored
         except BronzeFileError as exc:
             raise HTTPException(422, str(exc)) from exc
-        return _ingest_sync(store, user_id, data, as_of)
+        return _ingest_sync(store, user_id, data, as_of, file.filename or "upload.csv", restore_deleted)
 
-    def _ingest_sync(store: Store, user_id: str, data: bytes, as_of: date | None) -> JSONResponse:
+    def _ingest_sync(store: Store, user_id: str, data: bytes, as_of: date | None, name: str,
+                     restore: bool = False) -> JSONResponse:
         with store.session() as con:
             _require_user(con, user_id)
+            problems = _csv_refund_problems(con, user_id, data, name, restore)
+            if problems:  # nothing is stored: fix the rows (or the purchase they name) and upload again
+                raise HTTPException(422, problems)
             path, created = _store_inbox_bytes(store, user_id, "upload", data)
-            payload, code = _execute_run(store, con, user_id, as_of)
+            payload, code = _execute_run(store, con, user_id, as_of, (path.name,) if restore else ())
             if code == 500 and created:
                 path.unlink(missing_ok=True)
             return JSONResponse(_json(payload), status_code=code)
@@ -653,8 +872,8 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 (flat route table)
     def record_payment(store: StoreDep, user_id: UserPath, card_id: IdPath, body: PaymentIn) -> JSONResponse:
         with store.session() as con:
             _require_user(con, user_id)
-            t = TransactionIn(card_id=card_id, txn_date=body.payment_date or date.today(), amount_paise=body.amount_paise,
-                              txn_type="PAYMENT", txn_ref=body.txn_ref, as_of=body.as_of)
+            t = _PaymentTxn(card_id=card_id, txn_date=body.payment_date or date.today(), amount_paise=body.amount_paise,
+                            txn_ref=body.txn_ref, as_of=body.as_of)
             payload, code = _record_transaction(store, con, user_id, t)
             return JSONResponse(_json(payload), status_code=code)
 
@@ -677,8 +896,8 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 (flat route table)
                 " WHERE user_id=? AND card_id=? AND billing_cycle <= ?", [user_id, card_id, billing_cycle]).fetchone()[0])
             if owed == 0:
                 return JSONResponse(_json({"already_cleared": True, "cycle_status": status[0]}))
-            t = TransactionIn(card_id=card_id, txn_date=body.payment_date or date.today(), amount_paise=owed,
-                              txn_type="PAYMENT", as_of=body.as_of)
+            t = _PaymentTxn(card_id=card_id, txn_date=body.payment_date or date.today(), amount_paise=owed,
+                            as_of=body.as_of)
             payload, code = _record_transaction(store, con, user_id, t)
             after = _rows(con, "SELECT * FROM silver_cycle_status WHERE user_id=? AND card_id=? AND billing_cycle=?",
                           [user_id, card_id, billing_cycle])
@@ -688,26 +907,34 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 (flat route table)
     # -- gold / silver reads --
     @app.get("/users/{user_id}/gold/cycle-summary")
     def gold_cycle_summary(store: StoreDep, user_id: UserPath, card_id: str | None = None, billing_cycle: str | None = None,
+                           payment_status: Literal["UNPAID", "PARTIALLY_PAID", "PAID"] | None = None,
                            limit: Limit = 500, offset: Offset = 0) -> dict[str, Any]:
+        """Statement per card and cycle. ``payment_status`` (UNPAID / PARTIALLY_PAID / PAID) compares the payments
+        applied to the cycle (oldest cycle first) with what it billed, as of ``as_of_date``."""
         with store.session() as con:
             return _filtered_read(con, user_id, "gold_cycle_summary", "card_id, billing_cycle",
-                                  {"card_id": card_id, "billing_cycle": billing_cycle}, limit, offset)
+                                  {"card_id": card_id, "billing_cycle": billing_cycle,
+                                   "payment_status": payment_status}, limit, offset)
 
     @app.get("/users/{user_id}/gold/reward-ledger")
     def gold_reward_ledger(store: StoreDep, user_id: UserPath, card_id: str | None = None, billing_cycle: str | None = None,
                            entry_type: Literal["ACCRUAL", "CLAWBACK"] | None = None, cap_status: str | None = None,
                            limit: Limit = 500, offset: Offset = 0) -> dict[str, Any]:
         with store.session() as con:
-            return _filtered_read(con, user_id, "gold_reward_ledger", "txn_date, ledger_id",
-                                  {"card_id": card_id, "billing_cycle": billing_cycle, "entry_type": entry_type,
-                                   "cap_status": cap_status}, limit, offset)
+            env = _filtered_read(con, user_id, "gold_reward_ledger", "txn_date, ledger_id",
+                                 {"card_id": card_id, "billing_cycle": billing_cycle, "entry_type": entry_type,
+                                  "cap_status": cap_status}, limit, offset)
+            _add_ledger_names(con, user_id, env["data"])
+            return env
 
     @app.get("/users/{user_id}/gold/cap-usage")
     def gold_cap_usage(store: StoreDep, user_id: UserPath, card_id: str | None = None, limit: Limit = 500,
                        offset: Offset = 0) -> dict[str, Any]:
         with store.session() as con:
-            return _filtered_read(con, user_id, "gold_cap_usage", "card_id, cap_group, cap_window_key",
-                                  {"card_id": card_id}, limit, offset)
+            env = _filtered_read(con, user_id, "gold_cap_usage", "card_id, cap_group, cap_window_key",
+                                 {"card_id": card_id}, limit, offset)
+            _add_cap_names(con, user_id, env["data"])
+            return env
 
     @app.get("/users/{user_id}/silver/emi-schedules")
     def silver_emi_schedules(store: StoreDep, user_id: UserPath, card_id: str | None = None, txn_id: str | None = None,
@@ -723,6 +950,105 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 (flat route table)
         with store.session() as con:
             return _filtered_read(con, user_id, "silver_cycle_status", "card_id, billing_cycle",
                                   {"card_id": card_id, "status": status}, limit, offset)
+
+    @app.get("/users/{user_id}/silver/transactions")
+    def silver_transactions(store: StoreDep, user_id: UserPath, card_id: str | None = None,
+                            txn_type: Literal["PURCHASE", "REFUND", "PAYMENT", "FEE"] | None = None,
+                            limit: Limit = 500, offset: Offset = 0) -> dict[str, Any]:
+        """Cleaned transactions, newest first (history list; the refund picker lists a card's purchases).
+
+        Each row adds its EMI plan (``emi_id``, ``emi_status`` OPEN/CLOSED, ``emi_installments_posted``),
+        ``refund_count`` (refunds pointing at it: a purchase with refunds cannot be deleted before them), the
+        ``description`` the row was landed with (bronze free text, NULL when blank; the refund form pre-fills it)
+        and, for purchases, ``refunded_paise`` / ``refundable_paise`` (amount minus refunds recorded against it)."""
+        with store.session() as con:
+            _require_user(con, user_id)
+            where, params = ["t.user_id = ?"], [user_id]
+            for col, val in (("card_id", card_id), ("txn_type", txn_type)):
+                if val is not None:
+                    where.append(f"t.{col} = ?")
+                    params.append(val)
+            rows = _rows(con, f"""
+                WITH r AS (
+                    SELECT ref_txn_id, count(*) AS n, SUM(amount_paise) AS refunded
+                    FROM silver_transactions WHERE user_id = ? AND txn_type = 'REFUND' GROUP BY ref_txn_id),
+                d AS (  -- description is not part of row identity: take the first landed copy's text
+                    SELECT row_hash,
+                           arg_min(NULLIF(trim(description_raw), ''), (ingested_at, file_hash, source_row_number))
+                               AS description
+                    FROM bronze_transactions WHERE user_id = ? GROUP BY row_hash)
+                SELECT t.*, d.description, p.emi_id, p.plan_status AS emi_status, p.installments_posted AS emi_installments_posted,
+                       COALESCE(r.n, 0) AS refund_count,
+                       CASE WHEN t.txn_type = 'PURCHASE' THEN COALESCE(r.refunded, 0) END AS refunded_paise,
+                       CASE WHEN t.txn_type = 'PURCHASE'
+                            THEN GREATEST(t.amount_paise - COALESCE(r.refunded, 0), 0) END AS refundable_paise
+                FROM silver_transactions t
+                LEFT JOIN silver_emi_plans p ON p.user_id = t.user_id AND p.txn_id = t.txn_id
+                LEFT JOIN r ON r.ref_txn_id = t.txn_id
+                LEFT JOIN d ON d.row_hash = t.row_hash
+                WHERE {' AND '.join(where)}
+                ORDER BY t.txn_date DESC, t.txn_id LIMIT ? OFFSET ?""", [user_id, user_id] + params + [limit, offset])
+            return _envelope(con, user_id, rows)
+
+    @app.delete("/users/{user_id}/transactions/{txn_id}")
+    def delete_txn(store: StoreDep, user_id: UserPath, txn_id: IdPath) -> JSONResponse:
+        """Delete one transaction and everything derived from it (EMI plan + installments, reward ledger entries,
+        consumed cap headroom, cycle balances), then rebuild. 409 while refunds still point at the purchase."""
+        with store.session() as con:
+            _require_user(con, user_id)
+            store.inbox(user_id).mkdir(parents=True, exist_ok=True)
+            try:
+                txn, result = delete_transaction(con, user_id, txn_id, store.inbox(user_id))
+            except DeleteRefused as exc:
+                raise HTTPException(404 if exc.code == "NOT_FOUND" else 409, str(exc)) from exc
+            except PipelineError as exc:  # rebuild failed: the deletion was undone
+                return JSONResponse(_json({**_run_payload(con, user_id, error=exc), "deleted": None}), status_code=500)
+            return JSONResponse(_json({**_run_payload(con, user_id, result), "deleted": txn}))
+
+    @app.post("/users/{user_id}/pipeline/catch-up")
+    def catch_up(store: StoreDep, user_id: UserPath) -> JSONResponse:
+        """Re-run the pipeline as of today when the derived data is older than today (or missing), so cycles that
+        opened since the last run (and the EMI installments they bill) appear without any new write. No-op
+        otherwise. ``ran`` says which."""
+        with store.session() as con:
+            _require_user(con, user_id)
+            last = con.execute("SELECT max(as_of_date) FROM silver_cycle_status WHERE user_id = ?",
+                               [user_id]).fetchone()[0]
+            if not _inbox_files(store, user_id) or (last is not None and last >= date.today()):
+                return JSONResponse({"ran": False, "as_of": last.isoformat() if last else None})
+            payload, code = _execute_run(store, con, user_id, None)
+            return JSONResponse(_json({**payload, "ran": True}), status_code=code)
+
+    @app.get("/users/{user_id}/silver/emi-plans")
+    def silver_emi_plans(store: StoreDep, user_id: UserPath, card_id: str | None = None, txn_id: str | None = None,
+                         plan_status: Literal["OPEN", "CLOSED"] | None = None,
+                         limit: Limit = 500, offset: Offset = 0) -> dict[str, Any]:
+        with store.session() as con:
+            return _filtered_read(con, user_id, "silver_emi_plans", "card_id, first_cycle, emi_id",
+                                  {"card_id": card_id, "txn_id": txn_id, "plan_status": plan_status}, limit, offset)
+
+    @app.get("/users/{user_id}/merchants")
+    def known_merchants(store: StoreDep, user_id: UserPath) -> list[dict[str, Any]]:
+        """Merchant suggestions: names seen in the user's history plus active merchant mappings.
+
+        ``entry_text`` is the text to submit so the pipeline resolves the same merchant/category: the latest raw
+        text actually seen for a historical merchant, or a mapping's own pattern (which every match kind accepts).
+        Categories are those silver/mappings assigned; nothing is computed here."""
+        with store.session() as con:
+            _require_user(con, user_id)
+            seen = _rows(con, """
+                SELECT merchant_key AS name, arg_max(category, txn_date) AS category,
+                       arg_max(merchant_raw, txn_date) AS entry_text, count(*) AS uses, max(txn_date) AS last_used
+                FROM silver_transactions
+                WHERE user_id = ? AND txn_type IN ('PURCHASE', 'FEE') AND coalesce(merchant_raw, '') <> ''
+                GROUP BY merchant_key""", [user_id])
+            out = {r["name"]: {**r, "source": "HISTORY"} for r in seen}
+            for m in read_config(con, user_id).mappings:
+                if m.is_active and m.canonical_merchant not in out:
+                    out[m.canonical_merchant] = {"name": m.canonical_merchant, "category": m.category,
+                                                 "entry_text": m.merchant_pattern, "uses": 0, "last_used": None,
+                                                 "source": "MAPPING"}
+            return sorted(out.values(), key=lambda r: (-r["uses"], r["name"]))
 
     @app.get("/users/{user_id}/gold/dq-results")
     def gold_dq(store: StoreDep, user_id: UserPath, run_id: str | None = None, only_failed: bool = False) -> dict[str, Any]:

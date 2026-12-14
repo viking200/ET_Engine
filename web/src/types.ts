@@ -4,7 +4,8 @@ export type RewardUnit = "CASHBACK" | "POINTS";
 export type MatchType = "MERCHANT" | "CATEGORY" | "DEFAULT";
 export type CapWindowType = "NONE" | "CYCLE" | "MONTH" | "QUARTER" | "YEAR" | "ROLLING_90D";
 export type MatchKind = "EXACT" | "PREFIX" | "CONTAINS";
-export type TxnType = "PURCHASE" | "REFUND" | "PAYMENT" | "FEE";
+/** Types accepted for a manually entered transaction. Bill payments use the dedicated payments endpoint. */
+export type TxnType = "PURCHASE" | "REFUND" | "FEE";
 export type CycleStatus = "OPEN" | "BILLED" | "PARTIAL" | "CLEARED";
 
 export interface User { user_id: string; display_name: string; created_at?: string | null }
@@ -12,6 +13,8 @@ export interface User { user_id: string; display_name: string; created_at?: stri
 export interface EmiTerms {
   processing_fee_bps: number;
   processing_fee_min_paise: number;
+  /** Fixed fee per EMI plan; mutually exclusive with the % fee (processing_fee_bps / _min_paise). */
+  processing_fee_flat_paise: number;
   interest_rate_bps_annual: number;
   allowed_tenures_months: number[];
 }
@@ -29,6 +32,8 @@ export interface Card {
   unit_value_paise_den: number;
   emi: EmiTerms;
   is_active: boolean;
+  /** Optional sanctioned limit (paise); only used to report available credit. */
+  credit_limit_paise?: number | null;
   user_id?: string;
 }
 
@@ -38,7 +43,8 @@ export interface Rule {
   rule_name: string;
   match_type: MatchType;
   match_value: string | null;
-  priority: number;
+  /** Internal precedence rank, assigned by the server from the rule type (never entered by the user). */
+  priority?: number;
   reward_rate_bps: number;
   is_excluded: boolean;
   min_txn_paise: number;
@@ -117,9 +123,26 @@ export interface Envelope<T> {
   data: T[];
 }
 
+/** Server-computed: payments applied to the cycle (oldest first) vs what it billed, in exact paise. */
+export type PaymentStatus = "UNPAID" | "PARTIALLY_PAID" | "PAID";
+
 export interface CycleSummary {
   card_id: string; billing_cycle: string; cycle_start_date: string; cycle_end_date: string; due_date: string;
-  cycle_status: CycleStatus; opening_balance_paise: number; purchases_paise: number; emi_installments_paise: number;
+  cycle_status: CycleStatus;
+  /** As-of date of the build: a cycle starting after it has not begun yet. */
+  as_of_date: string;
+  /** Server, all as of as_of_date: billed = purchases + EMI instalments + fees, so
+   *  closing = opening + billed − refunds − payments (the Statement details math).
+   *  Settlement: net_due = billed − refunds − credit_applied − payments_applied; outstanding = max(0, net_due). */
+  billed_paise: number; payments_applied_paise: number; credit_applied_paise: number;
+  net_due_paise: number; outstanding_paise: number; payment_status: PaymentStatus;
+  /** Card amount due after this cycle: negative = credit that lowers the next bill. */
+  amount_due_paise: number;
+  /** Reward units reversed by refunds in this cycle (clawbacks). */
+  reward_units_clawed_back: number;
+  /** null when the card has no credit limit set. Clamped at the limit by the server. */
+  credit_limit_paise: number | null; available_credit_paise: number | null;
+  opening_balance_paise: number; purchases_paise: number; emi_installments_paise: number;
   refunds_paise: number; net_spend_paise: number; fees_paise: number; payments_paise: number;
   closing_balance_paise: number; total_due_paise: number; emi_outstanding_principal_paise: number;
   rewards_earned_paise: number; rewards_clawed_back_paise: number; net_rewards_paise: number;
@@ -135,23 +158,66 @@ export interface LedgerRow {
   cap_headroom_before_paise: number | null; reward_units: number; signed_reward_units: number;
   ref_txn_id: string | null; ref_billing_cycle: string | null; clawback_on_cleared_cycle: boolean;
   settlement_status: "UNSETTLED" | "SETTLED";
+  /** Server-joined names; a clawback carries the reversed purchase's merchant / category. */
+  merchant: string | null; category: string | null; txn_amount_paise: number | null; rule_name: string | null;
 }
 
 export interface CapUsage {
   card_id: string; cap_group: string; cap_window_type: string; cap_window_key: string; cap_amount_paise: number;
   accrued_paise: number; clawed_back_paise: number; used_paise: number; remaining_paise: number;
+  rule_names: string[]; merchants: string[]; categories: string[];
 }
 
+/** One installment of an EMI plan's full schedule. It is billed (posted) only once its cycle has opened. */
 export interface EmiRow {
   emi_id: string; txn_id: string; card_id: string; installment_no: number; tenure_months: number;
   billing_cycle: string; principal_paise: number; processing_fee_paise: number; monthly_installment_paise: number;
   principal_component_paise: number; interest_component_paise: number; fee_component_paise: number;
-  remaining_principal_paise: number;
+  remaining_principal_paise: number; posts_on: string; is_posted: boolean;
+}
+
+export type EmiPlanStatus = "OPEN" | "CLOSED";
+
+/** OPEN while installments remain to post, CLOSED once all `tenure_months` have posted. */
+export interface EmiPlan {
+  emi_id: string; txn_id: string; card_id: string; tenure_months: number; principal_paise: number;
+  processing_fee_paise: number; installments_posted: number; posted_paise: number; remaining_principal_paise: number;
+  first_cycle: string; last_cycle: string; next_cycle: string | null; next_posts_on: string | null;
+  plan_status: EmiPlanStatus; as_of_date: string;
 }
 
 export interface CycleStatusRow {
   card_id: string; billing_cycle: string; as_of_date: string; status: CycleStatus;
   statement_due_paise: number; paid_applied_paise: number; outstanding_paise: number;
+}
+
+/** A cleaned transaction (silver). `source_txn_ref` is what a refund's `ref_txn_id` points at. */
+export interface SilverTxn {
+  txn_id: string; card_id: string; txn_date: string; posted_date: string | null; billing_cycle: string;
+  merchant_raw: string | null; merchant_key: string; category: string;
+  /** Free-text description the row was entered with (null when blank). */
+  description: string | null;
+  txn_type: "PURCHASE" | "REFUND" | "PAYMENT" | "FEE"; amount_paise: number;
+  source_txn_ref: string | null; ref_txn_id: string | null;
+  /** Refund added without an original purchase (ref_txn_id null); it changes no purchase's refundable amount. */
+  is_unlinked_refund: boolean;
+  is_emi_converted: boolean; emi_tenure_months: number | null; is_settled: boolean;
+  /** EMI plan of an EMI-converted purchase (null otherwise). */
+  emi_id: string | null; emi_status: EmiPlanStatus | null; emi_installments_posted: number | null;
+  /** Refunds pointing at this purchase: it can only be deleted after them. */
+  refund_count: number;
+  /** Purchases only (null otherwise): refunds recorded against it, and what can still be refunded. */
+  refunded_paise: number | null; refundable_paise: number | null;
+}
+
+/** DELETE /transactions/{txn_id}: the run that rebuilt everything, plus what was removed. */
+export interface DeletePayload extends RunPayload {
+  deleted: { txn_id: string; txn_type: SilverTxn["txn_type"]; amount_paise: number; bronze_rows_removed: number } | null;
+}
+
+/** Merchant suggestion; submit `entry_text` so the pipeline resolves the same merchant and category. */
+export interface KnownMerchant {
+  name: string; category: string; entry_text: string; uses: number; last_used: string | null; source: "HISTORY" | "MAPPING";
 }
 
 export interface TransactionBody {
@@ -169,3 +235,6 @@ export interface TransactionBody {
   as_of?: string | null;
 }
 
+
+/** A config lint finding (System Health only; subject is a display name, never an id). */
+export interface ConfigCheck { severity: string; code: string; subject: string; detail: string }

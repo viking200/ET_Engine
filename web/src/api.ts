@@ -1,6 +1,7 @@
 import type {
-  CapUsage, Card, CycleStatusRow, CycleSummary, DeleteResult, DqResult, EmiRow, Envelope, LedgerRow, Mapping,
-  RunPayload, Rule, TransactionBody, User,
+  CapUsage, Card, ConfigCheck, CycleStatusRow, CycleSummary, DeletePayload, DeleteResult, DqResult, EmiPlan, EmiRow, Envelope,
+  KnownMerchant, LedgerRow, Mapping,
+  RunPayload, Rule, SilverTxn, TransactionBody, User,
 } from "./types";
 
 const BASE = ((import.meta.env.VITE_API_BASE as string | undefined) ?? "http://127.0.0.1:8000").replace(/\/+$/, "");
@@ -23,6 +24,10 @@ function detailLines(detail: unknown): string[] {
       }
       return String(d);
     });
+  }
+  // structured errors ({code, message, ...}, e.g. 409 PROFILE_NAME_TAKEN): show the message only, never ids
+  if (detail && typeof detail === "object" && typeof (detail as { message?: unknown }).message === "string") {
+    return [(detail as { message: string }).message];
   }
   return detail == null ? [] : [JSON.stringify(detail)];
 }
@@ -89,6 +94,7 @@ export const api = {
   getUser: (id: string) => request<User>("GET", u(id)),
 
   listCards: (id: string) => request<Card[]>("GET", `${u(id)}/cards`),
+  getCard: (id: string, card: string) => request<Card>("GET", `${u(id)}/cards/${encodeURIComponent(card)}`),
   createCard: (id: string, c: Card) => request<{ card: Card; lint_warnings: string[]; pipeline: RunPayload | null }>("POST", `${u(id)}/cards`, bare(c)),
   updateCard: (id: string, c: Card) => request<{ card: Card; lint_warnings: string[]; pipeline: RunPayload | null }>("PUT", `${u(id)}/cards/${encodeURIComponent(c.card_id)}`, bare(c)),
   deleteCard: (id: string, card: string) => request<DeleteResult>("DELETE", `${u(id)}/cards/${encodeURIComponent(card)}`),
@@ -104,10 +110,13 @@ export const api = {
   deleteMapping: (id: string, map: string) => request<{ deleted: string; pipeline: RunPayload | null }>("DELETE", `${u(id)}/merchant-map/${encodeURIComponent(map)}`),
 
   addTransaction: (id: string, t: TransactionBody) => request<RunPayload>("POST", `${u(id)}/transactions`, t),
-  uploadCsv: (id: string, file: File, asOf?: string) => {
+  /** `restoreDeleted`: the user reviewed and chose every row (the Import CSV panel), so rows of it they deleted
+   *  before are added back rather than skipped as deleted. */
+  uploadCsv: (id: string, file: File, asOf?: string, restoreDeleted = false) => {
     const f = new FormData();
     f.append("file", file, file.name);
     if (asOf) f.append("as_of", asOf);
+    if (restoreDeleted) f.append("restore_deleted", "true");
     return request<RunPayload>("POST", `${u(id)}/ingest/csv`, undefined, f);
   },
   runPipeline: (id: string, asOf?: string) => request<RunPayload>("POST", `${u(id)}/pipeline/run`, asOf ? { as_of: asOf } : {}),
@@ -121,8 +130,20 @@ export const api = {
   rewardLedger: (id: string, f: { card_id?: string; entry_type?: string; cap_status?: string } = {}) =>
     request<Envelope<LedgerRow>>("GET", `${u(id)}/gold/reward-ledger${q({ ...f, limit: 1000 })}`),
   capUsage: (id: string) => request<Envelope<CapUsage>>("GET", `${u(id)}/gold/cap-usage${q({ limit: 1000 })}`),
-  emiSchedules: (id: string) => request<Envelope<EmiRow>>("GET", `${u(id)}/silver/emi-schedules${q({ limit: 1000 })}`),
+  emiSchedules: (id: string, f: { txn_id?: string } = {}) =>
+    request<Envelope<EmiRow>>("GET", `${u(id)}/silver/emi-schedules${q({ ...f, limit: 1000 })}`),
   cycleStatus: (id: string) => request<Envelope<CycleStatusRow>>("GET", `${u(id)}/silver/cycle-status${q({ limit: 1000 })}`),
+  transactions: (id: string, f: { card_id?: string; txn_type?: SilverTxn["txn_type"]; limit?: number; offset?: number } = {}) =>
+    request<Envelope<SilverTxn>>("GET", `${u(id)}/silver/transactions${q({ ...f, limit: f.limit ?? 50 })}`),
+  /** Deletes the transaction and everything derived from it, then rebuilds (409 while refunds point at it). */
+  deleteTransaction: (id: string, txnId: string) =>
+    request<DeletePayload>("DELETE", `${u(id)}/transactions/${encodeURIComponent(txnId)}`),
+  emiPlans: (id: string, f: { card_id?: string; txn_id?: string } = {}) =>
+    request<Envelope<EmiPlan>>("GET", `${u(id)}/silver/emi-plans${q({ ...f, limit: 1000 })}`),
+  /** Re-runs the pipeline as of today when the derived data is older (opens new cycles / posts due EMIs). */
+  catchUp: (id: string) => request<RunPayload & { ran: boolean }>("POST", `${u(id)}/pipeline/catch-up`),
+  merchants: (id: string) => request<KnownMerchant[]>("GET", `${u(id)}/merchants`),
   dqResults: (id: string) => request<Envelope<DqResult>>("GET", `${u(id)}/gold/dq-results`),
+  configChecks: (id: string) => request<ConfigCheck[]>("GET", `${u(id)}/config-checks`),
 };
 

@@ -7,8 +7,9 @@
 #   AURORA_TRAVEL  : synthetic, cycle 16th->15th, POINTS at 25 paise/unit, min_txn_paise gate, MONTH + YEAR caps
 #   NOVA_CASHBACK  : synthetic, cycle 25th->24th, CYCLE + QUARTER caps, zero EMI fee
 # Reward rules -> cfg_reward_rules. ILLUSTRATIVE test data, not issuer terms.
-# Resolution: per transaction, the active rule with the LOWEST priority whose match applies wins
-# (MERCHANT / CATEGORY by canonical value from merchant_map.yaml, else DEFAULT).
+# Resolution: per transaction, the first applicable active rule in fixed precedence wins:
+# excluded MERCHANT > excluded CATEGORY > MERCHANT > CATEGORY > DEFAULT (canonical values from merchant_map.yaml).
+# The `priority` values below are legacy and ignored (the engine auto-assigns the rank from the rule type).
 # Rules sharing a cap_group share one cap bucket per card per cap window.
 # cap_window_type: NONE | CYCLE | MONTH | QUARTER | YEAR.  Caps/min amounts in paise, rates in bps.
 # Excluded rules: is_excluded true, reward_rate_bps 0 -> cap_status EXCLUDED, reward 0.

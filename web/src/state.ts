@@ -1,3 +1,4 @@
+import { profileKey } from "./profiles";
 import type { RunPayload, User } from "./types";
 
 // Local-device users only (no passwords). The API has no "list users" route, so the registry of users known to
@@ -13,9 +14,11 @@ function read<T>(key: string, fallback: T): T {
 export const users = {
   all: (): User[] => read<User[]>(USERS_KEY, []),
   save(list: User[]): void { localStorage.setItem(USERS_KEY, JSON.stringify(list)); },
+  /** Add or refresh `u`; any other entry with the same (case/whitespace-insensitive) name is replaced. */
   add(u: User): void {
-    const list = users.all().filter((x) => x.user_id !== u.user_id);
-    list.push({ user_id: u.user_id, display_name: u.display_name });
+    const key = profileKey(u.display_name);
+    const list = users.all().filter((x) => x.user_id !== u.user_id && profileKey(x.display_name) !== key);
+    list.push({ user_id: u.user_id, display_name: u.display_name.trim() });
     users.save(list);
   },
   remove(id: string): void {

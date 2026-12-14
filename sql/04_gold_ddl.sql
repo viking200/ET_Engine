@@ -31,8 +31,8 @@ CREATE TABLE IF NOT EXISTS gold_reward_ledger (
     cap_headroom_before_paise   BIGINT   CHECK (cap_headroom_before_paise IS NULL OR cap_headroom_before_paise >= 0),
     reward_units                BIGINT   NOT NULL CHECK (reward_units >= 0),  -- native units: points, or cashback paise
     signed_reward_units         BIGINT   NOT NULL,
-    ref_txn_id                  VARCHAR,                -- CLAWBACK: the original purchase txn_id
-    ref_billing_cycle           VARCHAR,                -- CLAWBACK: the original purchase's billing cycle
+    ref_txn_id                  VARCHAR,                -- CLAWBACK: the original purchase txn_id (NULL: unlinked refund)
+    ref_billing_cycle           VARCHAR,                -- CLAWBACK: the original purchase's billing cycle (NULL: unlinked)
     clawback_on_cleared_cycle   BOOLEAN  NOT NULL DEFAULT FALSE,  -- original cycle already CLEARED; booked in a later cycle
     settlement_status           VARCHAR  NOT NULL CHECK (settlement_status IN ('UNSETTLED', 'SETTLED')),
     run_id                      VARCHAR  NOT NULL,
@@ -43,7 +43,8 @@ CREATE TABLE IF NOT EXISTS gold_reward_ledger (
     CHECK (match_type <> 'NONE' OR (reward_rate_bps = 0 AND capped_reward_paise = 0)),
     CHECK (signed_reward_paise = CASE WHEN entry_type = 'ACCRUAL' THEN capped_reward_paise ELSE -capped_reward_paise END),
     CHECK (signed_reward_units = CASE WHEN entry_type = 'ACCRUAL' THEN reward_units ELSE -reward_units END),
-    CHECK ((entry_type = 'CLAWBACK') = (ref_txn_id IS NOT NULL AND ref_billing_cycle IS NOT NULL)),
+    CHECK (entry_type = 'CLAWBACK' OR ref_txn_id IS NULL),
+    CHECK ((ref_txn_id IS NULL) = (ref_billing_cycle IS NULL)),
     CHECK (entry_type = 'CLAWBACK' OR NOT clawback_on_cleared_cycle),
     CHECK ((cap_group IS NULL) = (cap_window_type IS NULL)),
     CHECK ((cap_group IS NULL) = (cap_window_key IS NULL)),
@@ -90,6 +91,25 @@ CREATE TABLE IF NOT EXISTS gold_cycle_summary (
     cycle_end_date              DATE     NOT NULL,
     due_date                    DATE     NOT NULL,
     cycle_status                VARCHAR  NOT NULL CHECK (cycle_status IN ('OPEN', 'BILLED', 'PARTIAL', 'CLEARED')),
+    -- Every figure counts the transactions posted by as_of_date (the same ledger as silver_cycle_status), so the
+    -- settlement view and the statement view reconcile: billed = purchases + EMI instalments + fees (CHECK below).
+    -- Settlement (settlement.py, events in (effective_date, event_rank, id) order):
+    --   net_due = billed - refunds - credit_applied - payments_applied   (negative = credit carried forward)
+    --   PAID           : net_due_paise <= 0
+    --   PARTIALLY_PAID : payments_applied_paise > 0 and net_due_paise > 0
+    --   UNPAID         : payments_applied_paise = 0 and net_due_paise > 0
+    -- amount_due = closing when it is a credit (< 0), else what generated statements up to this cycle still owe.
+    -- available_credit = min(limit, limit - max(0, closing + EMI principal not yet billed)); NULL without a limit.
+    as_of_date                  DATE     NOT NULL,
+    billed_paise                BIGINT   NOT NULL CHECK (billed_paise >= 0),
+    payments_applied_paise      BIGINT   NOT NULL CHECK (payments_applied_paise >= 0),
+    credit_applied_paise        BIGINT   NOT NULL CHECK (credit_applied_paise >= 0),
+    net_due_paise               BIGINT   NOT NULL,
+    outstanding_paise           BIGINT   NOT NULL CHECK (outstanding_paise >= 0),
+    payment_status              VARCHAR  NOT NULL CHECK (payment_status IN ('UNPAID', 'PARTIALLY_PAID', 'PAID')),
+    amount_due_paise            BIGINT   NOT NULL,
+    credit_limit_paise          BIGINT   CHECK (credit_limit_paise > 0),
+    available_credit_paise      BIGINT,
     opening_balance_paise       BIGINT   NOT NULL,
     purchases_paise             BIGINT   NOT NULL CHECK (purchases_paise >= 0),
     emi_installments_paise      BIGINT   NOT NULL CHECK (emi_installments_paise >= 0),
@@ -105,6 +125,7 @@ CREATE TABLE IF NOT EXISTS gold_cycle_summary (
     net_rewards_paise           BIGINT   NOT NULL,
     cleared_cycle_clawback_paise BIGINT  NOT NULL CHECK (cleared_cycle_clawback_paise >= 0),
     net_reward_units            BIGINT   NOT NULL,
+    reward_units_clawed_back    BIGINT   NOT NULL CHECK (reward_units_clawed_back >= 0),  -- units reversed by refunds
     txn_count                   BIGINT   NOT NULL CHECK (txn_count >= 0),
     run_id                      VARCHAR  NOT NULL,
     PRIMARY KEY (user_id, card_id, billing_cycle),
@@ -113,7 +134,15 @@ CREATE TABLE IF NOT EXISTS gold_cycle_summary (
     CHECK (closing_balance_paise = opening_balance_paise + net_spend_paise + fees_paise - payments_paise),
     CHECK (total_due_paise = GREATEST(closing_balance_paise, 0)),
     CHECK (net_rewards_paise = rewards_earned_paise - rewards_clawed_back_paise),
-    CHECK (cleared_cycle_clawback_paise <= rewards_clawed_back_paise)
+    CHECK (cleared_cycle_clawback_paise <= rewards_clawed_back_paise),
+    CHECK (billed_paise = purchases_paise + emi_installments_paise + fees_paise),
+    CHECK (net_due_paise = billed_paise - refunds_paise - credit_applied_paise - payments_applied_paise),
+    CHECK (amount_due_paise >= 0 OR amount_due_paise = closing_balance_paise),
+    CHECK (outstanding_paise = GREATEST(net_due_paise, 0)),
+    CHECK ((payment_status = 'PAID') = (net_due_paise <= 0)),
+    CHECK ((payment_status = 'UNPAID') = (net_due_paise > 0 AND payments_applied_paise = 0)),
+    CHECK ((credit_limit_paise IS NULL) = (available_credit_paise IS NULL)),
+    CHECK (available_credit_paise <= credit_limit_paise)
 );
 
 -- Data-quality gate results, one row per (run, check). Append-only audit (not rebuilt).

@@ -1,7 +1,10 @@
 # Starter file: EMPTY on purpose. The live app starts as a blank slate (no pre-loaded cards).
 # Cards are created per user at runtime via the UI/API (stored in cfg_cards, scoped by user_id).
 # This file only defines the import/export schema. Entry shape (see tests/fixtures/cards.yaml for examples):
-#   - card_id, display_name, issuer, network, currency, cycle_start_day, due_days_after_cycle_end,
+#   - card_id, display_name, issuer, network, currency, cycle_start_day (1-31; 29-31 clamp to the last day of
+#     shorter months), due_days_after_cycle_end,
 #     reward_unit (CASHBACK|POINTS), unit_value_paise_num, unit_value_paise_den,
-#     emi: {processing_fee_bps, processing_fee_min_paise, interest_rate_bps_annual, allowed_tenures_months}
+#     emi: {processing_fee_bps, processing_fee_min_paise, processing_fee_flat_paise, interest_rate_bps_annual, allowed_tenures_months}
+#          (processing fee is EITHER flat_paise OR bps [+ min_paise], not both)
+#     credit_limit_paise (optional, > 0; only used to report available credit)
 cards: []

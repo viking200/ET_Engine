@@ -8,9 +8,10 @@ from decimal import ROUND_HALF_UP, Decimal, getcontext
 import pytest
 
 from cc_engine.bronze import ingest_file
+from cc_engine.dq import check_orphan_refunds, check_statement_reconciliation
 from cc_engine.silver import amortize, build_silver, processing_fee_paise
 
-from conftest import TEST_USER, fetch_dicts, txn, write_csv
+from conftest import TEST_USER, build_all, fetch_dicts, ledger_by_ref, txn, write_csv
 
 D = date.fromisoformat
 
@@ -68,6 +69,11 @@ def test_processing_fee(principal, bps, minimum, fee):
     assert processing_fee_paise(principal, bps, minimum) == fee
 
 
+@pytest.mark.parametrize("principal, flat, fee", [(1_200_000, 49_900, 49_900), (100_000, 9_900, 9_900)])
+def test_flat_processing_fee_ignores_principal(principal, flat, fee):
+    assert processing_fee_paise(principal, 0, 0, flat) == fee
+
+
 def test_amortize_rejects_degenerate_input():
     with pytest.raises(ValueError):
         amortize(5, 6, 0)
@@ -100,10 +106,57 @@ def test_emi_purchase_becomes_schedule_not_single_cycle_spend(db, run_id, tmp_pa
     assert [x["processing_fee_paise"] for x in nova] == [0, 0, 0]
     assert [x["billing_cycle"] for x in nova] == ["2025-12", "2026-01", "2026-02"]  # 2026-01-02 is in the 12-25 cycle
 
-    # every installment cycle exists, and the purchase cycle bills installment 1 + fee, never the principal
+    # the full schedule exists, but as of 2025-12-01 only installment 1 has posted (the 2025-12 cycle opens on
+    # 12-09); scheduled installments do not pre-create their future cycles
+    assert [x["is_posted"] for x in fk] == [True, False, False, False, False, False]
+    assert [str(x["posts_on"]) for x in fk] == ["2025-11-20", "2025-12-09", "2026-01-09", "2026-02-09",
+                                                "2026-03-09", "2026-04-09"]
     cycles = {x[0] for x in db.execute("SELECT billing_cycle FROM silver_billing_cycles WHERE card_id='FLIPKART_AXIS'").fetchall()}
-    assert {x["billing_cycle"] for x in fk} <= cycles
+    assert cycles == {"2025-11"}
+    assert [x["is_posted"] for x in nova] == [False, False, False]  # the purchase itself is dated after as_of
+    # the purchase cycle bills installment 1 + fee, never the principal
     (st,) = fetch_dicts(db, "SELECT * FROM silver_cycle_status WHERE card_id = 'FLIPKART_AXIS' AND billing_cycle = '2025-11'")
     assert st["statement_due_paise"] == fk[0]["monthly_installment_paise"] < 2_400_000
     # purchase stays unsettled until the final installment's cycle is cleared
     assert db.execute("SELECT is_settled FROM silver_transactions WHERE card_id = 'FLIPKART_AXIS'").fetchone()[0] is False
+
+
+# --- time-aware posting -----------------------------------------------------------------------------------
+@pytest.mark.parametrize("as_of, posted, cycles, status, next_cycle", [
+    ("2025-12-01", 1, ["2025-11"], "OPEN", "2025-12"),                       # 2025-12 opens on 12-09
+    ("2025-12-09", 2, ["2025-11", "2025-12"], "OPEN", "2026-01"),            # opens that very day
+    ("2026-01-10", 3, ["2025-11", "2025-12", "2026-01"], "OPEN", "2026-02"),
+    ("2026-05-01", 6, ["2025-11", "2025-12", "2026-01", "2026-02", "2026-03", "2026-04"], "CLOSED", None),
+])
+def test_emi_installments_post_only_once_their_cycle_opens(db, tmp_path, as_of, posted, cycles, status, next_cycle):
+    build_all(db, tmp_path, [txn("FLIPKART_AXIS", "2025-11-20", "24,000", merchant="FLIPKART", emi="Y", tenure="6",
+                                 txn_ref="TV")], as_of=as_of)
+    sched = fetch_dicts(db, "SELECT * FROM silver_emi_schedules ORDER BY installment_no")
+    assert len(sched) == 6 and [s["is_posted"] for s in sched] == [True] * posted + [False] * (6 - posted)
+    (plan,) = fetch_dicts(db, "SELECT * FROM silver_emi_plans")
+    assert (plan["installments_posted"], plan["plan_status"], plan["next_cycle"]) == (posted, status, next_cycle)
+    assert plan["posted_paise"] == sum(s["monthly_installment_paise"] for s in sched[:posted])
+    assert plan["remaining_principal_paise"] == sched[posted - 1]["remaining_principal_paise"]
+    assert plan["next_posts_on"] == (sched[posted]["posts_on"] if posted < 6 else None)
+
+    summary = fetch_dicts(db, "SELECT * FROM gold_cycle_summary ORDER BY billing_cycle")
+    assert [r["billing_cycle"] for r in summary] == cycles        # no future cycle is pre-created
+    assert [r["emi_installments_paise"] for r in summary] == [
+        s["principal_component_paise"] + s["interest_component_paise"] for s in sched[:posted]]
+    assert summary[-1]["emi_outstanding_principal_paise"] == sched[posted - 1]["remaining_principal_paise"]
+    assert summary[-1]["closing_balance_paise"] == sum(s["monthly_installment_paise"] for s in sched[:posted])
+    assert check_statement_reconciliation(db, TEST_USER).passed
+
+
+def test_refund_dated_before_its_purchase_is_rejected_same_day_is_not(db, tmp_path):
+    build_all(db, tmp_path, [
+        txn("SLICE", "2026-03-10", "1,000", merchant="AMAZON", txn_ref="P"),
+        txn("SLICE", "2026-03-09", "100", "REFUND", txn_ref="EARLY", ref_txn_id="P"),
+        # same day, but the purchase posts two days later: the refund must still follow it
+        txn("SLICE", "2026-03-10", "1,000", merchant="AMAZON", posted_date="2026-03-12", txn_ref="Q"),
+        txn("SLICE", "2026-03-10", "200", "REFUND", txn_ref="SAME", ref_txn_id="Q"),
+    ], as_of="2026-05-01")
+    assert fetch_dicts(db, "SELECT reason_code FROM silver_rejects") == [{"reason_code": "REFUND_REF_BEFORE_PURCHASE"}]
+    led = ledger_by_ref(db)
+    assert led["SAME"]["entry_type"] == "CLAWBACK" and led["SAME"]["capped_reward_paise"] == 400  # 2% of 200
+    assert check_orphan_refunds(db, TEST_USER).failed_rows == 1      # the rejected early refund is an ERROR

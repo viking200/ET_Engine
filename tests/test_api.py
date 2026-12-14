@@ -115,7 +115,8 @@ def test_card_crud_roundtrip(client):
 
 @pytest.mark.parametrize("field,value", [("unit_value_paise_num", 1.5), ("unit_value_paise_num", "1"),
                                          ("unit_value_paise_den", 0), ("unit_value_paise_den", True),
-                                         ("cycle_start_day", 29), ("reward_unit", "MILES"),
+                                         ("cycle_start_day", 32), ("cycle_start_day", 0),
+                                         ("reward_unit", "MILES"),
                                          ("emi", {"processing_fee_bps": 10_001}),
                                          ("emi", {"processing_fee_min_paise": 99.5}), ("user_id", "bob")])
 def test_card_rejects_non_integer_or_invalid(client, field, value):
@@ -241,6 +242,122 @@ def test_refund_and_emi_via_manual_entry(client):
     emi = client.get("/users/alice/silver/emi-schedules").json()["data"]
     assert len(emi) == 6 and emi[-1]["remaining_principal_paise"] == 0
     assert sum(x["principal_component_paise"] for x in emi) == 120_000
+
+
+def test_transactions_read_lists_recent_purchases_per_card(client):
+    mk_user(client)
+    setup_card(client)
+    assert client.post("/users/alice/cards", json=card_body("C2")).status_code == 201
+    for ref, d, card in (("P1", "2026-01-05", "C1"), ("P2", "2026-01-09", "C1"), ("P3", "2026-01-07", "C2")):
+        client.post("/users/alice/transactions", json={"card_id": card, "txn_date": d, "merchant": "Shop",
+                                                       "amount_paise": 10_000, "txn_ref": ref, "as_of": AS_OF})
+    client.post("/users/alice/cards/C1/payments", json={"amount_paise": 5_000, "payment_date": "2026-01-10",
+                                                        "as_of": AS_OF})
+    r = client.get("/users/alice/silver/transactions", params={"card_id": "C1", "txn_type": "PURCHASE"}).json()
+    assert [t["source_txn_ref"] for t in r["data"]] == ["P2", "P1"]  # newest first, other card / payments excluded
+    assert client.get("/users/alice/silver/transactions", params={"card_id": "C1"}).json()["count"] == 3
+    assert client.get("/users/alice/silver/transactions", params={"txn_type": "REPAYMENT"}).status_code == 422
+    mk_user(client, "bob")
+    assert client.get("/users/bob/silver/transactions").json()["count"] == 0
+    assert client.get("/users/ghost/silver/transactions").status_code == 404
+
+
+def test_known_merchants_merge_history_and_mappings(client):
+    mk_user(client)
+    setup_card(client)
+    assert client.get("/users/alice/merchants").json() == []
+    client.post("/users/alice/merchant-map", json={
+        "map_id": "M1", "match_kind": "CONTAINS", "merchant_pattern": "swiggy", "canonical_merchant": "swiggy",
+        "category": "food", "priority": 10})
+    client.post("/users/alice/merchant-map", json={
+        "map_id": "M2", "match_kind": "PREFIX", "merchant_pattern": "myntra", "canonical_merchant": "myntra",
+        "category": "fashion", "priority": 10, "is_active": False})
+    client.post("/users/alice/transactions", json={"card_id": "C1", "txn_date": "2026-01-05",
+                                                   "merchant": "Swiggy Bangalore", "amount_paise": 10_000})
+    client.post("/users/alice/transactions", json={"card_id": "C1", "txn_date": "2026-01-06",
+                                                   "merchant": "Corner Store", "amount_paise": 10_000})
+    ms = {m["name"]: m for m in client.get("/users/alice/merchants").json()}
+    assert set(ms) == {"SWIGGY", "CORNER STORE"}  # inactive mapping not suggested
+    assert ms["SWIGGY"]["category"] == "FOOD" and ms["SWIGGY"]["source"] == "HISTORY"
+    assert ms["CORNER STORE"]["category"] == "OTHER"
+    # submitting a suggestion's entry_text resolves to the same merchant and category
+    r = client.post("/users/alice/transactions", json={"card_id": "C1", "txn_date": "2026-01-07",
+                                                       "merchant": ms["SWIGGY"]["entry_text"], "amount_paise": 500})
+    assert (r.json()["transaction"]["merchant_key"], r.json()["transaction"]["category"]) == ("SWIGGY", "FOOD")
+
+
+def test_manual_transaction_refuses_repayment_type(client):
+    """Bill payments only go through the dedicated payments route, never as a 'standard' transaction."""
+    mk_user(client)
+    setup_card(client)
+    r = client.post("/users/alice/transactions", json={
+        "card_id": "C1", "txn_date": "2026-01-10", "amount_paise": 50_000, "txn_type": "PAYMENT", "as_of": AS_OF})
+    assert r.status_code == 422
+    for bad in ("REPAYMENT", "Repayment"):
+        assert client.post("/users/alice/transactions", json={
+            "card_id": "C1", "txn_date": "2026-01-10", "amount_paise": 50_000, "txn_type": bad}).status_code == 422
+    assert not list(client.inbox.glob("*/*.csv"))  # nothing landed
+    pay = client.post("/users/alice/cards/C1/payments", json={"amount_paise": 50_000, "payment_date": "2026-01-10",
+                                                               "as_of": AS_OF})
+    assert pay.status_code == 200 and pay.json()["transaction"]["txn_type"] == "PAYMENT"
+
+
+def test_card_fee_never_earns_even_when_merchant_and_category_rules_match(client):
+    mk_user(client)
+    setup_card(client, rate_bps=200)  # DEFAULT 2%
+    assert client.post("/users/alice/merchant-map", json={
+        "map_id": "M1", "match_kind": "CONTAINS", "merchant_pattern": "BANK", "canonical_merchant": "BANK",
+        "category": "FEES", "priority": 10}).status_code == 201
+    assert client.post("/users/alice/reward-rules", json=rule_body("R_M", match_type="MERCHANT", match_value="BANK",
+                                                                  reward_rate_bps=1000)).status_code == 201
+    assert client.post("/users/alice/reward-rules", json=rule_body("R_C", match_type="CATEGORY", match_value="FEES",
+                                                                  reward_rate_bps=500)).status_code == 201
+    fee = client.post("/users/alice/transactions", json={
+        "card_id": "C1", "txn_date": "2026-01-05", "amount_paise": 59_000, "txn_type": "FEE",
+        "merchant": "BANK ANNUAL FEE", "as_of": AS_OF})
+    assert fee.status_code == 200 and fee.json()["transaction"]["txn_type"] == "FEE"
+    buy = client.post("/users/alice/transactions", json={
+        "card_id": "C1", "txn_date": "2026-01-06", "amount_paise": 10_000, "merchant": "BANK STORE", "as_of": AS_OF})
+    assert buy.status_code == 200
+    ledger = client.get("/users/alice/gold/reward-ledger").json()["data"]
+    assert [(x["txn_id"], x["rule_id"], x["capped_reward_paise"]) for x in ledger] == [
+        (buy.json()["transaction"]["txn_id"], "R_M", 1_000)]  # only the purchase earns; the fee has no accrual
+    cs = client.get("/users/alice/gold/cycle-summary").json()["data"][0]
+    assert cs["fees_paise"] == 59_000 and cs["rewards_earned_paise"] == cs["net_rewards_paise"] == 1_000
+
+
+def test_rule_priority_is_auto_assigned_from_type(client):
+    mk_user(client)
+    client.post("/users/alice/cards", json=card_body())
+    cases = [  # user-entered priorities are ignored; rank comes from (match_type, is_excluded)
+        (rule_body("R_D", priority=1), 100),
+        (rule_body("R_C", match_type="CATEGORY", match_value="FOOD", priority=999, reward_rate_bps=300), 40),
+        (rule_body("R_M", match_type="MERCHANT", match_value="SWIGGY", reward_rate_bps=500), 30),
+        (rule_body("R_XC", match_type="CATEGORY", match_value="FUEL", reward_rate_bps=0, is_excluded=True), 20),
+        (rule_body("R_XM", match_type="MERCHANT", match_value="WALLETCO", reward_rate_bps=0, is_excluded=True), 10),
+    ]
+    for body, rank in cases:
+        if body["rule_id"] == "R_M":
+            body.pop("priority")  # priority may be omitted entirely
+        r = client.post("/users/alice/reward-rules", json=body)
+        assert r.status_code == 201, r.text
+        assert r.json()["rule"]["priority"] == rank
+    # an update re-derives the rank: a category rule turned into an exclusion moves ahead of merchant rules
+    upd = rule_body("R_C", match_type="CATEGORY", match_value="FOOD", priority=40, reward_rate_bps=0, is_excluded=True)
+    assert client.put("/users/alice/reward-rules/R_C", json=upd).json()["rule"]["priority"] == 20
+    assert client.get("/users/alice/reward-rules/R_C").json()["priority"] == 20
+
+
+def test_card_cycle_start_day_31_is_accepted_and_clamped(client):
+    mk_user(client)
+    r = client.post("/users/alice/cards", json=card_body(cycle_start_day=31))
+    assert r.status_code == 201 and r.json()["card"]["cycle_start_day"] == 31
+    client.post("/users/alice/reward-rules", json=rule_body("R_DEF"))
+    client.post("/users/alice/transactions", json={
+        "card_id": "C1", "txn_date": "2025-02-28", "amount_paise": 10_000, "merchant": "S", "as_of": "2025-07-01"})
+    cyc = client.get("/users/alice/gold/cycle-summary").json()["data"][0]
+    assert (cyc["billing_cycle"], str(cyc["cycle_start_date"]), str(cyc["cycle_end_date"])) == (
+        "2025-02", "2025-02-28", "2025-03-30")
 
 
 def test_csv_upload_is_idempotent_and_returns_run_status(client):
@@ -416,6 +533,9 @@ def test_capped_rule_end_to_end_from_api_config(client):
     assert (led["raw_reward_paise"], led["capped_reward_paise"], led["cap_status"]) == (8_000, 5_000, "PARTIAL_CAP")
     usage = client.get("/users/alice/gold/cap-usage").json()["data"][0]
     assert (usage["used_paise"], usage["remaining_paise"]) == (5_000, 0)
+    assert (led["merchant"], led["category"], led["txn_amount_paise"], led["rule_name"]) == (
+        "STYLE", "FASHION", 80_000, "Base")
+    assert (usage["rule_names"], usage["merchants"], usage["categories"]) == (["Base"], ["STYLE"], ["FASHION"])
 
 
 def test_fixture_profiles_can_be_built_through_the_api(client):
@@ -469,7 +589,7 @@ def test_concurrent_requests_on_a_file_db_are_serialised(tmp_path):
 
         def worker(i: int):
             out = []
-            out.append(("new_user", c.post("/users", json={"user_id": f"user{i}", "display_name": "U"}).status_code))
+            out.append(("new_user", c.post("/users", json={"user_id": f"user{i}", "display_name": f"U{i}"}).status_code))
             out.append(("dup_user", c.post("/users", json={"user_id": "race", "display_name": "R"}).status_code))
             out.append(("txn", c.post("/users/shared/transactions", json={
                 "card_id": "C1", "txn_date": "2026-01-10", "amount_paise": 1_000 + i, "txn_ref": f"T{i}",
@@ -543,6 +663,27 @@ def test_card_update_after_ingestion_keeps_rules_and_rebuilds(client):
     e = client.post("/users/alice/transactions", json={"card_id": "C1", "txn_date": "2026-01-12", "amount_paise": 60_000,
                                                       "is_emi_converted": True, "emi_tenure_months": 6, "as_of": AS_OF})
     assert e.status_code == 200 and e.json()["transaction"] is None
+
+
+def test_card_minimal_body_uses_defaults_and_flat_emi_fee(client):
+    """The UI only sends name, billing days and EMI terms; issuer/unit/currency default server-side."""
+    mk_user(client)
+    body = {"card_id": "my-card", "display_name": "My Card", "cycle_start_day": 31, "due_days_after_cycle_end": 20,
+            "emi": {"processing_fee_flat_paise": 49_900, "interest_rate_bps_annual": 1200,
+                    "allowed_tenures_months": [12, 3, 6]}}
+    r = client.post("/users/alice/cards", json=body)
+    assert r.status_code == 201, r.text
+    card = client.get("/users/alice/cards/my-card").json()
+    assert (card["currency"], card["reward_unit"], card["unit_value_paise_num"], card["unit_value_paise_den"]) == ("INR", "CASHBACK", 1, 1)
+    assert card["cycle_start_day"] == 31
+    assert card["emi"]["processing_fee_flat_paise"] == 49_900 and card["emi"]["allowed_tenures_months"] == [3, 6, 12]
+    # flat and percentage fees are mutually exclusive
+    bad = {**body, "card_id": "c2", "emi": {"processing_fee_flat_paise": 100, "processing_fee_bps": 100}}
+    assert client.post("/users/alice/cards", json=bad).status_code == 422
+    # update path persists the flat fee too
+    body["emi"] = {"processing_fee_flat_paise": 29_900, "allowed_tenures_months": [3, 6, 12]}
+    assert client.put("/users/alice/cards/my-card", json=body).status_code == 200
+    assert client.get("/users/alice/cards/my-card").json()["emi"]["processing_fee_flat_paise"] == 29_900
 
 
 def test_card_delete_without_history_is_child_first_hard_delete(client):
@@ -631,3 +772,281 @@ def test_rule_repointed_to_another_card_with_ledger_rows(client):
     r = client.put("/users/alice/reward-rules/R_DEF", json=rule_body("R_DEF", card_id="C2", reward_rate_bps=200))
     assert r.status_code == 200 and client.get("/users/alice/reward-rules/R_DEF").json()["card_id"] == "C2"
     assert client.get("/users/alice/gold/reward-ledger").json()["data"][0]["match_type"] == "NONE"  # C1 has no rule now
+
+# --- delete a transaction (cascading cleanup) -----------------------------------------------------------
+def _add(c, uid="alice", **body):
+    body = {"card_id": "C1", "as_of": AS_OF, **body}
+    r = c.post(f"/users/{uid}/transactions", json=body)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _ids_by_ref(c, uid="alice") -> dict:
+    return {t["source_txn_ref"]: t for t in c.get(f"/users/{uid}/silver/transactions").json()["data"]}
+
+
+def test_delete_regular_capped_and_emi_purchases_via_api(client):
+    mk_user(client)
+    client.post("/users/alice/cards", json=card_body())
+    client.post("/users/alice/merchant-map", json={
+        "map_id": "M1", "match_kind": "CONTAINS", "merchant_pattern": "STYLE", "canonical_merchant": "STYLE",
+        "category": "FASHION", "priority": 10})
+    client.post("/users/alice/reward-rules", json=rule_body("R_DEF"))
+    client.post("/users/alice/reward-rules", json=rule_body(
+        "R_FASH", match_type="CATEGORY", match_value="FASHION", reward_rate_bps=1000, is_capped=True,
+        cap_amount_paise=5_000, cap_window_type="CYCLE", cap_group="FASH"))
+    _add(client, txn_date="2026-01-05", merchant="Style Hub", amount_paise=40_000, txn_ref="F1")  # 4000 APPLIED
+    _add(client, txn_date="2026-01-06", merchant="Style Hub", amount_paise=30_000, txn_ref="F2")  # 1000 PARTIAL_CAP
+    _add(client, txn_date="2026-01-07", merchant="Shop", amount_paise=100_000, txn_ref="N1")
+    _add(client, txn_date="2026-01-08", merchant="Shop", amount_paise=120_000, txn_ref="E1",
+         is_emi_converted=True, emi_tenure_months=6)
+    ids = _ids_by_ref(client)
+    led = lambda: {e["txn_id"]: e for e in client.get("/users/alice/gold/reward-ledger").json()["data"]}  # noqa: E731
+    assert (led()[ids["F2"]["txn_id"]]["capped_reward_paise"], led()[ids["F2"]["txn_id"]]["cap_status"]) == (1_000, "PARTIAL_CAP")
+
+    # regular purchase
+    r = client.delete(f"/users/alice/transactions/{ids['N1']['txn_id']}")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["deleted"]["txn_id"] == ids["N1"]["txn_id"] and body["status"] in ("SUCCESS", "WARN")
+    assert ids["N1"]["txn_id"] not in led() and "N1" not in _ids_by_ref(client)
+    jan = client.get("/users/alice/gold/cycle-summary", params={"billing_cycle": "2026-01"}).json()["data"][0]
+    assert jan["purchases_paise"] == 70_000  # F1 + F2 (the EMI principal is never spend)
+
+    # capped purchase: F2 gets the headroom F1 consumed
+    assert client.delete(f"/users/alice/transactions/{ids['F1']['txn_id']}").status_code == 200
+    f2 = led()[ids["F2"]["txn_id"]]
+    assert (f2["capped_reward_paise"], f2["cap_status"]) == (3_000, "APPLIED")
+    usage = client.get("/users/alice/gold/cap-usage").json()["data"]
+    assert [(u["used_paise"], u["remaining_paise"]) for u in usage] == [(3_000, 2_000)]
+
+    # EMI purchase: plan and every installment go, with their cycles' EMI amounts
+    e1 = ids["E1"]["txn_id"]
+    assert client.get("/users/alice/silver/emi-schedules", params={"txn_id": e1}).json()["count"] == 6
+    assert client.delete(f"/users/alice/transactions/{e1}").status_code == 200
+    assert client.get("/users/alice/silver/emi-schedules").json()["count"] == 0
+    assert client.get("/users/alice/silver/emi-plans").json()["count"] == 0
+    cs = client.get("/users/alice/gold/cycle-summary").json()["data"]
+    assert [c["billing_cycle"] for c in cs] == ["2026-01"] and cs[0]["emi_installments_paise"] == 0
+    assert set(_ids_by_ref(client)) == {"F2"}
+
+    assert client.delete("/users/alice/transactions/txn_nope").status_code == 404
+    assert client.delete(f"/users/ghost/transactions/{e1}").status_code == 404
+
+
+def test_delete_purchase_with_refund_is_refused_until_the_refund_is_deleted(client):
+    mk_user(client)
+    setup_card(client)
+    _add(client, txn_date="2026-01-05", amount_paise=50_000, txn_ref="P1")
+    _add(client, txn_date="2026-01-20", amount_paise=10_000, txn_type="REFUND", ref_txn_id="P1")
+    ids = {t["txn_type"]: t for t in client.get("/users/alice/silver/transactions").json()["data"]}
+    assert ids["PURCHASE"]["refund_count"] == 1 and ids["REFUND"]["refund_count"] == 0
+    r = client.delete(f"/users/alice/transactions/{ids['PURCHASE']['txn_id']}")
+    assert r.status_code == 409 and "refund" in r.json()["detail"]
+    assert client.get("/users/alice/silver/transactions").json()["count"] == 2  # nothing changed
+    assert client.delete(f"/users/alice/transactions/{ids['REFUND']['txn_id']}").status_code == 200
+    assert client.get("/users/alice/gold/reward-ledger", params={"entry_type": "CLAWBACK"}).json()["count"] == 0
+    assert client.delete(f"/users/alice/transactions/{ids['PURCHASE']['txn_id']}").status_code == 200
+    assert client.get("/users/alice/gold/reward-ledger").json()["count"] == 0
+
+
+def test_refund_dated_before_its_purchase_is_rejected_manually_and_on_upload(client):
+    mk_user(client)
+    setup_card(client)
+    _add(client, txn_date="2026-01-10", amount_paise=50_000, txn_ref="P1")
+    files = lambda: sorted(p.name for p in client.inbox.glob("alice/*.csv"))  # noqa: E731
+    landed = files()
+    r = client.post("/users/alice/transactions", json={"card_id": "C1", "txn_date": "2026-01-09", "amount_paise": 100,
+                                                       "txn_type": "REFUND", "ref_txn_id": "P1", "as_of": AS_OF})
+    assert r.status_code == 422 and "before its original purchase" in r.json()["detail"]
+    assert files() == landed
+    same_day = _add(client, txn_date="2026-01-10", amount_paise=100, txn_type="REFUND", ref_txn_id="P1")
+    assert same_day["transaction"]["ref_txn_id"] is not None
+    landed = files()
+
+    # upload: the purchase in the same file, or one already recorded
+    for rows in ([txn("C1", "2026-01-12", "10.00", txn_ref="X1"),
+                  txn("C1", "2026-01-11", "5.00", "REFUND", ref_txn_id="X1")],
+                 [txn("C1", "2026-01-01", "5.00", "REFUND", ref_txn_id="P1")]):
+        r = upload(client, "alice", csv_bytes(rows))
+        assert r.status_code == 422 and any("before its original purchase" in d for d in r.json()["detail"]), r.text
+        assert files() == landed
+    ok = upload(client, "alice", csv_bytes([txn("C1", "2026-01-12", "10.00", txn_ref="X1"),
+                                            txn("C1", "2026-01-12", "5.00", "REFUND", ref_txn_id="X1")]))
+    assert ok.status_code == 200 and ok.json()["status"] in ("SUCCESS", "WARN")
+
+
+def test_transactions_carry_emi_status_and_catch_up_posts_opened_cycles(client):
+    mk_user(client)
+    setup_card(client)
+    assert client.post("/users/alice/pipeline/catch-up").json()["ran"] is False  # nothing entered yet
+    # card cycles start on the 1st: as of 2026-02-15 installments 1 (2026-01) and 2 (2026-02) have posted
+    _add(client, txn_date="2026-01-25", amount_paise=120_000, txn_ref="E1", is_emi_converted=True,
+         emi_tenure_months=6, as_of="2026-02-15")
+    (t,) = client.get("/users/alice/silver/transactions").json()["data"]
+    assert (t["emi_status"], t["emi_installments_posted"], t["refund_count"]) == ("OPEN", 2, 0)
+    sched = client.get("/users/alice/silver/emi-schedules", params={"txn_id": t["txn_id"]}).json()["data"]
+    assert [s["is_posted"] for s in sched] == [True, True, False, False, False, False]
+    assert [s["posts_on"] for s in sched][1:3] == ["2026-02-01", "2026-03-01"]
+    (plan,) = client.get("/users/alice/silver/emi-plans").json()["data"]
+    assert (plan["plan_status"], plan["next_cycle"]) == ("OPEN", "2026-03")
+    assert [c["billing_cycle"] for c in client.get("/users/alice/gold/cycle-summary").json()["data"]] == [
+        "2026-01", "2026-02"]
+    assert client.get("/users/alice/silver/emi-plans", params={"plan_status": "CLOSED"}).json()["count"] == 0
+
+    # a later visit: catch-up re-runs as of today, the remaining cycles open and the plan closes
+    r = client.post("/users/alice/pipeline/catch-up")
+    assert r.status_code == 200 and r.json()["ran"] is True
+    (plan,) = client.get("/users/alice/silver/emi-plans").json()["data"]
+    assert (plan["installments_posted"], plan["plan_status"], plan["next_cycle"]) == (6, "CLOSED", None)
+    cycles = [c["billing_cycle"] for c in client.get("/users/alice/gold/cycle-summary").json()["data"]]
+    assert cycles[:6] == ["2026-01", "2026-02", "2026-03", "2026-04", "2026-05", "2026-06"]
+    assert client.post("/users/alice/pipeline/catch-up").json()["ran"] is False  # already current
+
+
+# --- refund bounds: 0 < amount <= remaining refundable ------------------------------------------------------
+def _refundable(c, ref="P1", uid="alice"):
+    t = _ids_by_ref(c, uid)[ref]
+    return t["refunded_paise"], t["refundable_paise"]
+
+
+def _refund(c, amount, ref="P1", d="2026-01-20", uid="alice"):
+    return c.post(f"/users/{uid}/transactions", json={"card_id": "C1", "txn_date": d, "amount_paise": amount,
+                                                       "txn_type": "REFUND", "ref_txn_id": ref, "as_of": AS_OF})
+
+
+def test_refund_amount_bounds_and_partial_refunds(client):
+    mk_user(client)
+    setup_card(client)
+    _add(client, txn_date="2026-01-05", amount_paise=100_000, txn_ref="P1", merchant="Shop")
+    assert _refundable(client) == (0, 100_000)
+    files = lambda: sorted(p.name for p in client.inbox.glob("alice/*.csv"))  # noqa: E731
+    landed = files()
+
+    for bad in (0, -5):  # zero / negative never reach the ledger
+        assert _refund(client, bad).status_code == 422
+    r = _refund(client, 100_001)  # remaining + 1
+    assert r.status_code == 422
+    assert r.json()["detail"] == ("a refund of ₹1,000.01 is more than the ₹1,000.00 still refundable on the original"
+                                  " purchase (₹1,000.00, ₹0.00 already refunded)")
+    assert files() == landed  # nothing stored for rejected refunds
+
+    # multiple partial refunds: each is bounded by what the earlier ones left
+    assert _refund(client, 30_000).status_code == 200
+    assert _refundable(client) == (30_000, 70_000)
+    assert _refund(client, 70_001).status_code == 422
+    assert _refund(client, 70_000, d="2026-01-21").status_code == 200  # exactly the remaining amount
+    assert _refundable(client) == (100_000, 0)
+    r = _refund(client, 1, d="2026-01-22")
+    assert r.status_code == 422 and "already fully refunded" in r.json()["detail"]
+    for t in client.get("/users/alice/silver/transactions").json()["data"]:
+        assert (t["refunded_paise"], t["refundable_paise"]) == ((100_000, 0) if t["txn_type"] == "PURCHASE" else (None, None))
+
+    # deleting a refund frees exactly its amount again; the ledger claws back only what is still refunded
+    first = next(t for t in client.get("/users/alice/silver/transactions", params={"txn_type": "REFUND"}).json()["data"]
+                 if t["amount_paise"] == 30_000)
+    assert client.delete(f"/users/alice/transactions/{first['txn_id']}").status_code == 200
+    assert _refundable(client) == (70_000, 30_000)
+    assert _refund(client, 30_001, d="2026-01-23").status_code == 422
+    assert _refund(client, 30_000, d="2026-01-23").status_code == 200
+    claw = client.get("/users/alice/gold/reward-ledger", params={"entry_type": "CLAWBACK"}).json()["data"]
+    assert sum(c["capped_reward_paise"] for c in claw) == 1_000  # the whole 1% accrual, never more
+
+
+def test_refund_needs_a_recorded_original_on_the_same_card(client):
+    mk_user(client)
+    setup_card(client)
+    assert client.post("/users/alice/cards", json=card_body("C2")).status_code == 201
+    _add(client, txn_date="2026-01-05", amount_paise=100_000, txn_ref="P1")
+    for ref, card in (("NOPE", "C1"), ("P1", "C2")):
+        r = client.post("/users/alice/transactions", json={"card_id": card, "txn_date": "2026-01-20", "amount_paise": 100,
+                                                           "txn_type": "REFUND", "ref_txn_id": ref, "as_of": AS_OF})
+        assert r.status_code == 422 and "original purchase was not found" in r.json()["detail"]
+
+
+def test_refund_bounds_on_upload_count_same_file_and_recorded_refunds(client):
+    mk_user(client)
+    setup_card(client)
+    _add(client, txn_date="2026-01-05", amount_paise=100_000, txn_ref="P1")
+    _refund(client, 60_000)
+    files = lambda: sorted(p.name for p in client.inbox.glob("alice/*.csv"))  # noqa: E731
+    landed = files()
+
+    over = upload(client, "alice", csv_bytes([txn("C1", "2026-01-10", "10.00", txn_ref="X1"),
+                                              txn("C1", "2026-01-11", "6.00", "REFUND", ref_txn_id="X1"),
+                                              txn("C1", "2026-01-12", "5.00", "REFUND", ref_txn_id="X1"),   # 6 + 5 > 10
+                                              txn("C1", "2026-01-12", "400.01", "REFUND", ref_txn_id="P1")]))  # 400 left
+    assert over.status_code == 422
+    assert over.json()["detail"] == [
+        "row 3: a refund of ₹5.00 is more than the ₹4.00 still refundable on the original purchase (₹10.00, ₹6.00"
+        " already refunded)",
+        "row 4: a refund of ₹400.01 is more than the ₹400.00 still refundable on the original purchase (₹1,000.00,"
+        " ₹600.00 already refunded)"]
+    assert files() == landed
+
+    exact = csv_bytes([txn("C1", "2026-01-10", "10.00", txn_ref="X1"),
+                       txn("C1", "2026-01-11", "6.00", "REFUND", ref_txn_id="X1"),
+                       txn("C1", "2026-01-12", "-4.00", "REFUND", ref_txn_id="X1"),     # negative = refund of 4.00
+                       txn("C1", "2026-01-12", "400.00", "REFUND", ref_txn_id="P1")])
+    assert upload(client, "alice", exact).status_code == 200
+    assert (_refundable(client, "X1"), _refundable(client, "P1")) == ((1_000, 0), (100_000, 0))
+    # re-uploads and overlapping exports carry already-landed refunds: not counted twice
+    assert upload(client, "alice", exact).status_code == 200
+    overlap = csv_bytes([txn("C1", "2026-01-10", "10.00", txn_ref="X1"),
+                         txn("C1", "2026-01-11", "6.00", "REFUND", ref_txn_id="X1"),
+                         txn("C1", "2026-01-12", "-4.00", "REFUND", ref_txn_id="X1"),
+                         txn("C1", "2026-01-13", "2.00", txn_ref="X2")])
+    assert upload(client, "alice", overlap, name="overlap.csv").status_code == 200
+    r = upload(client, "alice", csv_bytes([txn("C1", "2026-01-14", "0.01", "REFUND", ref_txn_id="X1")]), name="late.csv")
+    assert r.status_code == 422 and "already fully refunded" in r.json()["detail"][0]
+
+
+# --- refund form autofill: the purchase read carries what the form pre-fills ---------------------------------
+def test_purchase_read_carries_description_for_refund_autofill(client):
+    mk_user(client)
+    setup_card(client)
+    _add(client, txn_date="2026-01-05", amount_paise=100_000, txn_ref="P1", merchant="Swiggy", description=" Order 4411 ")
+    _add(client, txn_date="2026-01-06", amount_paise=20_000, txn_ref="P2", merchant="Myntra")  # no description
+    ids = _ids_by_ref(client)
+    assert (ids["P1"]["merchant_raw"], ids["P1"]["description"], ids["P1"]["refundable_paise"]) == ("Swiggy", "Order 4411", 100_000)
+    assert ids["P2"]["description"] is None  # blank -> null: the form leaves Description empty, no override note
+    picker = client.get("/users/alice/silver/transactions", params={"card_id": "C1", "txn_type": "PURCHASE"}).json()["data"]
+    assert {t["source_txn_ref"]: t["description"] for t in picker} == {"P1": "Order 4411", "P2": None}
+    assert len(client.get("/users/alice/silver/transactions").json()["data"]) == 2  # the join adds no rows
+
+
+def test_refund_with_edited_autofill_fields_keeps_strict_bounds_until_nothing_is_refundable(client):
+    mk_user(client)
+    setup_card(client)
+    _add(client, txn_date="2026-01-05", amount_paise=100_000, txn_ref="P1", merchant="Swiggy", description="Order 4411")
+    edited = {"card_id": "C1", "txn_date": "2026-01-20", "txn_type": "REFUND", "ref_txn_id": "P1", "as_of": AS_OF,
+              "merchant": "Swiggy Instamart", "description": "Partial: 1 item"}
+    # merchant/description overrides never relax the amount bound: 0 < amount <= remaining refundable
+    for bad in (0, 100_001):
+        assert client.post("/users/alice/transactions", json={**edited, "amount_paise": bad}).status_code == 422
+    r = client.post("/users/alice/transactions", json={**edited, "amount_paise": 40_000})
+    assert r.status_code == 200, r.text
+    (ref,) = client.get("/users/alice/silver/transactions", params={"txn_type": "REFUND"}).json()["data"]
+    assert (ref["merchant_raw"], ref["description"], ref["amount_paise"]) == ("Swiggy Instamart", "Partial: 1 item", 40_000)
+    assert _refundable(client) == (40_000, 60_000)  # what the next autofill pre-fills
+    assert client.post("/users/alice/transactions", json={**edited, "amount_paise": 60_001}).status_code == 422
+    assert client.post("/users/alice/transactions", json={**edited, "amount_paise": 60_000}).status_code == 200
+    # nothing refundable left: the read says 0 (the form locks), and the API refuses any amount
+    assert _refundable(client) == (100_000, 0)
+    r = client.post("/users/alice/transactions", json={**edited, "amount_paise": 1})
+    assert r.status_code == 422 and "already fully refunded" in r.json()["detail"]
+
+
+# --- config checks: lint detail for System Health, by name, never by internal id ------------------------------
+def test_config_checks_list_lint_by_display_name_not_id(client):
+    mk_user(client)
+    setup_card(client)
+    assert client.get("/users/alice/config-checks").json() == []
+    r = client.post("/users/alice/reward-rules", json=rule_body("r_dining_9f3", match_type="CATEGORY", match_value="DINING",
+                                                                rule_name="Dining 5%", priority=10, reward_rate_bps=150))
+    assert r.status_code == 201 and r.json()["lint_warnings"]  # the save response still carries it for the client
+    checks = client.get("/users/alice/config-checks").json()
+    rate = next(c for c in checks if c["code"] == "LABEL_RATE")
+    assert rate["subject"] == "Rule “Dining 5%”" and rate["severity"] == "WARN"
+    assert all("r_dining_9f3" not in c["subject"] for c in checks)
+    assert client.get("/users/ghost/config-checks").status_code == 404

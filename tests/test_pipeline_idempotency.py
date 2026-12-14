@@ -75,7 +75,7 @@ def inbox(tmp_path):
 
 def _run(con, input_dir, user=USER, **kw):
     kw.setdefault("config_dir", FIXTURES_DIR)
-    kw.setdefault("display_name", "Pipeline User")
+    kw.setdefault("display_name", f"Pipeline User {user}")  # profile names are unique (case-insensitive)
     kw.setdefault("as_of", AS_OF)
     return run_pipeline(con, user, input_dir, **kw)
 

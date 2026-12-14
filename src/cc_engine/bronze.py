@@ -2,13 +2,24 @@
 
 Input file contract (CSV, UTF-8, header row required, header names case-insensitive):
     required : card_id, txn_date, amount, txn_type
-    optional : posted_date, merchant, description, txn_ref, ref_txn_id, is_emi_converted, emi_tenure_months
+    optional : posted_date, merchant, description, txn_ref, ref_txn_id, is_emi_converted, emi_tenure_months,
+               category, is_unlinked_refund
 Unknown header columns are an error for the whole file (nothing is silently dropped).
 Amounts are positive magnitudes; a leading '-' is accepted on REFUND rows and on PURCHASE rows that carry
 ref_txn_id (normalized to REFUND), and quarantined (BAD_AMOUNT) anywhere else.
+A REFUND names its original purchase (ref_txn_id) or is explicitly booked unlinked (is_unlinked_refund = true,
+ref_txn_id blank); a REFUND with neither is quarantined (REFUND_WITHOUT_REF). ``category`` is the statement's
+own label (normalized like cfg match keys); silver uses it only when no merchant mapping applies.
+Neither category nor is_unlinked_refund is part of the row identity (``business_key``), so hashes of files
+without these columns are unchanged.
 
 Guarantees
-  * Append-only: bronze never updates or deletes. Raw strings are stored verbatim.
+  * Append-only: bronze never updates rows and deletes them only when the user deletes a transaction
+    (``remove_landed_rows``: every copy of that row_hash goes, a tombstone in ctl_deleted_transactions stays).
+    A tombstoned row met again in a later file is quarantined as DELETED_BY_USER, never re-landed, unless the
+    file is ingested with ``revive`` (the user re-imports those rows on purpose: the web import). Then the
+    tombstoned rows land again and their tombstones are lifted in the same transaction; for a file whose exact
+    bytes were ingested before, only those rows are re-landed. Raw strings are stored verbatim.
   * File-level idempotency: (user_id, sha256(file bytes)) is recorded in ctl_file_ingest. Re-ingesting the
     same bytes writes nothing but a SKIPPED_DUPLICATE_FILE row in bronze_ingestion_runs.
   * Row-level idempotency: ``row_hash`` = sha256 of user_id + normalized business columns + the occurrence
@@ -28,6 +39,7 @@ import hashlib
 import io
 import json
 from collections import Counter
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -39,8 +51,10 @@ from .control import require_run, utc_now
 
 REQUIRED_COLUMNS = ("card_id", "txn_date", "amount", "txn_type")
 OPTIONAL_COLUMNS = ("posted_date", "merchant", "description", "txn_ref", "ref_txn_id",
-                    "is_emi_converted", "emi_tenure_months")
+                    "is_emi_converted", "emi_tenure_months", "category", "is_unlinked_refund")
+MAX_CATEGORY_LEN = 120  # same bound as cfg match keys (models.MatchKey)
 ALL_COLUMNS = REQUIRED_COLUMNS + OPTIONAL_COLUMNS
+DELETED_BY_USER = "DELETED_BY_USER"  # quarantine reason for a tombstoned row met again (not a data problem)
 
 # CSV column -> bronze_transactions column
 RAW_COLUMNS = {
@@ -55,6 +69,8 @@ RAW_COLUMNS = {
     "ref_txn_id": "ref_txn_id_raw",
     "is_emi_converted": "is_emi_converted_raw",
     "emi_tenure_months": "emi_tenure_months_raw",
+    "category": "category_raw",
+    "is_unlinked_refund": "is_unlinked_refund_raw",
 }
 
 
@@ -76,9 +92,12 @@ class ParsedRow:
     ref_txn_id: str | None
     is_emi_converted: bool
     emi_tenure_months: int | None
+    category: str | None = None        # normalized statement category (None when blank)
+    is_unlinked_refund: bool = False   # REFUND explicitly booked without an original purchase
 
     def business_key(self) -> list[str]:
-        """Normalized business columns that define row identity (description is free text: excluded)."""
+        """Normalized business columns that define row identity (description is free text: excluded; category
+        and the unlinked flag are annotations, excluded so older files keep their hashes)."""
         return [
             self.card_id,
             self.txn_date.isoformat(),
@@ -138,6 +157,10 @@ def parse_record(rec: dict[str, str | None]) -> tuple[ParsedRow | None, list[Row
     tenure = attempt(p.parse_optional_positive_int, rec.get("emi_tenure_months"), "emi_tenure_months")
     txn_ref = p.clean(rec.get("txn_ref")) or None
     ref_txn_id = p.clean(rec.get("ref_txn_id")) or None
+    unlinked = attempt(p.parse_bool, rec.get("is_unlinked_refund"), "is_unlinked_refund", "BAD_REFUND")
+    category = p.normalize_text(rec.get("category")) or None
+    if category is not None and len(category) > MAX_CATEGORY_LEN:
+        issues.append(RowIssue("BAD_CATEGORY", f"category is longer than {MAX_CATEGORY_LEN} characters"))
 
     # Negative amounts: a REFUND may be written negative, and a negative PURCHASE that names the purchase it
     # reverses (ref_txn_id) IS a refund. Silver/gold only ever see a positive magnitude + txn_type.
@@ -159,15 +182,21 @@ def parse_record(rec: dict[str, str | None]) -> tuple[ParsedRow | None, list[Row
             issues.append(RowIssue("BAD_EMI", "is_emi_converted requires emi_tenure_months"))
     elif is_emi is False and tenure is not None:
         issues.append(RowIssue("BAD_EMI", "emi_tenure_months given but is_emi_converted is false"))
-    if txn_type == "REFUND" and ref_txn_id is None:
-        issues.append(RowIssue("REFUND_WITHOUT_REF", "REFUND requires ref_txn_id (txn_ref of the original purchase)"))
+    if unlinked:
+        if txn_type is not None and txn_type != "REFUND":
+            issues.append(RowIssue("BAD_REFUND", f"is_unlinked_refund is only valid on REFUND, not {txn_type}"))
+        if ref_txn_id is not None:
+            issues.append(RowIssue("BAD_REFUND", "an unlinked refund cannot also name ref_txn_id"))
+    elif txn_type == "REFUND" and ref_txn_id is None:
+        issues.append(RowIssue("REFUND_WITHOUT_REF", "REFUND requires ref_txn_id (txn_ref of the original purchase)"
+                                                     " or is_unlinked_refund = true"))
     if txn_type is not None and txn_type != "REFUND" and ref_txn_id is not None:
         issues.append(RowIssue("UNEXPECTED_REF", f"ref_txn_id is only valid on REFUND, not {txn_type}"))
 
     if issues:
         return None, issues
     return ParsedRow(card_id, txn_date, posted_date, p.normalize_text(rec.get("merchant")), amount, txn_type,
-                     txn_ref, ref_txn_id, bool(is_emi), tenure), []
+                     txn_ref, ref_txn_id, bool(is_emi), tenure, category, bool(unlinked)), []
 
 
 def compute_row_hash(user_id: str, row: ParsedRow, occurrence: int) -> str:
@@ -212,8 +241,10 @@ _BRONZE_INSERT = (
 )
 
 
-def ingest_file(con: duckdb.DuckDBPyConnection, user_id: str, path: str | Path, run_id: str) -> IngestResult:
-    """Land one CSV file for ``user_id`` under ``run_id`` (atomic per file)."""
+def ingest_file(con: duckdb.DuckDBPyConnection, user_id: str, path: str | Path, run_id: str, *,
+                revive: bool = False) -> IngestResult:
+    """Land one CSV file for ``user_id`` under ``run_id`` (atomic per file). ``revive``: re-land the rows of this
+    file the user had deleted (see the module docstring)."""
     require_run(con, user_id, run_id)
     path = Path(path)
     data = path.read_bytes()
@@ -224,15 +255,18 @@ def ingest_file(con: duckdb.DuckDBPyConnection, user_id: str, path: str | Path, 
     ingestion_id = f"{run_id}:{attempt_no}"
 
     already = con.execute("SELECT 1 FROM ctl_file_ingest WHERE user_id = ? AND file_hash = ?",
-                          [user_id, fhash]).fetchone()
-    if already:
-        result = IngestResult(ingestion_id, fhash, source, "SKIPPED_DUPLICATE_FILE", 0, 0, 0, 0)
-        _record_ingestion(con, user_id, run_id, result, started)
-        return result
+                          [user_id, fhash]).fetchone() is not None
+    skipped = IngestResult(ingestion_id, fhash, source, "SKIPPED_DUPLICATE_FILE", 0, 0, 0, 0)
+    if already and not revive:
+        _record_ingestion(con, user_id, run_id, skipped, started)
+        return skipped
 
     header, records = _read_csv(data, source)
+    deleted = {h for (h,) in con.execute("SELECT row_hash FROM ctl_deleted_transactions WHERE user_id = ?",
+                                         [user_id]).fetchall()}
     loaded: list[list[object]] = []
     quarantined: list[list[object]] = []
+    revived: list[str] = []
     occurrences: Counter[tuple[str, ...]] = Counter()
     for row_no, fields in enumerate(records, start=1):
         raw_json = json.dumps(fields, ensure_ascii=False)
@@ -248,19 +282,36 @@ def ingest_file(con: duckdb.DuckDBPyConnection, user_id: str, path: str | Path, 
         key = tuple(parsed.business_key())
         occurrences[key] += 1
         row_hash = compute_row_hash(user_id, parsed, occurrences[key])
+        if row_hash in deleted:
+            if not revive:
+                quarantined.append([row_no, raw_json, DELETED_BY_USER, "the user deleted this transaction"])
+                continue
+            revived.append(row_hash)
+        elif already:
+            continue  # identical file ingested before: only the rows the user deleted are landed again
         loaded.append([row_no, [rec.get(c) for c in ALL_COLUMNS], row_hash])
 
+    if already:
+        if not loaded:
+            _record_ingestion(con, user_id, run_id, skipped, started)
+            return skipped
+        quarantined = []  # this file's bad rows were quarantined when it was first ingested
     hashes = [r[2] for r in loaded]
     existing = {h for (h,) in con.execute(
         "SELECT DISTINCT row_hash FROM bronze_transactions WHERE user_id = ? AND list_contains(?, row_hash)",
         [user_id, hashes]).fetchall()} if hashes else set()
-    result = IngestResult(ingestion_id, fhash, source, "LOADED", len(records), len(loaded), len(quarantined),
+    read = len(loaded) if already else len(records)
+    result = IngestResult(ingestion_id, fhash, source, "LOADED", read, len(loaded), len(quarantined),
                           sum(1 for h in hashes if h in existing))
     now = utc_now()
     con.begin()
     try:
-        con.execute("INSERT INTO ctl_file_ingest (user_id, file_hash, source_file, first_run_id, row_count, ingested_at)"
-                    " VALUES (?, ?, ?, ?, ?, ?)", [user_id, fhash, source, run_id, len(records), now])
+        if not already:
+            con.execute("INSERT INTO ctl_file_ingest (user_id, file_hash, source_file, first_run_id, row_count,"
+                        " ingested_at) VALUES (?, ?, ?, ?, ?, ?)", [user_id, fhash, source, run_id, len(records), now])
+        if revived:
+            con.execute("DELETE FROM ctl_deleted_transactions WHERE user_id = ? AND list_contains(?, row_hash)",
+                        [user_id, revived])
         if loaded:
             con.executemany(_BRONZE_INSERT, [[user_id, fhash, source, row_no, *raw, row_hash, run_id, now]
                                              for row_no, raw, row_hash in loaded])
@@ -277,9 +328,49 @@ def ingest_file(con: duckdb.DuckDBPyConnection, user_id: str, path: str | Path, 
     return result
 
 
-def ingest_dir(con: duckdb.DuckDBPyConnection, user_id: str, input_dir: str | Path, run_id: str) -> list[IngestResult]:
-    """Land every ``*.csv`` in ``input_dir`` in file-name order."""
-    return [ingest_file(con, user_id, f, run_id) for f in sorted(Path(input_dir).glob("*.csv"))]
+def remove_landed_rows(con: duckdb.DuckDBPyConnection, user_id: str, row_hash: str,
+                       tombstone: dict[str, object]) -> list[tuple]:
+    """Delete every bronze copy of ``row_hash`` and record the tombstone, in one transaction.
+
+    ``tombstone`` holds the ctl_deleted_transactions columns describing the transaction (txn_id, card_id,
+    txn_type, txn_date, amount_paise, merchant_raw, source_txn_ref, is_emi_converted). Returns the removed rows
+    (full bronze_transactions tuples) so the caller can ``restore_landed_rows`` if the rebuild fails.
+    """
+    rows = con.execute("SELECT * FROM bronze_transactions WHERE user_id = ? AND row_hash = ?"
+                       " ORDER BY file_hash, source_row_number", [user_id, row_hash]).fetchall()
+    cols = ("txn_id", "card_id", "txn_type", "txn_date", "amount_paise", "merchant_raw", "source_txn_ref",
+            "is_emi_converted")
+    con.begin()
+    try:
+        con.execute("DELETE FROM bronze_transactions WHERE user_id = ? AND row_hash = ?", [user_id, row_hash])
+        con.execute("INSERT INTO ctl_deleted_transactions (user_id, row_hash, " + ", ".join(cols)
+                    + ", bronze_rows_removed, deleted_at) VALUES (" + ", ".join("?" * (len(cols) + 4)) + ")",
+                    [user_id, row_hash, *(tombstone[c] for c in cols), len(rows), utc_now()])
+        con.commit()
+    except Exception:
+        con.rollback()
+        raise
+    return rows
+
+
+def restore_landed_rows(con: duckdb.DuckDBPyConnection, user_id: str, row_hash: str, rows: list[tuple]) -> None:
+    """Undo ``remove_landed_rows`` (used when the rebuild after a delete fails)."""
+    con.begin()
+    try:
+        con.execute("DELETE FROM ctl_deleted_transactions WHERE user_id = ? AND row_hash = ?", [user_id, row_hash])
+        if rows:
+            con.executemany(f"INSERT INTO bronze_transactions VALUES ({', '.join('?' * len(rows[0]))})", rows)
+        con.commit()
+    except Exception:
+        con.rollback()
+        raise
+
+
+def ingest_dir(con: duckdb.DuckDBPyConnection, user_id: str, input_dir: str | Path, run_id: str,
+               revive: Collection[str] = ()) -> list[IngestResult]:
+    """Land every ``*.csv`` in ``input_dir`` in file-name order; files named in ``revive`` with ``revive=True``."""
+    return [ingest_file(con, user_id, f, run_id, revive=f.name in revive)
+            for f in sorted(Path(input_dir).glob("*.csv"))]
 
 
 def _record_ingestion(con: duckdb.DuckDBPyConnection, user_id: str, run_id: str, r: IngestResult, started) -> None:

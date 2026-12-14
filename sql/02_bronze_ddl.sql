@@ -6,6 +6,8 @@
 --                  identical tuple inside its file). Overlapping exports yield the same row_hash, so silver
 --                  dedupes them, while two genuinely identical purchases in one file stay distinct.
 -- Structurally malformed rows never enter bronze_transactions; they land in bronze_quarantine.
+-- User-deleted transactions: their bronze rows are removed and tombstoned in ctl_deleted_transactions; the same
+-- row met again in a later file is quarantined with reason DELETED_BY_USER (not counted as a DQ problem).
 
 -- One row per ingestion attempt of one file (including skipped re-ingests). Append-only.
 CREATE TABLE IF NOT EXISTS bronze_ingestion_runs (
@@ -43,6 +45,8 @@ CREATE TABLE IF NOT EXISTS bronze_transactions (
     ref_txn_id_raw       VARCHAR,                       -- REFUND: txn_ref_raw of the original purchase
     is_emi_converted_raw VARCHAR,
     emi_tenure_months_raw VARCHAR,
+    category_raw         VARCHAR,                       -- statement's own category (optional; fallback when unmapped)
+    is_unlinked_refund_raw VARCHAR,                     -- REFUND explicitly booked without an original purchase
     row_hash             VARCHAR  NOT NULL,             -- sha256 over user_id + normalized business columns
     run_id               VARCHAR  NOT NULL REFERENCES ctl_pipeline_runs (run_id),
     ingested_at          TIMESTAMP NOT NULL,

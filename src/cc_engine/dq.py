@@ -6,15 +6,16 @@ trusting the table it validates.
 
   STATEMENT_RECONCILIATION  GOLD    ERROR  gold_cycle_summary vs silver, opening+net_spend+fees-payments == closing,
                                            opening == previous closing
-  ORPHAN_REFUND             SILVER  ERROR  refunds whose purchase is missing/foreign, rejected refunds, refunds
-                                           with no CLAWBACK entry
+  ORPHAN_REFUND             SILVER  ERROR  refunds whose purchase is missing/foreign, rejected refunds (incl. a
+                                           refund dated before its purchase), refunds with no CLAWBACK entry.
+                                           Refunds the user booked as unlinked (is_unlinked_refund) are not orphans.
   REWARD_BOUNDS             GOLD    ERROR  negative / over-granted rewards, clawbacks above the accrual, any cap
                                            window whose net usage exceeds its cap (incl. rolling windows)
   DUPLICATE_TXN             SILVER  ERROR  duplicate txn_id / row_hash, the same source txn_ref twice on a card,
                                            more than one ledger entry of a type per txn
   UNMAPPED_MERCHANT_RATE    SILVER  WARN   purchases without a merchant mapping or MCC, in bps vs a threshold
   REFUND_EXCEEDS_PURCHASE   SILVER  WARN   purchases refunded for more than their amount
-  BRONZE_QUARANTINE         BRONZE  WARN   rows quarantined by this run's ingestion
+  BRONZE_QUARANTINE         BRONZE  WARN   rows quarantined by this run's ingestion (except user-deleted rows)
   SILVER_REJECTS            SILVER  WARN   non-refund silver rejects (unknown card, EMI tenure, ...)
 """
 
@@ -25,6 +26,7 @@ from dataclasses import dataclass
 
 import duckdb
 
+from .bronze import DELETED_BY_USER
 from .control import require_run, utc_now
 
 DEFAULT_UNMAPPED_WARN_BPS = 2_000  # warn when more than 20% of purchases lack a merchant mapping or MCC
@@ -99,9 +101,12 @@ _SUMMARY_COLS = ("purchases_paise", "emi_installments_paise", "refunds_paise", "
 def check_statement_reconciliation(con: duckdb.DuckDBPyConnection, user_id: str) -> DqResult:
     """Recompute every cycle's statement from silver (in Python) and compare with gold_cycle_summary."""
     expected: dict[tuple[str, str], dict[str, int]] = defaultdict(lambda: dict.fromkeys(_SUMMARY_COLS, 0))
+    # gold counts what is posted by the build's as-of date (the settlement ledger); recompute the same way
+    as_of = con.execute("SELECT max(as_of_date) FROM gold_cycle_summary WHERE user_id = ?", [user_id]).fetchone()[0]
     for card_id, cycle, txn_type, is_emi, amount in con.execute(
             "SELECT card_id, billing_cycle, txn_type, is_emi_converted, amount_paise FROM silver_transactions"
-            " WHERE user_id = ?", [user_id]).fetchall():
+            " WHERE user_id = ? AND (? IS NULL OR COALESCE(posted_date, txn_date) <= ?)",
+            [user_id, as_of, as_of]).fetchall():
         e = expected[(card_id, cycle)]
         if txn_type == "PURCHASE" and not is_emi:
             e["purchases_paise"] += amount
@@ -111,9 +116,9 @@ def check_statement_reconciliation(con: duckdb.DuckDBPyConnection, user_id: str)
             e["fees_paise"] += amount
         elif txn_type == "PAYMENT":
             e["payments_paise"] += amount
-    for card_id, cycle, principal, interest, fee in con.execute(
+    for card_id, cycle, principal, interest, fee in con.execute(  # only installments whose cycle has opened
             "SELECT card_id, billing_cycle, principal_component_paise, interest_component_paise, fee_component_paise"
-            " FROM silver_emi_schedules WHERE user_id = ?", [user_id]).fetchall():
+            " FROM silver_emi_schedules WHERE user_id = ? AND is_posted", [user_id]).fetchall():
         e = expected[(card_id, cycle)]
         e["emi_installments_paise"] += principal + interest
         e["fees_paise"] += fee
@@ -154,7 +159,7 @@ def check_orphan_refunds(con: duckdb.DuckDBPyConnection, user_id: str) -> DqResu
         SELECT count(*) FROM silver_transactions r
         LEFT JOIN silver_transactions o
           ON o.user_id = r.user_id AND o.txn_id = r.ref_txn_id AND o.card_id = r.card_id AND o.txn_type = 'PURCHASE'
-        WHERE r.user_id = ? AND r.txn_type = 'REFUND' AND o.txn_id IS NULL""", p)
+        WHERE r.user_id = ? AND r.txn_type = 'REFUND' AND NOT r.is_unlinked_refund AND o.txn_id IS NULL""", p)
     no_clawback = _scalar(con, """
         SELECT count(*) FROM silver_transactions r
         LEFT JOIN gold_reward_ledger l ON l.user_id = r.user_id AND l.txn_id = r.txn_id AND l.entry_type = 'CLAWBACK'
@@ -255,10 +260,12 @@ def check_refund_exceeds_purchase(con: duckdb.DuckDBPyConnection, user_id: str) 
 
 
 def check_bronze_quarantine(con: duckdb.DuckDBPyConnection, user_id: str, run_id: str) -> DqResult:
-    read, quarantined = con.execute(
-        "SELECT COALESCE(SUM(rows_read), 0), COALESCE(SUM(rows_quarantined), 0) FROM bronze_ingestion_runs"
-        " WHERE user_id = ? AND run_id = ?", [user_id, run_id]).fetchone()
-    return _result("BRONZE_QUARANTINE", "BRONZE", "WARN", int(read), {"quarantined_rows": int(quarantined)})
+    """Rows this run's ingestion quarantined. Rows the user had deleted (DELETED_BY_USER) are expected, not flagged."""
+    read = _scalar(con, "SELECT COALESCE(SUM(rows_read), 0) FROM bronze_ingestion_runs WHERE user_id = ? AND run_id = ?",
+                   [user_id, run_id])
+    quarantined = _scalar(con, "SELECT count(*) FROM bronze_quarantine WHERE user_id = ? AND run_id = ?"
+                               " AND reason_code <> ?", [user_id, run_id, DELETED_BY_USER])
+    return _result("BRONZE_QUARANTINE", "BRONZE", "WARN", read, {"quarantined_rows": quarantined})
 
 
 def check_silver_rejects(con: duckdb.DuckDBPyConnection, user_id: str) -> DqResult:
