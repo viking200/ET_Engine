@@ -4,6 +4,26 @@
 **Phase 1, Phase 2 and Stage 3A complete.** Stage 3A = `web/` (Vite + TypeScript, no framework). **Stage 3B is NOT
 started and stays blocked** until the user confirms 3A is complete and explicitly says go.
 
+## Stage 3A — Forget profile / Delete profile (2026-12-15)
+Tests: **338 pytest** (+7 `tests/test_profile_delete.py`), **240 vitest** (+`web/src/profileActions.test.ts`),
+`tsc --noEmit` and `npm run build` 0 errors. Headless Edge (CDP), 375x812 and 1280x800, light and dark: 31 checks each,
+no console errors, no horizontal overflow (tables' visually hidden `thead` at left:-9999px is intentional).
+- **Schema**: `profile_deletions(user_id PK, requested_at)` journal (no FK). **API**: `DELETE /users/{id}` -> 200
+  `{deleted, rows_deleted: {table: n}, inbox_files_deleted}`, 404 unknown, 422 malformed id; also removes
+  `data/inbox/<id>/`.
+- `config_loader.delete_profile`: every statement `DELETE FROM <t> WHERE user_id = ?` over all 21 per-profile tables,
+  child-first from the live FK graph (`profile_tables_child_first`). **DuckDB checks FKs against committed state**
+  (verified on 2.0.1: child + parent delete in one transaction fails), so it is not one BEGIN/COMMIT: journal row +
+  snapshot of the profile's rows (one tx) -> one committed tx per table -> on error the emptied tables are refilled
+  from the snapshot (one tx) and the journal removed (all-or-nothing); a crash leaves the journal and `init_schema`
+  (`resume_profile_deletions`) finishes the deletion. Last-profile deletion leaves an empty, healthy DB.
+- Web: menu has **Forget profile** and **Delete profile** (`.menu-item.danger`, `--err` #dc2626 / #f87171) after
+  Add profile. Forget = log out on this browser (active cleared, profile stays in the selector list, data kept).
+  Delete = danger panel, Confirm disabled until the profile name is typed (trimmed, case-insensitive), then
+  `api.deleteUser`; only on success: removed from list, session reset. `resetSession` clears `window.onhashchange`
+  (old shell listener), bumps the render token, clears the per-run DQ-banner dismissal and the route hash.
+  "Remove from this device" item replaced by Forget.
+
 ## Checkpoint — Stage 3A cleanup committed (2026-12-15)
 All cleanup work logged below (up to the CSV import batch fixes) is committed together. Verified before the commit:
 **331 pytest**, **234 vitest**, `tsc --noEmit` and `npm run build` 0 errors. No browser re-check in this step.

@@ -92,6 +92,8 @@ export const api = {
   createUser: (display_name: string, user_id?: string) =>
     request<User>("POST", "/users", user_id ? { user_id, display_name } : { display_name }),
   getUser: (id: string) => request<User>("GET", u(id)),
+  /** Permanently delete a profile and everything it owns (server-side, all-or-nothing). */
+  deleteUser: (id: string) => request<{ deleted: boolean; rows_deleted: Record<string, number>; inbox_files_deleted: number }>("DELETE", u(id)),
 
   listCards: (id: string) => request<Card[]>("GET", `${u(id)}/cards`),
   getCard: (id: string, card: string) => request<Card>("GET", `${u(id)}/cards/${encodeURIComponent(card)}`),

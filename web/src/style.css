@@ -47,6 +47,16 @@ code { background: var(--off-bg); padding: 1px 5px; border-radius: 4px; font-siz
 .inline-warn { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .5rem .75rem; border: 1px solid var(--warn); border-radius: 8px; background: var(--warn-bg); color: var(--warn-text); font-size: .9em; overflow-wrap: anywhere; min-width: 0; }
 .inline-warn > span { flex: 1 1 12rem; min-width: 0; }
 .inline-warn-host:empty { display: none; }
+/* forget / delete profile confirmation panels (in a plain dialog; wrap at 375px) */
+.confirm-panel { display: flex; flex-direction: column; gap: .6rem; min-width: 0; overflow-wrap: anywhere; }
+.confirm-title { margin: 0; }
+.confirm-points { margin: 0; padding-left: 1.1rem; display: flex; flex-direction: column; gap: .3rem; }
+.confirm-panel.danger { border: 1px solid var(--err); border-radius: 8px; background: var(--err-bg); padding: .85rem; }
+.confirm-panel.danger .confirm-title, .confirm-panel.danger .confirm-points { color: var(--err); }
+.confirm-panel.danger .confirm-points li:last-child { font-weight: 600; }
+.confirm-actions { flex-wrap: wrap; }
+.btn.danger-solid { background: var(--err); border-color: var(--err); color: #fff; font-weight: 600; }
+:root[data-theme="dark"] .btn.danger-solid { color: var(--bg); }
 .menu-label { color: var(--muted); font-size: .78em; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; padding: .35rem .6rem .2rem; }
 .menu-item { font: inherit; text-align: left; padding: .45rem .6rem; border: 0; border-radius: 6px; background: none; color: var(--text); cursor: pointer; }
 button.menu-item:focus-visible, button.menu-item:active { background: var(--off-bg); }

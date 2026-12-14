@@ -21,6 +21,13 @@ CREATE TABLE IF NOT EXISTS user_name_keys (
     user_id             VARCHAR  NOT NULL UNIQUE REFERENCES users (user_id)
 );
 
+-- Journal of a permanent profile deletion in progress (config_loader.delete_profile). No FK: the row outlives the
+-- profile's own rows until the last step. A row left behind by a crash makes init_schema finish the deletion.
+CREATE TABLE IF NOT EXISTS profile_deletions (
+    user_id             VARCHAR  PRIMARY KEY,
+    requested_at        TIMESTAMP NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS cfg_cards (
     user_id                    VARCHAR  NOT NULL REFERENCES users (user_id),
     card_id                    VARCHAR  NOT NULL,       -- unique per user, e.g. 'MY_CARD_1'

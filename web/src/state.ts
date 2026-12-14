@@ -27,6 +27,8 @@ export const users = {
   },
   activeId: (): string | null => localStorage.getItem(ACTIVE_KEY),
   setActive(id: string): void { localStorage.setItem(ACTIVE_KEY, id); },
+  /** Log out of the active profile on this browser (the profile stays in the list). */
+  clearActive(): void { localStorage.removeItem(ACTIVE_KEY); },
 };
 
 export type Theme = "light" | "dark";

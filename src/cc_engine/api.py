@@ -30,6 +30,7 @@ import csv
 import hashlib
 import io
 import os
+import shutil
 import threading
 import uuid
 from collections import Counter
@@ -47,8 +48,8 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 
 from .bronze import ALL_COLUMNS, BronzeFileError, _read_csv, compute_row_hash, parse_record
 from .config_loader import (
-    ConfigError, ProfileNameTaken, _insert_entities, init_schema, lint_config, read_config, register_user,
-    rename_user,
+    ConfigError, ProfileNameTaken, ProfileNotFound, _insert_entities, delete_profile, init_schema, lint_config,
+    read_config, register_user, rename_user,
 )
 from .models import (
     CardSpec, EntityId, MerchantMappingSpec, Name, PositivePaise, RewardRuleSpec, UserConfig, UserId,
@@ -583,6 +584,23 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 (flat route table)
     def get_user(store: StoreDep, user_id: UserPath) -> dict[str, Any]:
         with store.session() as con:
             return _require_user(con, user_id)
+
+    @app.delete("/users/{user_id}")
+    def delete_profile_route(store: StoreDep, user_id: UserPath) -> dict[str, Any]:
+        """Permanently delete a profile and everything it owns (cards, rules, mappings, transactions, refunds,
+        payments, EMI schedules, cycles, rewards, caps, runs, DQ results), plus its inbox files. No other profile's
+        rows are touched. All-or-nothing (see ``config_loader.delete_profile``). 404 if the profile does not exist."""
+        with store.session() as con:
+            _require_user(con, user_id)
+            try:
+                rows = delete_profile(con, user_id)
+            except ProfileNotFound as exc:
+                raise HTTPException(404, str(exc)) from exc
+            inbox = store.inbox(user_id)  # user_id matched ^[A-Za-z0-9_-]{1,64}$, so this stays inside the inbox root
+            files = len(list(inbox.glob("*"))) if inbox.is_dir() else 0
+            if inbox.is_dir():
+                shutil.rmtree(inbox)
+            return {"deleted": True, "rows_deleted": rows, "inbox_files_deleted": files}
 
     @app.put("/users/{user_id}")
     def rename_profile(store: StoreDep, user_id: UserPath, body: UserRenameIn) -> dict[str, Any]:

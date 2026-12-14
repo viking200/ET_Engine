@@ -1,5 +1,6 @@
 import { showDqBanner } from "./dqBanner";
 import { menuLeft } from "./menuPosition";
+import { deletePanel, deleteProfile, forgetPanel, forgetProfile } from "./profileActions";
 import { dedupeProfiles, duplicateWarning, findProfileByName, takenProfile } from "./profiles";
 import "./style.css";
 import { ApiError, api, describeError } from "./api";
@@ -10,7 +11,7 @@ import { renderSetup } from "./pages/setup";
 import { renderTransactions } from "./pages/transactions";
 import { type Ctx, theme, users } from "./state";
 import type { DqResult, Envelope, User } from "./types";
-import { busy, confirmDialog, field, h, openModal, textInput, toast, toastError, toastRun } from "./ui";
+import { busy, field, h, openModal, textInput, toast, toastError, toastRun } from "./ui";
 
 type Page = (c: Ctx) => Promise<HTMLElement>;
 
@@ -99,6 +100,7 @@ function themeButton(): HTMLElement {
 }
 
 function welcome(known: User[], apiError?: unknown): void {
+  window.onhashchange = null; // no shell: nothing may re-render (or fetch) for a previous profile
   app.replaceChildren(h("main", { class: "narrow" },
     h("div", { class: "row between" }, h("h1", null, "Card Expense & Rewards"), themeButton()),
     apiError ? h("div", { class: "banner error" }, h("strong", null, describeError(apiError).title), ...describeError(apiError).lines.map((l) => h("div", null, l)),
@@ -154,13 +156,52 @@ function userMenu(user: User, all: User[]): HTMLElement {
     ...others.map((u) => item(u.display_name, () => switchTo(u))),
     h("hr", { class: "menu-sep" }),
     item("Add profile", () => openModal("Add profile", (close) => registerForm(() => void boot(), close))),
-    item(`Remove ${user.display_name} from this device`, async () => {
-      if (await confirmDialog(`Remove ${user.display_name} from this device?`, "The profile disappears from this browser's list. Its data stays in the database, but it cannot be added back from the app.", "Remove")) {
-        users.remove(user.user_id); void boot();
-      }
-    }, "muted-item"));
+    h("hr", { class: "menu-sep" }),
+    item("Forget profile", () => openForget(user)),
+    item("Delete profile", () => openDelete(user), "danger"));
   wrap.append(trigger, list);
   return wrap;
+}
+
+// --- forget / delete profile -------------------------------------------------------------------------
+/** A dialog that is only the given confirmation panel (Escape = Cancel). */
+function openPanel(build: (close: () => void) => HTMLElement): void {
+  const dlg = h("dialog", { class: "dlg confirm-dlg" });
+  const close = () => { if (dlg.open) dlg.close(); dlg.remove(); };
+  dlg.append(build(close));
+  dlg.addEventListener("cancel", () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
+  dlg.querySelector<HTMLElement>("input, .confirm-actions .btn")?.focus();
+}
+
+/** Per-session state of the profile being left: route listener, pending renders, DQ-banner dismissal, route. */
+function resetSession(): void {
+  window.onhashchange = null; // the old shell's listener would otherwise fire requests for the old profile
+  ++renderToken;              // results of renders still in flight are dropped
+  try { sessionStorage.removeItem(DQ_DISMISSED_KEY); } catch { /* storage unavailable */ }
+  history.replaceState(null, "", location.pathname + location.search);
+}
+
+function sessionDeps(close: () => void) {
+  return { clearActive: () => users.clearActive(), resetSession, restart: () => { close(); void boot(); } };
+}
+
+function openForget(user: User): void {
+  openPanel((close) => forgetPanel<HTMLElement>(h, user, {
+    onCancel: close,
+    onConfirm: () => { forgetProfile(sessionDeps(close)); toast("info", `Logged out of ${user.display_name}`); },
+  }));
+}
+
+function openDelete(user: User): void {
+  openPanel((close) => deletePanel<HTMLElement>(h, user, {
+    onCancel: close,
+    onConfirm: (btn) => void busy(btn as HTMLButtonElement, async () => {
+      await deleteProfile(user, { ...sessionDeps(close), deleteRemote: (id) => api.deleteUser(id), removeLocal: (id) => users.remove(id) });
+      toast("ok", `${user.display_name} was deleted`);
+    }),
+  }));
 }
 
 async function shell(user: User, all: User[]): Promise<void> {

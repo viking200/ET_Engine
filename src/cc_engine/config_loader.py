@@ -263,6 +263,8 @@ def init_schema(con: duckdb.DuckDBPyConnection, sql_dir: str | Path) -> None:
     # Rule precedence is auto-assigned (models.rule_rank). Rows stored before that, with user-entered priorities,
     # are re-ranked in place (plain column: no FK trouble). gold orders by the derived rank regardless.
     con.execute(f"UPDATE cfg_reward_rules SET priority = {_RANK_SQL} WHERE priority <> {_RANK_SQL}")
+    # A profile deletion interrupted by a crash is finished first (the user confirmed it; see delete_profile).
+    resume_profile_deletions(con)
     # Profile names are unique by strip().casefold(): resolve collisions left by older versions (removing only
     # profiles that own no data) and backfill user_name_keys. A no-op when everything is consistent.
     dedupe_profiles(con)
@@ -416,7 +418,108 @@ class ProfileCleanup:
 def _tables_owning_user_rows(con: duckdb.DuckDBPyConnection) -> list[str]:
     return [t for (t,) in con.execute(
         "SELECT DISTINCT table_name FROM duckdb_columns() WHERE schema_name = 'main' AND column_name = 'user_id'"
-        " AND table_name NOT IN ('users', 'user_name_keys') ORDER BY table_name").fetchall()]
+        " AND table_name NOT IN ('users', 'user_name_keys', 'profile_deletions') ORDER BY table_name").fetchall()]
+
+
+# --- permanent profile deletion ------------------------------------------------------------------
+class ProfileNotFound(ConfigError):
+    """No profile with that user_id."""
+
+
+def profile_tables_child_first(con: duckdb.DuckDBPyConnection) -> list[str]:
+    """Every table holding per-profile rows (it has a ``user_id`` column), ordered so that a table comes only after
+    every table whose foreign keys reference it (children before parents; ``users`` last). Derived from the live
+    FK graph, so a table added to sql/ later is covered without listing it here."""
+    tables = {t for (t,) in con.execute(
+        "SELECT DISTINCT table_name FROM duckdb_columns() WHERE schema_name = 'main' AND column_name = 'user_id'"
+        " AND table_name <> 'profile_deletions'").fetchall()}
+    children: dict[str, set[str]] = {t: set() for t in tables}
+    for child, parent in con.execute(
+            "SELECT table_name, referenced_table FROM duckdb_constraints() WHERE schema_name = 'main'"
+            " AND constraint_type = 'FOREIGN KEY'").fetchall():
+        if child in tables and parent in tables and child != parent:
+            children[parent].add(child)
+    order: list[str] = []
+    remaining = set(tables)
+    while remaining:
+        ready = sorted(t for t in remaining if not children[t] & remaining)
+        if not ready:
+            raise ConfigError(f"foreign-key cycle among {sorted(remaining)}")
+        order += ready
+        remaining -= set(ready)
+    return order
+
+
+def _delete_rows_child_first(con: duckdb.DuckDBPyConnection, user_id: str, tables: list[str], done: list[str]) -> None:
+    # DuckDB checks a foreign key against committed state, so a parent row can only be deleted once the deletion
+    # of the rows referencing it is committed: one transaction per table, children first, each rolled back on error.
+    for t in tables:
+        con.begin()
+        try:
+            con.execute(f"DELETE FROM {t} WHERE user_id = ?", [user_id])
+            con.commit()
+        except Exception:
+            con.rollback()
+            raise
+        done.append(t)
+
+
+def delete_profile(con: duckdb.DuckDBPyConnection, user_id: str) -> dict[str, int]:
+    """Permanently delete one profile and every row it owns, touching no other profile. All-or-nothing.
+
+    Every statement is ``DELETE FROM <table> WHERE user_id = ?`` (all 21 per-profile tables carry ``user_id``),
+    children before parents (``profile_tables_child_first``). DuckDB cannot delete a parent and its children in one
+    transaction, so atomicity comes from a journal instead:
+      1. one transaction records ``profile_deletions(user_id)`` and snapshots the profile's rows into temp tables;
+      2. one committed transaction per table deletes them;
+      3. on any error, the tables already emptied are refilled from the snapshot (parent-first, one transaction)
+         and the journal row is removed, so the profile is back exactly as it was; then the error is raised;
+      4. if the process dies mid-way, the journal row survives and ``init_schema`` finishes the deletion on the
+         next open (the user had confirmed it).
+    Returns rows deleted per table (tables with none are omitted). Raises ``ProfileNotFound``.
+    """
+    if not con.execute("SELECT 1 FROM users WHERE user_id = ?", [user_id]).fetchone():
+        raise ProfileNotFound(f"profile {user_id!r} not found")
+    tables = profile_tables_child_first(con)
+    snap = {t: f"_profile_del_{t}" for t in tables}
+    con.begin()
+    try:
+        con.execute("INSERT INTO profile_deletions (user_id, requested_at) VALUES (?, ?) ON CONFLICT DO NOTHING",
+                    [user_id, datetime.now(timezone.utc).replace(tzinfo=None)])
+        for t, s in snap.items():
+            con.execute(f"CREATE OR REPLACE TEMP TABLE {s} AS SELECT * FROM main.{t} WHERE user_id = ?", [user_id])
+        con.commit()
+    except Exception:
+        con.rollback()
+        raise
+    counts = {t: con.execute(f"SELECT count(*) FROM {snap[t]}").fetchone()[0] for t in tables}
+    done: list[str] = []
+    try:
+        _delete_rows_child_first(con, user_id, tables, done)
+        con.execute("DELETE FROM profile_deletions WHERE user_id = ?", [user_id])
+    except Exception:
+        con.begin()
+        try:
+            for t in reversed(done):  # parents first
+                con.execute(f"INSERT INTO main.{t} BY NAME SELECT * FROM {snap[t]}")
+            con.execute("DELETE FROM profile_deletions WHERE user_id = ?", [user_id])
+            con.commit()
+        except Exception:
+            con.rollback()  # restore failed: the journal row stays and the next open completes the deletion
+        raise
+    finally:
+        for s in snap.values():
+            con.execute(f"DROP TABLE IF EXISTS {s}")
+    return {t: n for t, n in counts.items() if n}
+
+
+def resume_profile_deletions(con: duckdb.DuckDBPyConnection) -> list[str]:
+    """Finish deletions a crash interrupted (journal rows left in ``profile_deletions``). Returns their user_ids."""
+    pending = [u for (u,) in con.execute("SELECT user_id FROM profile_deletions ORDER BY user_id").fetchall()]
+    for uid in pending:
+        _delete_rows_child_first(con, uid, profile_tables_child_first(con), [])
+        con.execute("DELETE FROM profile_deletions WHERE user_id = ?", [uid])
+    return pending
 
 
 def dedupe_profiles(con: duckdb.DuckDBPyConnection, *, apply: bool = True) -> ProfileCleanup:
