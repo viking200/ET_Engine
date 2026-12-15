@@ -15,6 +15,17 @@ export function findProfileByName(list: readonly User[], name: string): User | u
   return list.find((u) => profileKey(u.display_name) === key);
 }
 
+/** Another profile (never `selfId`) that already uses `name`, for the Rename form. Renaming to a different
+ *  spelling of your own name (case / spacing) is allowed. */
+export function renameConflict(list: readonly User[], selfId: string, name: string): User | undefined {
+  return findProfileByName(list.filter((u) => u.user_id !== selfId), name);
+}
+
+/** Text of the inline Rename warning: no "use that profile" action, just pick another name. */
+export function renameTakenMessage(existing: User): string {
+  return `“${existing.display_name}” is already used by another profile. Choose a different name.`;
+}
+
 /** One entry per name (and per id), names trimmed. Within a colliding group the active profile wins, otherwise
  *  the first listed. Order of the kept entries is preserved. */
 export function dedupeProfiles(list: readonly User[], activeId: string | null = null): User[] {

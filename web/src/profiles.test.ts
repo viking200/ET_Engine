@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  dedupeProfiles, duplicateMessage, duplicateWarning, findProfileByName, profileKey, takenProfile,
+  dedupeProfiles, duplicateMessage, duplicateWarning, findProfileByName, profileKey, renameConflict, renameTakenMessage,
+  takenProfile,
 } from "./profiles";
 import type { User } from "./types";
 
@@ -15,6 +16,25 @@ describe("profileKey (mirror of server strip().casefold())", () => {
   });
   it("keeps inner spaces significant", () => {
     expect(profileKey("Ka bira")).not.toBe(profileKey("Kabira"));
+  });
+});
+
+describe("renameConflict (excludes the profile being renamed)", () => {
+  const list = [P("u1", "Kabira"), P("u2", "Asha")];
+  it("allows keeping or re-casing your own name", () => {
+    expect(renameConflict(list, "u1", "Kabira")).toBeUndefined();
+    expect(renameConflict(list, "u1", "  KABIRA ")).toBeUndefined();
+  });
+  it.each(["Asha", "asha", "  ASHA "])("flags another profile's name %j", (typed) => {
+    expect(renameConflict(list, "u1", typed)?.user_id).toBe("u2");
+  });
+  it("allows a new name", () => {
+    expect(renameConflict(list, "u1", "Kabir")).toBeUndefined();
+  });
+  it("the inline message names the other profile but offers no switch action and shows no id", () => {
+    const msg = renameTakenMessage(P("u2", "Asha"));
+    expect(msg).toContain("“Asha”");
+    expect(msg).not.toMatch(/u2|Use /);
   });
 });
 

@@ -11,7 +11,8 @@ from fastapi.testclient import TestClient
 
 from cc_engine.api import create_app
 from cc_engine.config_loader import (
-    ProfileNameTaken, dedupe_profiles, init_schema, read_config, register_user, rename_user, save_config,
+    ProfileNameTaken, dedupe_profiles, delete_profile, init_schema, read_config, register_user, rename_user,
+    save_config,
 )
 from cc_engine.control import start_run
 from cc_engine.models import CardSpec, UserConfig, profile_name_key
@@ -94,6 +95,31 @@ def test_api_rename(client):
     assert client.get("/users/a").json()["display_name"] == "ASHA"
     assert client.put("/users/nobody", json={"display_name": "X"}).status_code == 404
     assert client.put("/users/a", json={"display_name": "   "}).status_code == 422
+
+
+def test_name_is_reusable_after_permanent_deletion_of_its_holder(con):
+    """Deleting a profile releases the name it held at that moment (its current name, not an earlier one)."""
+    register_user(con, "u1", "Kabira")
+    register_user(con, "u2", "Asha")
+    rename_user(con, "u1", "Kabir")                        # u1 now holds "Kabir"; "Kabira" was released by the rename
+    with pytest.raises(ProfileNameTaken):
+        register_user(con, "u3", " KABIR ")                # still held, case/whitespace-insensitively
+    delete_profile(con, "u1")
+    assert "u1" not in _names(con) and "u1" not in _keys(con)
+    reused = register_user(con, "u3", " KABIR ")           # the deleted profile's name is free again
+    assert reused.display_name == "KABIR" and _keys(con)["u3"] == "kabir"
+    with pytest.raises(ProfileNameTaken):                  # ...and is held by its new owner
+        register_user(con, "u4", "kabir")
+    assert _names(con)["u2"] == "Asha" and _keys(con)["u2"] == "asha"  # the other profile is untouched
+
+
+def test_api_name_is_reusable_after_delete(client):
+    uid = client.post("/users", json={"display_name": "Kabira"}).json()["user_id"]
+    assert client.post("/users", json={"display_name": "kabira"}).status_code == 409
+    assert client.delete(f"/users/{uid}").status_code == 200
+    again = client.post("/users", json={"display_name": " KABIRA "})
+    assert again.status_code == 201 and again.json()["display_name"] == "KABIRA"
+    assert again.json()["user_id"] != uid
 
 
 # --- cleanup of pre-existing duplicates ---------------------------------------------------------------

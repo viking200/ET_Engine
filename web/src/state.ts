@@ -1,4 +1,5 @@
 import { profileKey } from "./profiles";
+import { createThemeFader } from "./themeFade";
 import type { RunPayload, User } from "./types";
 
 // Local-device users only (no passwords). The API has no "list users" route, so the registry of users known to
@@ -31,6 +32,12 @@ export const users = {
   clearActive(): void { localStorage.removeItem(ACTIVE_KEY); },
 };
 
+const fader = createThemeFader(
+  () => document.documentElement,
+  { set: (fn, ms) => setTimeout(fn, ms), clear: (h) => clearTimeout(h as ReturnType<typeof setTimeout>) },
+  () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches,
+);
+
 export type Theme = "light" | "dark";
 export const theme = {
   get: (): Theme => (document.documentElement.dataset.theme === "dark" ? "dark" : "light"),
@@ -38,7 +45,8 @@ export const theme = {
     document.documentElement.dataset.theme = t;
     try { localStorage.setItem(THEME_KEY, t); } catch { /* storage unavailable: theme still applies for this session */ }
   },
-  toggle(): Theme { const n = theme.get() === "dark" ? "light" : "dark"; theme.set(n); return n; },
+  /** Flip the theme with a short colour cross-fade (none under reduced motion). */
+  toggle(): Theme { const n = theme.get() === "dark" ? "light" : "dark"; fader.run(() => theme.set(n)); return n; },
 };
 
 /** What every page receives. */

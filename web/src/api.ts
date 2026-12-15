@@ -92,6 +92,8 @@ export const api = {
   createUser: (display_name: string, user_id?: string) =>
     request<User>("POST", "/users", user_id ? { user_id, display_name } : { display_name }),
   getUser: (id: string) => request<User>("GET", u(id)),
+  /** Rename a profile (PUT /users/{id}); touches only its `users` row. 409 PROFILE_NAME_TAKEN, 404 if it is gone. */
+  renameUser: (id: string, display_name: string) => request<User>("PUT", u(id), { display_name }),
   /** Permanently delete a profile and everything it owns (server-side, all-or-nothing). */
   deleteUser: (id: string) => request<{ deleted: boolean; rows_deleted: Record<string, number>; inbox_files_deleted: number }>("DELETE", u(id)),
 

@@ -1,5 +1,6 @@
 import { runToast, type ToastKind } from "./actionToast";
 import { describeError } from "./api";
+import { TRANSITION_HINT, createTransitions, isSkipKey, type TransitionKind, type TransitionView } from "./transition";
 import type { RunPayload } from "./types";
 
 type Child = Node | string | number | null | undefined | false;
@@ -51,6 +52,54 @@ export function toastRun(run: RunPayload | null | undefined, what: string): void
   const t = runToast(run, what);  // plain acknowledgement; check detail stays in System Health
   toast(t.kind, t.title, t.lines, t.ms);
 }
+
+// --- transition overlay (Welcome / Closed / removed forever) --------------------------------------
+// One host on document.body (never inside #app, which is re-rendered). While it is up the app is `inert`, so a
+// second click cannot start a second profile switch; a click anywhere or Escape dismisses it. Text is set with
+// textContent. The look (opaque canvas, floating text, per-kind colour) is entirely in style.css.
+let tHost: HTMLElement | null = null;
+let tRemove: ReturnType<typeof setTimeout> | null = null;
+const T_LEAVE_MS = 200;
+const appRoot = (): HTMLElement | null => document.getElementById("app");
+const onTransitionKey = (e: KeyboardEvent): void => {
+  if (!isSkipKey(e.key)) return;
+  e.preventDefault(); e.stopPropagation();
+  transitions.dismiss();
+};
+
+const transitionView: TransitionView = {
+  show(kind, message) {
+    if (tRemove) { clearTimeout(tRemove); tRemove = null; }
+    if (!tHost) {
+      tHost = h("div", { class: "transition-host", onclick: () => transitions.dismiss() },
+        h("p", { class: "transition-msg", role: "status", "aria-live": "polite" }, h("span", { class: "transition-text" })),
+        h("p", { class: "transition-hint", "aria-hidden": "true" }, TRANSITION_HINT));
+      document.body.append(tHost);
+    }
+    tHost.className = `transition-host ${kind}`;
+    tHost.querySelector(".transition-text")!.textContent = message;
+    const app = appRoot();
+    if (app) app.inert = true;
+    document.documentElement.classList.add("greeting-open");
+    document.addEventListener("keydown", onTransitionKey, true);
+  },
+  hide() {
+    document.removeEventListener("keydown", onTransitionKey, true);
+    const app = appRoot();
+    if (app) app.inert = false;
+    document.documentElement.classList.remove("greeting-open");
+    const host = tHost;
+    if (!host) return;
+    host.classList.add("leaving");
+    tRemove = setTimeout(() => { host.remove(); if (tHost === host) tHost = null; tRemove = null; }, T_LEAVE_MS);
+  },
+};
+
+export const transitions = createTransitions(transitionView, {
+  set: (fn, ms) => setTimeout(fn, ms),
+  clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+});
+export const showTransition = (kind: TransitionKind, name: string): void => transitions.show(kind, name);
 
 // --- async button wrapper -----------------------------------------------------------------------
 /** Runs `fn` with the button disabled (prevents double submits); errors become toasts. */
