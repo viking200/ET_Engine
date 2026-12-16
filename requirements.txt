@@ -1,0 +1,3 @@
+# Hosted installs (e.g. Render): dependencies are declared in pyproject.toml.
+# Editable on purpose: the app reads sql/ and writes data/ relative to the source checkout.
+-e .

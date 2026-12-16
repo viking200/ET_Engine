@@ -5,8 +5,9 @@ import struct
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
-from cc_engine.api import CORS_ORIGINS, EXTRA_CORS_ENV, cors_origins
+from cc_engine.api import CORS_ORIGINS, EXTRA_CORS_ENV, cors_origins, create_app
 
 PUBLIC = Path(__file__).resolve().parents[1] / "web" / "public"
 
@@ -33,6 +34,17 @@ def test_cors_origins_default(monkeypatch, value):
     else:
         monkeypatch.setenv(EXTRA_CORS_ENV, value)
     assert cors_origins() == CORS_ORIGINS
+
+
+def test_health(tmp_path):
+    with TestClient(create_app(str(tmp_path / "health.duckdb"), inbox_dir=tmp_path / "inbox")) as client:
+        res = client.get("/health")
+    assert (res.status_code, res.json()) == (200, {"status": "ok"})
+
+
+def test_cors_origins_normalizes_https_extras(monkeypatch):
+    monkeypatch.setenv(EXTRA_CORS_ENV, "  https://cardledger.vercel.app/ ,, https://demo.example.com//  , ")
+    assert cors_origins() == [*CORS_ORIGINS, "https://cardledger.vercel.app", "https://demo.example.com"]
 
 
 def test_cors_origins_appends_extras_once(monkeypatch):

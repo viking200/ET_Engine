@@ -8,7 +8,7 @@ import {
   dedupeProfiles, duplicateWarning, findProfileByName, renameConflict, renameTakenMessage, takenProfile,
 } from "./profiles";
 import "./style.css";
-import { ApiError, api, describeError, safeText } from "./api";
+import { ApiError, api, describeError, isPublicDemo, safeText } from "./api";
 import { renderDq } from "./pages/dq";
 import { renderOverview } from "./pages/overview";
 import { renderRewards } from "./pages/rewards";
@@ -445,6 +445,22 @@ const DQ_DISMISSED_KEY = "cc.dqDismissedRun";
 const dqDismissed = (): string | null => { try { return sessionStorage.getItem(DQ_DISMISSED_KEY); } catch { return null; } };
 const dismissDq = (runId: string): void => { try { sessionStorage.setItem(DQ_DISMISSED_KEY, runId); } catch { /* not kept */ } };
 
+// --- public demo notice -------------------------------------------------------------------------------
+const DEMO_DISMISSED_KEY = "cc.demoNoticeDismissed";
+
+/** Hosted builds only. Mounted above #app, so it stays through every screen change; dismissed for this tab session. */
+function mountDemoNotice(): void {
+  if (!isPublicDemo(api.baseUrl)) return;
+  try { if (sessionStorage.getItem(DEMO_DISMISSED_KEY)) return; } catch { /* storage unavailable */ }
+  const el: HTMLElement = h("div", { class: "demo-notice", role: "note" },
+    h("span", null, "Public demo mode — sample/test entries only; do not enter real financial data."),
+    h("button", { type: "button", class: "x", "aria-label": "Dismiss", onclick: () => {
+      try { sessionStorage.setItem(DEMO_DISMISSED_KEY, "1"); } catch { /* not kept */ }
+      el.remove();
+    } }, "×"));
+  app.before(el);
+}
+
 // --- boot -------------------------------------------------------------------------------------------
 async function boot(): Promise<void> {
   ++renderToken;
@@ -465,6 +481,7 @@ async function boot(): Promise<void> {
   try { await shell(active); } catch (e) { toastError(e); }
 }
 
+mountDemoNotice();
 void boot();
 
 // production / preview builds only: a service worker would get in the way of the dev server

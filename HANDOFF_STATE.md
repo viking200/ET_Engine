@@ -3,6 +3,14 @@
 ## Status
 **Phase 1, Phase 2, Stage 3A and Stage 3B complete and passing (2026-12-16).**
 
+## Deployment prep — Vercel frontend + hosted API (2026-12-16)
+Tests: **350 pytest**, **369 vitest**, `tsc --noEmit` and `npm run build` 0 errors. No schema changes.
+- Root `requirements.txt` (`-e .`; editable because `sql/` and `data/` are resolved from the checkout). Start:
+  `uvicorn cc_engine.api:app --host 0.0.0.0 --port ${PORT:-8000}`; health check `GET /health`.
+- `VITE_API_BASE` is trimmed (blank = on-device API); a non-loopback base shows the dismissible demo notice.
+- **Open before real public use:** no authentication; `PROFILE_NAME_TAKEN` returns the existing `user_id`, so a
+  visitor who types the same name can open or delete that profile.
+
 ## Stage 3B — PWA, emulator CORS, safe areas (2026-12-16)
 Tests: **348 pytest**, **357 vitest**, `tsc --noEmit` and `npm run build` 0 errors. No schema changes.
 - Manifest + icons in `web/public/`, `web/public/sw.js` (shell only, registered in production builds), safe-area and

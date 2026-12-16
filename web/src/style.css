@@ -411,4 +411,10 @@ button.menu-item, .combo-opt { transition: background-color var(--ease-ui); }
   .toast .x, .banner .x { min-width: 40px; min-height: 40px; top: 0; right: 0; }
   .toast { padding-right: 2.75rem; min-height: 44px; }
   .banner.dismissible { padding-right: 2.75rem; }
+  .demo-notice .x { min-width: 40px; min-height: 40px; }
 }
+
+/* Public demo notice (hosted builds only), a slim strip above the app */
+.demo-notice { display: flex; align-items: center; justify-content: center; gap: .5rem; background: var(--warn-bg); color: var(--warn-text); font-size: .85rem;
+  padding: calc(.3rem + env(safe-area-inset-top, 0px)) calc(.75rem + env(safe-area-inset-right, 0px)) .3rem calc(.75rem + env(safe-area-inset-left, 0px)); }
+.demo-notice .x { flex: none; border: 0; background: none; color: inherit; font-size: 1.2rem; cursor: pointer; }

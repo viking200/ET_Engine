@@ -4,7 +4,19 @@ import type {
   RunPayload, Rule, SilverTxn, TransactionBody, User,
 } from "./types";
 
-const BASE = ((import.meta.env.VITE_API_BASE as string | undefined) ?? "http://127.0.0.1:8000").replace(/\/+$/, "");
+const LOCAL_API = "http://127.0.0.1:8000";
+
+/** Trimmed, without trailing slashes (every path starts with one). Unset or blank means the on-device API. */
+export function normalizeApiBase(raw: string | undefined): string {
+  return raw?.trim().replace(/\/+$/, "") || LOCAL_API;
+}
+
+/** True when the API is not on this device, i.e. the build is a hosted demo. */
+export function isPublicDemo(base: string): boolean {
+  try { return !["127.0.0.1", "localhost"].includes(new URL(base).hostname); } catch { return true; }
+}
+
+const BASE = normalizeApiBase(import.meta.env.VITE_API_BASE as string | undefined);
 
 export class ApiError extends Error {
   constructor(public status: number, public detail: unknown, public body: unknown) {

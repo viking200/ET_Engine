@@ -1,5 +1,26 @@
 import { describe, expect, it } from "vitest";
-import { ApiError, describeError, safeText } from "./api";
+import { ApiError, describeError, isPublicDemo, normalizeApiBase, safeText } from "./api";
+
+describe("API base", () => {
+  it.each(["https://api.example.com", "https://api.example.com/", "  https://api.example.com//  "])(
+    "strips whitespace and trailing slashes (%j)", (raw) => {
+      expect(`${normalizeApiBase(raw)}/health`).toBe("https://api.example.com/health");
+    });
+
+  it.each([undefined, "", "   "])("falls back to the on-device API (%j)", (raw) => {
+    expect(normalizeApiBase(raw)).toBe("http://127.0.0.1:8000");
+  });
+});
+
+describe("public demo notice", () => {
+  it.each([undefined, "http://127.0.0.1:8000/", " http://localhost:8000 "])("is hidden on this device (%j)", (raw) => {
+    expect(isPublicDemo(normalizeApiBase(raw))).toBe(false);
+  });
+
+  it.each(["https://api.example.com", "https://localhost.example.com", "/backend"])("is shown for a hosted API (%j)", (raw) => {
+    expect(isPublicDemo(normalizeApiBase(raw))).toBe(true);
+  });
+});
 
 const shown = (e: unknown): string => { const d = describeError(e); return [d.title, ...d.lines].join(" | "); };
 const LEAKS = /https?:|127\.0\.0\.1|10\.0\.2\.2|localhost|uvicorn|duckdb|[a-z]:\\|paise|rupee/i;
