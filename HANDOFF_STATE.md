@@ -3,6 +3,10 @@
 ## Status
 **Phase 1, Phase 2, Stage 3A and Stage 3B complete and passing (2026-12-16).**
 
+## Fix — UTF-8 BOM broke the Vercel build (2026-12-16)
+Removed the BOM from `web/package.json` and `web/tsconfig.json`. Keep JSON files BOM-free (Windows PowerShell 5.1's
+`-Encoding utf8` adds one).
+
 ## Deployment prep — Vercel frontend + hosted API (2026-12-16)
 Tests: **350 pytest**, **369 vitest**, `tsc --noEmit` and `npm run build` 0 errors. No schema changes.
 - Root `requirements.txt` (`-e .`; editable because `sql/` and `data/` are resolved from the checkout). Start:
