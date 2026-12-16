@@ -8,7 +8,7 @@ import {
   dedupeProfiles, duplicateWarning, findProfileByName, renameConflict, renameTakenMessage, takenProfile,
 } from "./profiles";
 import "./style.css";
-import { ApiError, api, describeError } from "./api";
+import { ApiError, api, describeError, safeText } from "./api";
 import { renderDq } from "./pages/dq";
 import { renderOverview } from "./pages/overview";
 import { renderRewards } from "./pages/rewards";
@@ -426,14 +426,14 @@ function bannerNodes(env: Envelope<DqResult> | null, ctx: Ctx): Node[] {
   const run = env.run;
   if (run.status === "FAILED") {
     out.push(h("div", { class: "banner error", role: "alert" }, h("strong", null, "The latest pipeline run FAILED."),
-      h("div", null, run.error_message ?? "No error message recorded."), h("div", { class: "muted" }, "The tables below show whatever the last successful rebuild left.")));
+      h("div", null, run.error_message ? safeText(run.error_message) : "No error message recorded."),h("div", { class: "muted" }, "The tables below show whatever the last successful rebuild left.")));
   }
   if (showDqBanner(env, dqDismissed())) {
     const el: HTMLElement = h("div", { class: "banner error dismissible", role: "alert" },
       h("button", { class: "x", "aria-label": "Dismiss", onclick: () => { dismissDq(run.run_id); el.remove(); } }, "×"),
       h("div", { class: "row between wrap" }, h("strong", null, `Data-quality check${env.failing_checks.length === 1 ? "" : "s"} FAILED — figures below are shown but flagged, do not rely on them yet.`),
         h("button", { class: "btn sm", onclick: () => ctx.go(HEALTH) }, "Open System Health")),
-      h("ul", null, env.failing_checks.map((c) => h("li", null, h("strong", null, c.check_name), `: ${c.detail}`))),
+      h("ul", null, env.failing_checks.map((c) => h("li", null, h("strong", null, c.check_name), `: ${safeText(c.detail)}`))),
     );
     out.push(el);
   }
@@ -467,3 +467,7 @@ async function boot(): Promise<void> {
 
 void boot();
 
+// production / preview builds only: a service worker would get in the way of the dev server
+if (import.meta.env.PROD && "serviceWorker" in navigator) {
+  window.addEventListener("load", () => { navigator.serviceWorker.register("/sw.js").catch(() => undefined); });
+}

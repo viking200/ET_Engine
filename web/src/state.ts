@@ -43,6 +43,8 @@ export const theme = {
   get: (): Theme => (document.documentElement.dataset.theme === "dark" ? "dark" : "light"),
   set(t: Theme): void {
     document.documentElement.dataset.theme = t;
+    const meta = document.getElementById("theme-color-meta");
+    if (meta) meta.setAttribute("content", t === "dark" ? "#0b0f19" : "#f4f6f9"); // --bg of each theme
     try { localStorage.setItem(THEME_KEY, t); } catch { /* storage unavailable: theme still applies for this session */ }
   },
   /** Flip the theme with a short colour cross-fade (none under reduced motion). */

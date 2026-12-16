@@ -2,7 +2,10 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" id="theme-color-meta" content="#f4f6f9" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
     <title>CardLedger</title>
     <script>
       // apply the saved theme before first paint (no flash)
@@ -10,6 +13,7 @@
         var t = localStorage.getItem("cc.theme");
         if (!t) t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
         document.documentElement.dataset.theme = t;
+        document.getElementById("theme-color-meta").content = t === "dark" ? "#0b0f19" : "#f4f6f9";
       } catch (e) {}
     </script>
   </head>

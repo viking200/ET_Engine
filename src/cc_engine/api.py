@@ -61,6 +61,7 @@ from .pipeline import (
 from .silver import clear_derived
 
 CORS_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]
+EXTRA_CORS_ENV = "CARDLEDGER_EXTRA_CORS_ORIGINS"  # comma-separated, e.g. emulator origins
 DEFAULT_INBOX = PROJECT_ROOT / "data" / "inbox"
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 
@@ -194,6 +195,12 @@ def get_store(request: Request) -> Store:
 StoreDep = Annotated[Store, Depends(get_store)]
 
 
+def cors_origins() -> list[str]:
+    """CORS_ORIGINS plus any origins named in CARDLEDGER_EXTRA_CORS_ORIGINS, without duplicates."""
+    extra = (o.strip().rstrip("/") for o in os.environ.get(EXTRA_CORS_ENV, "").split(","))
+    return list(dict.fromkeys([*CORS_ORIGINS, *(o for o in extra if o)]))
+
+
 def create_app(db_path: str | None = None, *, sql_dir: str | Path = DEFAULT_SQL_DIR,
                inbox_dir: str | Path | None = None) -> FastAPI:
     store = Store(db_path or os.environ.get("CC_ENGINE_DB") or str(DEFAULT_DB), sql_dir,
@@ -216,7 +223,7 @@ def create_app(db_path: str | None = None, *, sql_dir: str | Path = DEFAULT_SQL_
         # Models mirror the DDL, so this only fires on a database file whose CHECKs predate a relaxed rule
         # (e.g. cycle_start_day 29-31 against a pre-1..31 cfg_cards table). Report it, don't 500.
         return JSONResponse({"detail": f"database constraint rejected the change: {exc}"}, status_code=422)
-    app.add_middleware(CORSMiddleware, allow_origins=CORS_ORIGINS, allow_methods=["*"], allow_headers=["*"])
+    app.add_middleware(CORSMiddleware, allow_origins=cors_origins(), allow_methods=["*"], allow_headers=["*"])
 
     _register_routes(app)
     return app

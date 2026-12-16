@@ -388,3 +388,27 @@ button.menu-item, .combo-opt { transition: background-color var(--ease-ui); }
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
   .btn:hover, .btn:active { transform: none !important; }
 }
+
+/* Safe areas (viewport-fit=cover): every inset is 0 on screens without a notch or system bars. */
+.toasts { right: calc(1rem + env(safe-area-inset-right, 0px)); bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
+  max-width: min(420px, calc(100vw - 2rem - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
+  max-height: calc(100dvh - 2rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); overflow-y: auto; }
+/* the workspace header holds the top-right theme toggle; its insets match the entry screen's, so the toggle stays put */
+.top { min-height: calc(3.5rem + env(safe-area-inset-top, 0px)); padding-top: env(safe-area-inset-top, 0px);
+  padding-left: calc(1rem + env(safe-area-inset-left, 0px)); padding-right: calc(1rem + env(safe-area-inset-right, 0px)); }
+.entry { padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); }
+.entry-body { min-height: calc(100vh - var(--entry-top) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  min-height: calc(100dvh - var(--entry-top) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); }
+.transition-host { padding: calc(1.5rem + env(safe-area-inset-top, 0px)) calc(1.5rem + env(safe-area-inset-right, 0px))
+  calc(1.5rem + env(safe-area-inset-bottom, 0px)) calc(1.5rem + env(safe-area-inset-left, 0px)); }
+
+/* Touch targets on phones and touch screens (40-44px); desktop with a mouse keeps the compact sizes. */
+@media (max-width: 720px), (pointer: coarse) {
+  .btn, .btn.sm, input:not([type=checkbox]), select, .menu-item, .combo-opt, .check, .emi-row .check { min-height: 44px; }
+  .btn.theme-toggle, .kebab-btn { min-width: 44px; min-height: 44px; justify-content: center; }
+  .tabs a, .health-link, .brand { display: inline-flex; align-items: center; min-height: 44px; }
+  .disclosure > summary, .banner summary { padding-block: .65rem; }
+  .toast .x, .banner .x { min-width: 40px; min-height: 40px; top: 0; right: 0; }
+  .toast { padding-right: 2.75rem; min-height: 44px; }
+  .banner.dismissible { padding-right: 2.75rem; }
+}

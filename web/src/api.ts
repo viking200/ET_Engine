@@ -12,6 +12,16 @@ export class ApiError extends Error {
   }
 }
 
+/** Anything that names a host, URL, file path or server internals. */
+const INTERNAL = /https?:\/\/|localhost|\b\d{1,3}(\.\d{1,3}){3}\b|duckdb|uvicorn|traceback|<html|database (unavailable|constraint)|\b(binder|catalog|constraint|io|conversion|parser|invalid input) ?(error|exception)\b|\b[a-z]:\\|(^|[\s'"(])\/([\w.-]+\/)+|\.(py|db)\b/i;
+const GENERIC = "Something went wrong on our side. Please try again.";
+
+/** Server or runtime text made safe to show: internals are replaced, unit names are dropped from the wording. */
+export function safeText(text: string): string {
+  if (INTERNAL.test(text)) return GENERIC;
+  return text.replace(/_paise\b/gi, "").replace(/\b(paise|rupees?)\b/gi, "units");
+}
+
 /** FastAPI/pydantic 422 detail is a list of {loc, msg}; our own validators use {loc: "a.b", msg}. */
 function detailLines(detail: unknown): string[] {
   if (typeof detail === "string") return [detail];
@@ -34,18 +44,18 @@ function detailLines(detail: unknown): string[] {
 
 /** One human-readable explanation per status the backend uses deliberately. */
 export function describeError(e: unknown): { title: string; lines: string[] } {
-  if (!(e instanceof ApiError)) return { title: "Unexpected error", lines: [e instanceof Error ? e.message : String(e)] };
-  const lines = detailLines(e.detail);
+  if (!(e instanceof ApiError)) return { title: "Unexpected error", lines: [safeText(e instanceof Error ? e.message : String(e))] };
+  const lines = detailLines(e.detail).map(safeText);
   switch (e.status) {
-    case 0: return { title: "Cannot reach the API", lines: [`Is the server running? (uvicorn cc_engine.api:app) — expected at ${BASE}`] };
+    case 0: return { title: "Cannot reach CardLedger", lines: ["Check your connection, then retry."] };
     case 404: return { title: "Not found", lines };
     case 409: return { title: "Conflict — nothing was changed", lines };
     case 413: return { title: "File too large", lines };
     case 422: return { title: "Validation failed — please fix and retry", lines };
-    case 503: return { title: "Database is busy", lines: [...lines, "Another process (e.g. the pipeline CLI) holds the database lock. Wait a moment and retry."] };
+    case 503: return { title: "CardLedger is busy", lines: ["Wait a moment and retry."] };
     case 500: {
       const b = e.body as Partial<RunPayload> | undefined;
-      return { title: "Pipeline run FAILED", lines: b?.error ? [b.error] : lines };
+      return { title: "Pipeline run FAILED", lines: b?.error ? [safeText(b.error)] : lines };
     }
     default: return { title: `Request failed (HTTP ${e.status})`, lines };
   }

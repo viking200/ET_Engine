@@ -1,8 +1,17 @@
 # HANDOFF_STATE
 
 ## Status
-**Phase 1, Phase 2 and Stage 3A complete.** Stage 3A = `web/` (Vite + TypeScript, no framework). **Stage 3B is NOT
-started and stays blocked** until the user confirms 3A is complete and explicitly says go.
+**Phase 1, Phase 2, Stage 3A and Stage 3B complete and passing (2026-12-16).**
+
+## Stage 3B — PWA, emulator CORS, safe areas (2026-12-16)
+Tests: **348 pytest**, **357 vitest**, `tsc --noEmit` and `npm run build` 0 errors. No schema changes.
+- Manifest + icons in `web/public/`, `web/public/sw.js` (shell only, registered in production builds), safe-area and
+  44px touch-target CSS, `safeText` error sanitizing, `CARDLEDGER_EXTRA_CORS_ORIGINS`, `VITE_HOST`.
+- **Emulator verification:** standalone mode verified on `emulator-5554`, passing (reported by the user; not re-run
+  in the implementation session).
+- **Emulator setup notes:** preview (port 4173) needs its origin in the extra CORS variable. `http://10.0.2.2` is not
+  a secure context, so the service worker will not register there; use `adb reverse` for 4173 and 8000 and open
+  `http://localhost:4173`.
 
 ## Fix — files of an interrupted profile deletion (2026-12-15)
 Tests: **341 pytest** (+3 in `test_profile_delete.py`); `web/` unchanged.

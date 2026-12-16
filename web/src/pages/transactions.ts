@@ -3,7 +3,7 @@ import {
   categoriesIn, cycleForDate, filterCount, filterHistory, type HistoryFilter, NO_FILTER, paidCycleText, SORT_OPTIONS, type SortKey,
   sortHistory, TYPE_NAMES,
 } from "../historyView";
-import { ApiError, api } from "../api";
+import { ApiError, api, safeText } from "../api";
 import {
   batchOf, batchPurchasesFor, type BatchPurchase, buildRows, canAddUnlinked, claimsBefore, type ColRole, detectMapping,
   editorColumns, type ImportRow, IMPORT_TYPE_LABELS, type ImportType, linkValue, type Mapping, parseCsv, parseStatementDate,
@@ -344,7 +344,7 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
     } catch (e) {
       // the API's refund bound / original-purchase checks: shown next to the amount, like the local check
       if (t === "REFUND" && e instanceof ApiError && e.status === 422 && typeof e.detail === "string") {
-        showAmountError(e.detail.charAt(0).toUpperCase() + e.detail.slice(1));
+        showAmountError(safeText(e.detail.charAt(0).toUpperCase() + e.detail.slice(1)));
         amountIn.focus();
         return;
       }
