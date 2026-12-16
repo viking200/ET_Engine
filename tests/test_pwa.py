@@ -42,6 +42,25 @@ def test_health(tmp_path):
     assert (res.status_code, res.json()) == (200, {"status": "ok"})
 
 
+@pytest.mark.parametrize("origin, hosted", [
+    (None, False), ("http://10.0.2.2:5173", False), ("https://cardledger.vercel.app/", True),
+])
+def test_taken_name_names_the_owner_only_on_device(monkeypatch, tmp_path, origin, hosted):
+    if origin is None:
+        monkeypatch.delenv(EXTRA_CORS_ENV, raising=False)
+    else:
+        monkeypatch.setenv(EXTRA_CORS_ENV, origin)
+    with TestClient(create_app(str(tmp_path / "names.duckdb"), inbox_dir=tmp_path / "inbox")) as client:
+        owner = client.post("/users", json={"display_name": "Asha"}).json()["user_id"]
+        other = client.post("/users", json={"display_name": "Ben"}).json()["user_id"]
+        answers = [client.post("/users", json={"display_name": " asha "}),
+                   client.put(f"/users/{other}", json={"display_name": "ASHA"})]
+    for res in answers:
+        assert (res.status_code, res.json()["detail"]["code"]) == (409, "PROFILE_NAME_TAKEN")
+        assert (owner in res.text) is not hosted
+        assert ("existing" in res.json()["detail"]) is not hosted
+
+
 def test_cors_origins_normalizes_https_extras(monkeypatch):
     monkeypatch.setenv(EXTRA_CORS_ENV, "  https://cardledger.vercel.app/ ,, https://demo.example.com//  , ")
     assert cors_origins() == [*CORS_ORIGINS, "https://cardledger.vercel.app", "https://demo.example.com"]

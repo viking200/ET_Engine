@@ -8,8 +8,9 @@ Tests: **350 pytest**, **369 vitest**, `tsc --noEmit` and `npm run build` 0 erro
 - Root `requirements.txt` (`-e .`; editable because `sql/` and `data/` are resolved from the checkout). Start:
   `uvicorn cc_engine.api:app --host 0.0.0.0 --port ${PORT:-8000}`; health check `GET /health`.
 - `VITE_API_BASE` is trimmed (blank = on-device API); a non-loopback base shows the dismissible demo notice.
-- **Open before real public use:** no authentication; `PROFILE_NAME_TAKEN` returns the existing `user_id`, so a
-  visitor who types the same name can open or delete that profile.
+- Hosted mode (`api.is_hosted`: any `https://` origin in the extra CORS variable): `PROFILE_NAME_TAKEN` omits the
+  existing `user_id`/name. Now **353 pytest**.
+- **Open before real public use:** no authentication; anyone who has a `user_id` can read or delete that profile.
 
 ## Stage 3B — PWA, emulator CORS, safe areas (2026-12-16)
 Tests: **348 pytest**, **357 vitest**, `tsc --noEmit` and `npm run build` 0 errors. No schema changes.

@@ -87,7 +87,11 @@ class UserRenameIn(_In):
 
 
 def _name_taken(exc: ProfileNameTaken) -> HTTPException:
-    """409 with a machine-readable code so the UI can offer the existing profile instead."""
+    """409 with a machine-readable code so the UI can offer the existing profile instead. A hosted API is shared by
+    strangers and has no login, so there it never names the other profile: its user_id is all it takes to use it."""
+    if is_hosted():
+        return HTTPException(409, {"code": "PROFILE_NAME_TAKEN",
+                                   "message": "That name is already taken. Choose a different name."})
     return HTTPException(409, {"code": "PROFILE_NAME_TAKEN", "message": str(exc),
                                "existing": {"user_id": exc.existing_user_id, "display_name": exc.existing_name}})
 
@@ -199,6 +203,12 @@ def cors_origins() -> list[str]:
     """CORS_ORIGINS plus any origins named in CARDLEDGER_EXTRA_CORS_ORIGINS, without duplicates."""
     extra = (o.strip().rstrip("/") for o in os.environ.get(EXTRA_CORS_ENV, "").split(","))
     return list(dict.fromkeys([*CORS_ORIGINS, *(o for o in extra if o)]))
+
+
+def is_hosted() -> bool:
+    """True when an HTTPS web origin is allowed, i.e. a deployed frontend uses this API (on-device and emulator
+    origins are plain http)."""
+    return any(o.lower().startswith("https://") for o in cors_origins())
 
 
 def create_app(db_path: str | None = None, *, sql_dir: str | Path = DEFAULT_SQL_DIR,
