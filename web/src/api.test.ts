@@ -1,5 +1,34 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, describeError, isPublicDemo, normalizeApiBase, safeText } from "./api";
+
+describe("hosted page without a usable API address", () => {
+  afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.resetModules(); });
+
+  it.each([undefined, "", "  ", "/", "api.example.com"])("is not configured (%j)", (raw) => {
+    expect(normalizeApiBase(raw, "app.vercel.app")).toBeNull();
+  });
+
+  it.each(["https://api.example.com/", "/backend"])("keeps an explicit address (%j)", (raw) => {
+    expect(normalizeApiBase(raw, "app.vercel.app")).toBe(raw.replace(/\/$/, ""));
+  });
+
+  it.each(["localhost", "127.0.0.1"])("still defaults to the on-device API on %s", (host) => {
+    expect(normalizeApiBase("", host)).toBe("http://127.0.0.1:8000");
+  });
+
+  it("sends no request and says what is wrong", async () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
+    vi.stubGlobal("window", { location: { hostname: "app.vercel.app" } });
+    vi.stubEnv("VITE_API_BASE", "");
+    vi.resetModules();
+    const fresh = await import("./api");
+    const error = await fresh.api.health().catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(fresh.ConfigurationError);
+    expect(fresh.describeError(error).title).toBe("CardLedger is not configured");
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+});
 
 describe("API base", () => {
   it.each(["https://api.example.com", "https://api.example.com/", "  https://api.example.com//  "])(
@@ -14,11 +43,11 @@ describe("API base", () => {
 
 describe("public demo notice", () => {
   it.each([undefined, "http://127.0.0.1:8000/", " http://localhost:8000 "])("is hidden on this device (%j)", (raw) => {
-    expect(isPublicDemo(normalizeApiBase(raw))).toBe(false);
+    expect(isPublicDemo(normalizeApiBase(raw)!)).toBe(false);
   });
 
   it.each(["https://api.example.com", "https://localhost.example.com", "/backend"])("is shown for a hosted API (%j)", (raw) => {
-    expect(isPublicDemo(normalizeApiBase(raw))).toBe(true);
+    expect(isPublicDemo(normalizeApiBase(raw)!)).toBe(true);
   });
 });
 

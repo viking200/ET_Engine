@@ -3,6 +3,13 @@
 ## Status
 **Phase 1, Phase 2, Stage 3A and Stage 3B complete and passing (2026-12-16).**
 
+## Fix — hosted build without a usable API address (2026-12-16)
+Tests: **379 vitest**, `npm run build` 0 errors; backend unchanged.
+- On a non-loopback page, a blank `VITE_API_BASE` (or one without `http(s)://` or a leading `/`) now shows
+  "CardLedger is not configured" and sends no request (`api.ConfigurationError`). Loopback pages still default to
+  `http://127.0.0.1:8000`.
+- The reported Vercel-origin `/health` 404 was not reproduced: the live bundle had the Render URL built in.
+
 ## Fix — UTF-8 BOM broke the Vercel build (2026-12-16)
 Removed the BOM from `web/package.json` and `web/tsconfig.json`. Keep JSON files BOM-free (Windows PowerShell 5.1's
 `-Encoding utf8` adds one).

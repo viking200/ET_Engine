@@ -6,17 +6,32 @@ import type {
 
 const LOCAL_API = "http://127.0.0.1:8000";
 
-/** Trimmed, without trailing slashes (every path starts with one). Unset or blank means the on-device API. */
-export function normalizeApiBase(raw: string | undefined): string {
-  return raw?.trim().replace(/\/+$/, "") || LOCAL_API;
+const isLocalHost = (hostname: string): boolean => ["127.0.0.1", "localhost"].includes(hostname);
+
+/** Trimmed, without trailing slashes (every path starts with one). `pageHost` is where the web app is served from.
+ *  Unset or blank means the on-device API, but only for a page served from this device. A hosted page gets null
+ *  (not configured) for that, and for a value with neither a scheme nor a leading slash: either would turn into
+ *  requests to the web app's own host. */
+export function normalizeApiBase(raw: string | undefined, pageHost = "localhost"): string | null {
+  const base = raw?.trim().replace(/\/+$/, "") ?? "";
+  if (isLocalHost(pageHost)) return base || LOCAL_API;
+  return /^(https?:\/\/|\/)/i.test(base) ? base : null;
 }
 
 /** True when the API is not on this device, i.e. the build is a hosted demo. */
 export function isPublicDemo(base: string): boolean {
-  try { return !["127.0.0.1", "localhost"].includes(new URL(base).hostname); } catch { return true; }
+  try { return !isLocalHost(new URL(base).hostname); } catch { return true; }
 }
 
-const BASE = normalizeApiBase(import.meta.env.VITE_API_BASE as string | undefined);
+const BASE = normalizeApiBase(import.meta.env.VITE_API_BASE as string | undefined,
+  typeof window === "undefined" ? undefined : window.location.hostname);
+
+/** The build has no usable server address: nothing is requested. */
+export class ConfigurationError extends Error {
+  constructor() {
+    super("This web app was built without a valid server address. Set VITE_API_BASE to the full https:// address of the API, then redeploy.");
+  }
+}
 
 export class ApiError extends Error {
   constructor(public status: number, public detail: unknown, public body: unknown) {
@@ -56,6 +71,7 @@ function detailLines(detail: unknown): string[] {
 
 /** One human-readable explanation per status the backend uses deliberately. */
 export function describeError(e: unknown): { title: string; lines: string[] } {
+  if (e instanceof ConfigurationError) return { title: "CardLedger is not configured", lines: [e.message] };
   if (!(e instanceof ApiError)) return { title: "Unexpected error", lines: [safeText(e instanceof Error ? e.message : String(e))] };
   const lines = detailLines(e.detail).map(safeText);
   switch (e.status) {
@@ -80,6 +96,7 @@ async function request<T>(method: string, path: string, body?: unknown, form?: F
     init.body = JSON.stringify(body);
     (init.headers as Record<string, string>)["Content-Type"] = "application/json";
   }
+  if (BASE === null) throw new ConfigurationError();
   let res: Response;
   try {
     res = await fetch(`${BASE}${path}`, init);
@@ -109,7 +126,7 @@ const q = (params: Record<string, string | number | boolean | undefined | null>)
 };
 
 export const api = {
-  baseUrl: BASE,
+  baseUrl: BASE ?? "",
   health: () => request<{ status: string }>("GET", "/health"),
   createUser: (display_name: string, user_id?: string) =>
     request<User>("POST", "/users", user_id ? { user_id, display_name } : { display_name }),
