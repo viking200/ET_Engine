@@ -3,6 +3,12 @@
 ## Status
 **Phase 1, Phase 2, Stage 3A and Stage 3B complete and passing (2026-12-16).**
 
+## Diagnosis — live "Cannot reach CardLedger" (2026-12-16)
+Tests: **355 pytest** (+2 CORS cases for the Vercel origin), **379 vitest**, build 0 errors. No app code change.
+- Live `GET /health` is 200; CORS rejects `https://et-engine-three.vercel.app` ("Disallowed CORS origin").
+- **Next (Render dashboard):** set `CARDLEDGER_EXTRA_CORS_ORIGINS=https://et-engine-three.vercel.app` and redeploy.
+  This also turns on hosted mode, so duplicate names stop returning another profile's `user_id`.
+
 ## Fix — hosted build without a usable API address (2026-12-16)
 Tests: **379 vitest**, `npm run build` 0 errors; backend unchanged.
 - On a non-loopback page, a blank `VITE_API_BASE` (or one without `http(s)://` or a leading `/`) now shows

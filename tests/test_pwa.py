@@ -61,6 +61,20 @@ def test_taken_name_names_the_owner_only_on_device(monkeypatch, tmp_path, origin
         assert ("existing" in res.json()["detail"]) is not hosted
 
 
+@pytest.mark.parametrize("value", [
+    "https://et-engine-three.vercel.app", " https://et-engine-three.vercel.app/ ,",
+])
+def test_deployed_origin_is_allowed(monkeypatch, tmp_path, value):
+    origin = "https://et-engine-three.vercel.app"
+    monkeypatch.setenv(EXTRA_CORS_ENV, value)
+    with TestClient(create_app(str(tmp_path / "cors.duckdb"), inbox_dir=tmp_path / "inbox")) as client:
+        health = client.get("/health", headers={"Origin": origin})
+        preflight = client.options("/users", headers={"Origin": origin, "Access-Control-Request-Method": "POST",
+                                                      "Access-Control-Request-Headers": "content-type"})
+    for res in (health, preflight):
+        assert (res.status_code, res.headers["access-control-allow-origin"]) == (200, origin)
+
+
 def test_cors_origins_normalizes_https_extras(monkeypatch):
     monkeypatch.setenv(EXTRA_CORS_ENV, "  https://cardledger.vercel.app/ ,, https://demo.example.com//  , ")
     assert cors_origins() == [*CORS_ORIGINS, "https://cardledger.vercel.app", "https://demo.example.com"]
