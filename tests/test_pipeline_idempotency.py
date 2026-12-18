@@ -195,17 +195,15 @@ def test_duplicate_source_reference_fails_the_gate(con, tmp_path):
     assert not dq["DUPLICATE_TXN"].passed and "duplicate_source_txn_ref=1" in dq["DUPLICATE_TXN"].detail
 
 
-def test_unmapped_merchant_rate_warns_and_threshold_is_configurable(con, tmp_path):
+def test_missing_mcc_or_mapping_does_not_warn(con, tmp_path):
     write_csv(tmp_path / "x.csv", [buy("SLICE", "2026-03-05", "100", "AMAZON", "U1"),
-                                   buy("SLICE", "2026-03-05", "100", "Corner Cafe", "U2"),
+                                   buy("SLICE", "2026-03-05", "100", "Corner Cafe", "U2"),     # unmapped
                                    buy("SLICE", "2026-03-05", "100", "NoBroker RENT", "U3"),   # mapped, no MCC
                                    buy("SLICE", "2026-03-05", "100", "Local Kirana", "U4")])
     r = _run(con, tmp_path)
     d = _dq(r)["UNMAPPED_MERCHANT_RATE"]
-    assert r.status == "WARN" and r.exit_code == 0
-    assert (d.passed, d.checked_rows, d.failed_rows, d.metric_bps, d.threshold_bps) == (False, 4, 3, 7500, 2000)
-    relaxed = _run(con, tmp_path, unmapped_warn_bps=7500)
-    assert relaxed.status == "SUCCESS"
+    assert r.status == "SUCCESS"
+    assert (d.passed, d.checked_rows, d.failed_rows, d.metric_bps, d.threshold_bps) == (True, 4, 0, None, None)
 
 
 def test_quarantined_rows_warn(con, tmp_path):

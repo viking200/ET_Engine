@@ -212,8 +212,17 @@ th, td { text-align: left; padding: .5rem .6rem; border-bottom: 1px solid var(--
 .result { border-top: 1px solid var(--border); margin-top: 1rem; padding-top: 1rem; }
 .result-host:not(:empty) { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 0 1rem 1rem; }
 
-.toasts { position: fixed; right: 1rem; bottom: 1rem; display: flex; flex-direction: column; gap: .5rem; z-index: 50; max-width: min(420px, calc(100vw - 2rem)); }
-.toast { position: relative; padding: .7rem 2rem .7rem .9rem; border-radius: var(--radius); border: 1px solid var(--border); background: var(--panel); box-shadow: 0 4px 14px rgba(0, 0, 0, .18); font-size: .9em; }
+/* The single foreground banner (banner.ts). The host is a popover (top layer), so the UA popover box is reset. A
+   replaced banner and its successor share one grid cell, so the swap is a cross-fade in place, never a stack. */
+.toasts { position: fixed; inset: auto; right: 1rem; bottom: 1rem; margin: 0; padding: 0; border: 0; background: none; color: var(--text); overflow: visible; display: grid; z-index: 50; width: fit-content; height: fit-content; max-width: min(420px, calc(100vw - 2rem)); pointer-events: none; }
+.toast { grid-area: 1 / 1; align-self: end; position: relative; pointer-events: auto; padding: .7rem 2rem .7rem .9rem; border-radius: var(--radius); border: 1px solid var(--border); background: var(--panel); box-shadow: 0 4px 14px rgba(0, 0, 0, .18); font-size: .9em; transition: opacity 180ms ease, transform 180ms ease; }
+.toast.leaving { opacity: 0; transform: translateY(-6px); pointer-events: none; }
+/* over a modal the banner moves to the top, so it never sits on the dialog's Save / Cancel row */
+dialog .toasts { top: calc(.75rem + env(safe-area-inset-top, 0px)); bottom: auto; }
+/* non-blocking notes under a form field */
+.soft-warn { color: var(--warn-text); font-size: .85em; }
+.info-note { color: var(--accent); font-size: .85em; overflow-wrap: anywhere; }
+.mcc-undo .hint { min-width: 0; overflow-wrap: anywhere; }
 .toast.ok { border-left: 4px solid var(--ok); } .toast.warn { border-left: 4px solid var(--warn); } .toast.error { border-left: 4px solid var(--err); } .toast.info { border-left: 4px solid var(--accent); }
 .toast .x, .banner .x { position: absolute; top: 2px; right: 6px; border: 0; background: none; color: var(--muted); font-size: 1.2rem; cursor: pointer; }
 .banner.dismissible { position: relative; padding-right: 2.25rem; } .banner .x { color: inherit; }
@@ -384,10 +393,49 @@ button.menu-item, .combo-opt { transition: background-color var(--ease-ui); }
   }
 }
 
+/* Light <-> Dark with View Transitions (themeReveal.ts), both circles anchored on the toggle (--theme-x/--theme-y).
+   To Dark: the outgoing theme sits on top and closes into the toggle, uncovering the incoming one. To Light
+   (theme-expanding): the incoming theme sits on top and opens out of the toggle over the outgoing one. Element
+   transitions are off meanwhile so the incoming theme is already in its final colours. */
+html.theme-revealing::view-transition { pointer-events: none; }
+html.theme-revealing::view-transition-old(root), html.theme-revealing::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+html.theme-revealing::view-transition-old(root) { z-index: 2; animation: theme-collapse 520ms cubic-bezier(0.4, 0, 0.2, 1) both; }
+html.theme-revealing::view-transition-new(root) { z-index: 1; }
+html.theme-revealing.theme-expanding::view-transition-old(root) { z-index: 1; animation: none; }
+html.theme-revealing.theme-expanding::view-transition-new(root) { z-index: 2; animation: theme-expand 520ms cubic-bezier(0.4, 0, 0.2, 1) both; }
+html.theme-revealing, html.theme-revealing *, html.theme-revealing *::before, html.theme-revealing *::after { transition: none !important; }
+@keyframes theme-collapse {
+  from { clip-path: circle(var(--theme-r) at var(--theme-x) var(--theme-y)); }
+  to { clip-path: circle(0 at var(--theme-x) var(--theme-y)); }
+}
+@keyframes theme-expand {
+  from { clip-path: circle(0 at var(--theme-x) var(--theme-y)); }
+  to { clip-path: circle(var(--theme-r) at var(--theme-x) var(--theme-y)); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
   .btn:hover, .btn:active { transform: none !important; }
 }
+
+/* System Health / Setup checks: one plain-English finding per row */
+.check-list { list-style: none; margin: .5rem 0 0; padding: 0; }
+.check-item { padding: .65rem 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+.check-item:first-child { border-top: 0; }
+.check-item p { margin: .3rem 0 0; }
+.check-item .how-to-fix, p.how-to-fix { color: var(--muted); font-size: .92em; }
+/* MCC fix: one offer per rule and code under the warning, then the receipt of what changed */
+.mcc-offers { list-style: none; margin: .5rem 0 0; padding: 0; }
+.mcc-offer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem .75rem; padding: .35rem 0; }
+.check-item .mcc-offer p { margin: 0; flex: 1 1 16rem; min-width: 0; }
+.mcc-receipt { border-left: 4px solid var(--ok); overflow-wrap: anywhere; }
+.panel.mcc-receipt:hover { border-left-color: var(--ok); }  /* the panel hover colour must not take the marker */
+.mcc-receipt dl { margin: .5rem 0 0; }
+.dismissed-log li { color: var(--muted); } .dismissed-log li strong { color: var(--text); }
+.mcc-added { font-weight: 800; color: var(--accent); }
+.show-all .when-open, .show-all[open] .when-closed { display: none; }
+.show-all[open] .when-open { display: inline; }
+.how-to-fix strong { color: var(--text); }
 
 /* Safe areas (viewport-fit=cover): every inset is 0 on screens without a notch or system bars. */
 .toasts { right: calc(1rem + env(safe-area-inset-right, 0px)); bottom: calc(1rem + env(safe-area-inset-bottom, 0px));

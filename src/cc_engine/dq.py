@@ -13,7 +13,10 @@ trusting the table it validates.
                                            window whose net usage exceeds its cap (incl. rolling windows)
   DUPLICATE_TXN             SILVER  ERROR  duplicate txn_id / row_hash, the same source txn_ref twice on a card,
                                            more than one ledger entry of a type per txn
-  UNMAPPED_MERCHANT_RATE    SILVER  WARN   purchases without a merchant mapping or MCC, in bps vs a threshold
+  UNMAPPED_MERCHANT_RATE    SILVER  WARN   explicit MCC inconsistencies only (name kept from the former rate check):
+                                           active merchant rules on a card giving one merchant different MCC lists,
+                                           or a purchase whose MCC is not in its merchant rule's list. A missing MCC
+                                           or mapping is never flagged.
   REFUND_EXCEEDS_PURCHASE   SILVER  WARN   purchases refunded for more than their amount
   BRONZE_QUARANTINE         BRONZE  WARN   rows quarantined by this run's ingestion (except user-deleted rows)
   SILVER_REJECTS            SILVER  WARN   non-refund silver rejects (unknown card, EMI tenure, ...)
@@ -22,14 +25,16 @@ trusting the table it validates.
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import date
 
 import duckdb
 
 from .bronze import DELETED_BY_USER
 from .control import require_run, utc_now
-
-DEFAULT_UNMAPPED_WARN_BPS = 2_000  # warn when more than 20% of purchases lack a merchant mapping or MCC
+from .models import split_mccs
+from .parsing import normalize_text
+from .silver import _resolve_merchants
 
 
 @dataclass(frozen=True)
@@ -45,8 +50,7 @@ class DqResult:
     threshold_bps: int | None = None
 
 
-def run_dq(con: duckdb.DuckDBPyConnection, user_id: str, run_id: str, *,
-           unmapped_warn_bps: int = DEFAULT_UNMAPPED_WARN_BPS) -> list[DqResult]:
+def run_dq(con: duckdb.DuckDBPyConnection, user_id: str, run_id: str) -> list[DqResult]:
     """Run every check for ``user_id`` and (re)write this run's rows in gold_dq_results."""
     require_run(con, user_id, run_id)
     results = [
@@ -54,7 +58,7 @@ def run_dq(con: duckdb.DuckDBPyConnection, user_id: str, run_id: str, *,
         check_orphan_refunds(con, user_id),
         check_reward_bounds(con, user_id),
         check_duplicate_txns(con, user_id),
-        check_unmapped_rate(con, user_id, unmapped_warn_bps),
+        check_mcc_consistency(con, user_id),
         check_refund_exceeds_purchase(con, user_id),
         check_bronze_quarantine(con, user_id, run_id),
         check_silver_rejects(con, user_id),
@@ -235,18 +239,82 @@ def check_duplicate_txns(con: duckdb.DuckDBPyConnection, user_id: str) -> DqResu
     return _result("DUPLICATE_TXN", "SILVER", "ERROR", checked, failures)
 
 
-def check_unmapped_rate(con: duckdb.DuckDBPyConnection, user_id: str, threshold_bps: int) -> DqResult:
-    total, unmapped, no_mcc, either = con.execute("""
-        SELECT count(*),
-               count(*) FILTER (WHERE merchant_map_id IS NULL),
-               count(*) FILTER (WHERE mcc_code IS NULL),
-               count(*) FILTER (WHERE merchant_map_id IS NULL OR mcc_code IS NULL)
-        FROM silver_transactions WHERE user_id = ? AND txn_type = 'PURCHASE'""", [user_id]).fetchone()
-    rate = either * 10_000 // total if total else 0
-    passed = rate <= threshold_bps
-    detail = (f"{either}/{total} purchases lack a merchant mapping or MCC ({rate} bps, threshold {threshold_bps} bps;"
-              f" unmapped={unmapped}, no_mcc={no_mcc})")
-    return DqResult("UNMAPPED_MERCHANT_RATE", "SILVER", "WARN", passed, total, either, detail, rate, threshold_bps)
+_MCC_EXAMPLES = 3  # mismatches spelled out in the detail; the count covers the rest
+
+
+@dataclass(frozen=True)
+class MccMismatch:
+    """A purchase whose MCC is not on the allowlist of the merchant rule it matches."""
+    rule_id: str          # the rule to add the code to
+    card_id: str
+    merchant_key: str
+    mcc_code: str
+    allowed: tuple[str, ...]
+    txn_id: str
+    txn_date: date
+    amount_paise: int
+    merchant_raw: str | None
+
+
+def _mcc_rules(con: duckdb.DuckDBPyConnection, user_id: str) -> list[tuple[str, str, str, tuple[str, ...], int]]:
+    """(rule_id, card_id, match_value, codes, min_txn_paise) of every active merchant rule that lists an MCC."""
+    return [(rule_id, card_id, value, tuple(split_mccs(listed)), minimum)
+            for rule_id, card_id, value, listed, minimum in con.execute(
+                "SELECT rule_id, card_id, match_value, mcc_code, min_txn_paise FROM cfg_reward_rules"
+                " WHERE user_id = ? AND is_active AND match_type = 'MERCHANT' AND mcc_code IS NOT NULL ORDER BY rule_id",
+                [user_id]).fetchall()]
+
+
+def mcc_mismatches(con: duckdb.DuckDBPyConnection, user_id: str) -> list[MccMismatch]:
+    """Every purchase outside its merchant rule's MCC list, latest first. Read only. A purchase or rule without an
+    MCC is never a mismatch."""
+    rules = _mcc_rules(con, user_id)
+    found = []
+    for card_id, merchant_key, txn_mcc, amount, txn_id, txn_date, merchant_raw in con.execute(
+            "SELECT card_id, merchant_key, txn_mcc_code, amount_paise, txn_id, txn_date, merchant_raw"
+            " FROM silver_transactions WHERE user_id = ? AND txn_type = 'PURCHASE' AND txn_mcc_code IS NOT NULL"
+            " ORDER BY txn_date DESC, amount_paise DESC, txn_id", [user_id]).fetchall():
+        # the rule(s) that match this purchase, as gold matches them: same merchant, minimum met
+        matched = [r for r in rules if r[1] == card_id and normalize_text(r[2]) == normalize_text(merchant_key)
+                   and amount >= r[4]]
+        allowed = dict.fromkeys(code for r in matched for code in r[3])
+        if allowed and txn_mcc not in allowed:
+            # when spacing variants of a name both match, the one gold applies is spelled exactly as the purchase
+            target = next((r for r in matched if r[2] == merchant_key), matched[0])
+            found.append(MccMismatch(target[0], card_id, merchant_key, txn_mcc, tuple(allowed), txn_id, txn_date,
+                                     amount, merchant_raw))
+    return found
+
+
+def check_mcc_consistency(con: duckdb.DuckDBPyConnection, user_id: str) -> DqResult:
+    """UNMAPPED_MERCHANT_RATE: only MCCs that were explicitly given can disagree; omitting one is fine. A rule's
+    MCCs are an allowlist: a purchase with any one of them agrees with it."""
+    rules = _mcc_rules(con, user_id)
+    # A rule's merchant is normalized as transaction text is: a canonical name stands for itself, anything else
+    # goes through the merchant map (so an alias and its canonical name count as one merchant).
+    canonical = {normalize_text(m) for (m,) in con.execute(
+        "SELECT canonical_merchant FROM cfg_merchant_map WHERE user_id = ? AND is_active", [user_id]).fetchall()}
+    names = {normalize_text(r[2]) for r in rules}
+    resolved = _resolve_merchants(con, user_id, sorted(names - canonical))
+    by_merchant: dict[tuple[str, str], set[frozenset[str]]] = defaultdict(set)
+    for _, card_id, value, codes, _ in rules:
+        name = normalize_text(value)
+        key = normalize_text(resolved[name][0]) if name in resolved else name
+        by_merchant[(card_id, key)].add(frozenset(codes))  # the same codes in another order are the same list
+
+    mismatches = mcc_mismatches(con, user_id)
+    examples: dict[tuple[str, str], str] = {}  # (merchant, MCC) -> the codes its rule allows
+    for m in mismatches:
+        examples.setdefault((m.merchant_key.replace(";", ","), m.mcc_code), ", ".join(m.allowed))
+    purchases = _scalar(con, "SELECT count(*) FROM silver_transactions WHERE user_id = ? AND txn_type = 'PURCHASE'",
+                        [user_id])
+    result = _result("UNMAPPED_MERCHANT_RATE", "SILVER", "WARN", purchases,
+                     {"conflicting_rule_mccs": sum(len(v) > 1 for v in by_merchant.values()),
+                      "txn_mcc_contradicts_rule": len(mismatches)})
+    # name a few mismatches so they can be found: mcc_mismatch=<purchase MCC>|<allowed MCCs>|<merchant>
+    named = [f"mcc_mismatch={mcc}|{allowed}|{merchant}"
+             for (merchant, mcc), allowed in list(examples.items())[:_MCC_EXAMPLES]]
+    return replace(result, detail="; ".join([result.detail, *named])) if named else result
 
 
 def check_refund_exceeds_purchase(con: duckdb.DuckDBPyConnection, user_id: str) -> DqResult:

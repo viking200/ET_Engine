@@ -3,15 +3,16 @@
 Input file contract (CSV, UTF-8, header row required, header names case-insensitive):
     required : card_id, txn_date, amount, txn_type
     optional : posted_date, merchant, description, txn_ref, ref_txn_id, is_emi_converted, emi_tenure_months,
-               category, is_unlinked_refund
+               category, is_unlinked_refund, mcc_code
 Unknown header columns are an error for the whole file (nothing is silently dropped).
 Amounts are positive magnitudes; a leading '-' is accepted on REFUND rows and on PURCHASE rows that carry
 ref_txn_id (normalized to REFUND), and quarantined (BAD_AMOUNT) anywhere else.
 A REFUND names its original purchase (ref_txn_id) or is explicitly booked unlinked (is_unlinked_refund = true,
 ref_txn_id blank); a REFUND with neither is quarantined (REFUND_WITHOUT_REF). ``category`` is the statement's
 own label (normalized like cfg match keys); silver uses it only when no merchant mapping applies.
-Neither category nor is_unlinked_refund is part of the row identity (``business_key``), so hashes of files
-without these columns are unchanged.
+``mcc_code`` is an optional 4-digit merchant category code (blank = not given; anything else is quarantined
+BAD_MCC). category, is_unlinked_refund and mcc_code are not part of the row identity (``business_key``), so
+hashes of files without these columns are unchanged.
 
 Guarantees
   * Append-only: bronze never updates rows and deletes them only when the user deletes a transaction
@@ -51,7 +52,7 @@ from .control import require_run, utc_now
 
 REQUIRED_COLUMNS = ("card_id", "txn_date", "amount", "txn_type")
 OPTIONAL_COLUMNS = ("posted_date", "merchant", "description", "txn_ref", "ref_txn_id",
-                    "is_emi_converted", "emi_tenure_months", "category", "is_unlinked_refund")
+                    "is_emi_converted", "emi_tenure_months", "category", "is_unlinked_refund", "mcc_code")
 MAX_CATEGORY_LEN = 120  # same bound as cfg match keys (models.MatchKey)
 ALL_COLUMNS = REQUIRED_COLUMNS + OPTIONAL_COLUMNS
 DELETED_BY_USER = "DELETED_BY_USER"  # quarantine reason for a tombstoned row met again (not a data problem)
@@ -71,6 +72,7 @@ RAW_COLUMNS = {
     "emi_tenure_months": "emi_tenure_months_raw",
     "category": "category_raw",
     "is_unlinked_refund": "is_unlinked_refund_raw",
+    "mcc_code": "mcc_code_raw",
 }
 
 
@@ -94,10 +96,11 @@ class ParsedRow:
     emi_tenure_months: int | None
     category: str | None = None        # normalized statement category (None when blank)
     is_unlinked_refund: bool = False   # REFUND explicitly booked without an original purchase
+    mcc_code: str | None = None        # MCC given with the row (None when omitted)
 
     def business_key(self) -> list[str]:
-        """Normalized business columns that define row identity (description is free text: excluded; category
-        and the unlinked flag are annotations, excluded so older files keep their hashes)."""
+        """Normalized business columns that define row identity (description is free text: excluded; category,
+        the unlinked flag and the MCC are annotations, excluded so older files keep their hashes)."""
         return [
             self.card_id,
             self.txn_date.isoformat(),
@@ -159,6 +162,7 @@ def parse_record(rec: dict[str, str | None]) -> tuple[ParsedRow | None, list[Row
     ref_txn_id = p.clean(rec.get("ref_txn_id")) or None
     unlinked = attempt(p.parse_bool, rec.get("is_unlinked_refund"), "is_unlinked_refund", "BAD_REFUND")
     category = p.normalize_text(rec.get("category")) or None
+    mcc_code = attempt(p.parse_optional_mcc, rec.get("mcc_code"))
     if category is not None and len(category) > MAX_CATEGORY_LEN:
         issues.append(RowIssue("BAD_CATEGORY", f"category is longer than {MAX_CATEGORY_LEN} characters"))
 
@@ -196,7 +200,7 @@ def parse_record(rec: dict[str, str | None]) -> tuple[ParsedRow | None, list[Row
     if issues:
         return None, issues
     return ParsedRow(card_id, txn_date, posted_date, p.normalize_text(rec.get("merchant")), amount, txn_type,
-                     txn_ref, ref_txn_id, bool(is_emi), tenure, category, bool(unlinked)), []
+                     txn_ref, ref_txn_id, bool(is_emi), tenure, category, bool(unlinked), mcc_code), []
 
 
 def compute_row_hash(user_id: str, row: ParsedRow, occurrence: int) -> str:

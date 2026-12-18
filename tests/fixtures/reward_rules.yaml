@@ -11,7 +11,7 @@
 # excluded MERCHANT > excluded CATEGORY > MERCHANT > CATEGORY > DEFAULT (canonical values from merchant_map.yaml).
 # The `priority` values below are legacy and ignored (the engine auto-assigns the rank from the rule type).
 # Rules sharing a cap_group share one cap bucket per card per cap window.
-# cap_window_type: NONE | CYCLE | MONTH | QUARTER | YEAR.  Caps/min amounts in paise, rates in bps.
+# cap_window_type: NONE | CYCLE | BILLING_QUARTER | MONTH | QUARTER | YEAR.  Caps/min amounts in paise, rates in bps.
 # Excluded rules: is_excluded true, reward_rate_bps 0 -> cap_status EXCLUDED, reward 0.
 rules:
   # ---------------- SLICE: flat base rate, one per-CYCLE capped FASHION *category* bucket ----------------

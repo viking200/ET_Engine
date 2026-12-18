@@ -15,6 +15,7 @@ Two layers of models:
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from typing import Annotated, Literal
 
@@ -37,9 +38,38 @@ MatchKey = Annotated[str, StringConstraints(strip_whitespace=True, to_upper=True
 
 RewardUnit = Literal["CASHBACK", "POINTS"]
 MatchType = Literal["MERCHANT", "CATEGORY", "DEFAULT"]
-# CYCLE = billing cycle; MONTH / QUARTER / YEAR = calendar windows of txn_date; ROLLING_90D = 90 days ending on txn_date.
-CapWindowType = Literal["NONE", "CYCLE", "MONTH", "QUARTER", "YEAR", "ROLLING_90D"]
+# CYCLE = billing cycle; BILLING_QUARTER = 3 billing cycles (silver.statement_quarter); MONTH / QUARTER / YEAR = calendar windows of txn_date; ROLLING_90D = 90 days ending on txn_date.
+CapWindowType = Literal["NONE", "CYCLE", "BILLING_QUARTER", "MONTH", "QUARTER", "YEAR", "ROLLING_90D"]
 MatchKind = Literal["EXACT", "PREFIX", "CONTAINS"]
+# ISO 18245 merchant category code: a 4-digit string (a bare number is rejected, not coerced).
+Mcc = Annotated[str, StringConstraints(pattern=r"^[0-9]{4}$")]
+
+
+def blank_to_none(value: object) -> object:
+    """An omitted optional code may arrive as '' from a form: store it as NULL."""
+    return None if isinstance(value, str) and not value.strip() else value
+
+
+# A reward rule may allow several MCCs, stored as one canonical string: "5311, 5411".
+MccList = Annotated[str, StringConstraints(pattern=r"^[0-9]{4}(, [0-9]{4})*$")]
+
+
+def split_mccs(value: str | None) -> list[str]:
+    """The comma-separated entries of an MCC list, trimmed, empty ones left out."""
+    return [t for t in (part.strip() for part in (value or "").split(",")) if t]
+
+
+def canonical_mcc_list(value: object) -> object:
+    """Normalise a rule's MCC input: split on commas, trim, de-duplicate in order; blank -> NULL. Nothing is dropped
+    silently: every non-empty entry must be exactly 4 digits, or the whole value is refused and the entry named."""
+    if not isinstance(value, str):
+        return value  # e.g. a bare number: left for the str type to refuse
+    codes = split_mccs(value)
+    bad = [c for c in codes if not re.fullmatch(r"[0-9]{4}", c)]
+    if bad:
+        raise ValueError(f"MCC {', '.join(map(repr, bad))} {'is not a 4-digit code' if len(bad) == 1 else 'are not 4-digit codes'}")
+    return ", ".join(dict.fromkeys(codes)) or None
+
 
 _MODEL = ConfigDict(extra="forbid", frozen=True, strict=False, str_strip_whitespace=True)
 
@@ -153,6 +183,11 @@ class RewardRuleSpec(_Base):
     cap_window_type: CapWindowType = "NONE"
     cap_group: EntityId | None = None  # rules with the same cap_group (per card) share one cap bucket
     is_active: bool = True
+    # Optional MCC(s) the user associates with this rule's merchant / category: one code or a comma-separated
+    # allowlist. Informational: it never changes which rule matches; dq.py only reports purchases outside it.
+    mcc_code: MccList | None = None
+
+    _mcc_list = field_validator("mcc_code", mode="before")(canonical_mcc_list)
 
     @model_validator(mode="after")
     def _check_consistency(self) -> RewardRuleSpec:
@@ -188,7 +223,7 @@ class MerchantMappingSpec(_Base):
     canonical_merchant: MatchKey
     category: MatchKey
     # ISO 18245 merchant category code; quote it in YAML ("5411") - a bare number is rejected, not coerced.
-    mcc_code: Annotated[str, StringConstraints(pattern=r"^[0-9]{4}$")] | None = None
+    mcc_code: Mcc | None = None
     priority: Annotated[int, Field(strict=True, ge=0)]  # lower wins
     is_active: bool = True
 

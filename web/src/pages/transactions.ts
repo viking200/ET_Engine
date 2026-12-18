@@ -1,15 +1,18 @@
 import { done } from "../actionToast";
 import {
-  categoriesIn, cycleForDate, filterCount, filterHistory, type HistoryFilter, NO_FILTER, paidCycleText, SORT_OPTIONS, type SortKey,
-  sortHistory, TYPE_NAMES,
+  categoriesIn, cycleForDate, filterCount, filterHistory, type HistoryFilter, merchantName, NO_FILTER, paidCycleText, SORT_OPTIONS,
+  type SortKey, sortHistory, TYPE_NAMES,
 } from "../historyView";
+import { futureDateNote } from "../futureDate";
 import { ApiError, api, safeText } from "../api";
 import {
-  batchOf, batchPurchasesFor, type BatchPurchase, buildRows, canAddUnlinked, claimsBefore, type ColRole, detectMapping,
+  batchOf, batchPurchasesFor, type BatchPurchase, buildRows, canAddUnlinked, cardsRewritten, claimsBefore, type ColRole, detectMapping,
   editorColumns, type ImportRow, IMPORT_TYPE_LABELS, type ImportType, linkValue, type Mapping, parseCsv, parseStatementDate,
   pickLink, pinnedColumns, type RecordedPurchases, recordedKey, refKey, ROLE_LABELS, SAMPLE_CSV, setSkip, setUnlinked,
   toEngineCsv, validateAll, withRole,
 } from "../csvImport";
+import { entryOptions, RULE_ONLY } from "../combo";
+import { mccHelp, mccSuggestions, txnMcc } from "../mcc";
 import { formatPaise, ParseError, paiseToInput, parseRupeesToPaise, parseWholeNumber } from "../money";
 import {
   AMOUNT_PLACEHOLDER, amountPlaceholder, autofillRefund, dropPrefills, linkedFields, lockFields, NO_FIELDS, overrideNotes, type RefundFields, refundableHint, refundAmountError,
@@ -94,6 +97,19 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
   const uid = ctx.user.user_id;
   const [cards, merchants, cycles] = await Promise.all([api.listCards(uid), api.merchants(uid).catch(() => [] as KnownMerchant[]),
     api.cycleSummary(uid).then((e) => e.data).catch(() => [] as CycleSummary[])]);
+  /** A soft warning under a date field while it holds a date after today. Never blocks saving. */
+  const futureNote = (input: HTMLInputElement) => {
+    const el = h("small", { class: "soft-warn", role: "status", hidden: true });
+    const show = () => {
+      const t = futureDateNote(input.value, todayIso());
+      el.textContent = t ?? "";
+      el.hidden = !t;
+    };
+    input.addEventListener("input", show);
+    input.addEventListener("change", show);
+    show();
+    return el;
+  };
   /** Fix 2B: a muted, non-blocking line under a date field when that card's cycle for the date is already paid. */
   const paidNote = () => h("small", { class: "hint paid-note", hidden: true });
   const showPaid = (el: HTMLElement, card: string, date: string) => {
@@ -107,7 +123,8 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
       h("button", { class: "btn primary", onclick: () => ctx.go("setup") }, "Go to Setup"))));
     return root;
   }
-  const cardIds = cards.map((c) => c.card_id);
+  // what a file's card cell may name: a card's ID, or its name as Setup shows it
+  const knownCards = cards.map((c) => ({ card_id: c.card_id, display_name: c.display_name }));
   const cardName = (id: string) => cards.find((c) => c.card_id === id)?.display_name ?? id;
   const defaultCard = (cards.find((c) => c.is_active) ?? cards[0]!).card_id;
 
@@ -148,14 +165,17 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
   const typeField = field("Type", type);
   typeField.append(feeNote);
 
-  // merchant combobox: history + mappings; the category is resolved by the pipeline from the merchant text
-  const mOptions: ComboOption[] = merchants.map((m) => ({ value: m.entry_text, label: m.name, meta: m.category, keywords: m.entry_text }));
+  // merchant combobox: history + mappings + reward rules; the category is resolved by the pipeline from the merchant text
+  const mOptions = entryOptions(merchants);
   const catHint = h("small", { class: "hint" });
   const showCategory = (picked: ComboOption | null, text: string) => {
-    catHint.textContent = picked ? `Known merchant · category ${picked.meta}`
+    catHint.textContent = picked ? (picked.meta === RULE_ONLY ? "In your reward rules · no transactions yet" : `Known merchant · category ${picked.meta}`)
       : text.trim() ? "New merchant · category comes from your merchant rules (otherwise OTHER)" : "";
   };
-  const merchant = combobox("merchant", mOptions, { placeholder: mOptions.length ? "Search or type a merchant" : "e.g. Swiggy", maxLength: 200, onChange: (v, p) => showCategory(p, v) });
+  const merchant = combobox("merchant", mOptions, {
+    placeholder: mOptions.length ? "Search or type a merchant" : "e.g. Swiggy", maxLength: 200,
+    onChange: (v, p) => { showCategory(p, v); syncMcc(); syncRefund(false); },  // a pick fires no input event
+  });
   const merchantField = h("div", { class: "field" }, h("label", { class: "lbl", for: "txn-merchant" }, "Merchant"), merchant.el, catHint);
   merchant.input.id = "txn-merchant";
 
@@ -194,8 +214,22 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
     } catch { /* keep the list from page load */ }
   };
 
+  // MCC: free 4-digit text (or blank); clicking it lists the codes known for the entered merchant. No maxLength: a
+  // too-long code is refused on save, never cut short.
+  const mcc = combobox("mcc_code", [], { placeholder: "e.g. 5411", inputMode: "numeric" });
+  mcc.input.id = "txn-mcc";
+  const mccHint = h("small", { class: "hint" });
+  const mccField = h("div", { class: "field" }, h("label", { class: "lbl", for: mcc.input.id }, "MCC (optional)"), mcc.el, mccHint);
+  function syncMcc(): void {
+    const codes = mccSuggestions(merchants, merchant.input.value);
+    mcc.setOptions(codes.map((c) => ({ value: c, label: c })));
+    mccHint.textContent = mccHelp("4-digit merchant category code, if your statement shows one.", codes);
+  }
+  syncMcc();
+
   const sync = () => {
     const t = type.value as TxnType;
+    mccField.hidden = t !== "PURCHASE";
     feeNote.hidden = t !== "FEE";
     refField.hidden = t !== "REFUND";
     emiRow.hidden = t !== "PURCHASE";
@@ -230,6 +264,7 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
   const writeFields = (v: RefundFields) => {
     merchant.input.value = v.merchant; descIn.value = v.description; amountIn.value = v.amount;
     showCategory(mOptions.find((o) => norm(o.value) === norm(v.merchant) || norm(o.label) === norm(v.merchant)) ?? null, v.merchant);
+    syncMcc();
   };
   const setNote = (el: HTMLElement, text: string | null) => { el.textContent = text ?? ""; el.hidden = !text; };
 
@@ -279,7 +314,7 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
     syncRefund(true);  // fills only empty / still-ours fields, so re-entering Refund restores the autofill
   };
   refSel.addEventListener("change", () => syncRefund(true));
-  for (const el of [amountIn, merchant.input, descIn]) el.addEventListener("input", () => syncRefund(false));
+  for (const el of [amountIn, descIn]) el.addEventListener("input", () => syncRefund(false));  // merchant: onChange
 
   type.addEventListener("change", () => {
     sync();
@@ -305,10 +340,11 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
   f.append(
     field("Card", cardSel), typeField,
     refField,  // refund: the original purchase first, since the amount pre-fill and bound depend on it
-    (() => { const d = field("Date", dateIn); d.append(datePaid); return d; })(),
+    (() => { const d = field("Date", dateIn); d.append(futureNote(dateIn), datePaid); return d; })(),
     amountField,
     merchantField,
     descField,
+    mccField,
     emiRow,
     h("div", { class: "row end span2" }, submitBtn));
   sync();
@@ -337,6 +373,7 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
       ref_txn_id: t === "REFUND" ? refSel.value : null,
       is_emi_converted: emi,
       emi_tenure_months: emi ? parseWholeNumber(tenure.value, "Tenure") : null,
+      mcc_code: txnMcc(t, val(f, "mcc_code")),
     };
     if (body.amount_paise === 0) throw new ParseError("Amount must be greater than ₹0");
     try {
@@ -363,7 +400,7 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
   payDate.addEventListener("change", syncPayPaid);
   payDate.addEventListener("input", syncPayPaid);
   const payDateField = field("Payment date", payDate);
-  payDateField.append(payPaid);
+  payDateField.append(futureNote(payDate), payPaid);
   syncPayPaid();
   const pf = h("form", { class: "form grid2", autocomplete: "off" },
     field("Card", payCard),
@@ -414,14 +451,14 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
         h("li", null, h("strong", null, "Date"), " — Date, Txn Date, Transaction Date (DD/MM/YYYY, YYYY-MM-DD, 05 Jan 2026)"),
         h("li", null, h("strong", null, "Amount"), " — Amount (with Dr / Cr or a minus for credits), or separate Debit and Credit columns"),
         h("li", null, h("strong", null, "Merchant"), " — Merchant, Description, Narration, Details"),
-        h("li", null, h("strong", null, "Optional"), " — Category, Type, Reference, Card ID")),
+        h("li", null, h("strong", null, "Optional"), " — Category, Type, Reference, Card ID, MCC (4 digits)")),
       h("p", { class: "muted" }, "Debits import as purchases (fees as card fees); credits that read like a bill payment import as repayments. Other credits are flagged so you can mark them as a refund. Re-importing the same statement adds nothing."),
       h("a", { class: "btn sm", href: sampleUrl, download: "statement-sample.csv" }, "Download sample CSV"));
 
     const analyse = () => {
       if (!state) return;
       state.mapping = detectMapping(state.grid, state.overrides, state.mapping?.headerRow);
-      state.rows = state.mapping.missing.length ? [] : buildRows(state.grid, state.mapping, impCard.value, cardIds, recorded);
+      state.rows = state.mapping.missing.length ? [] : buildRows(state.grid, state.mapping, impCard.value, knownCards, recorded);
       renderPreview();
     };
 
@@ -456,7 +493,7 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
     impCard.addEventListener("change", () => {
       // a file with its own card column keeps it; otherwise every row (and any edit made to it) follows the chosen card
       if (!state || state.mapping.columns.some((c) => c.role === "card_id")) return;
-      state.rows = validateAll(state.rows.map((r) => ({ ...r, card_id: impCard.value, ref_txn_id: "", ref_line: null })), cardIds, recorded);
+      state.rows = validateAll(state.rows.map((r) => ({ ...r, card_id: impCard.value, ref_txn_id: "", ref_line: null })), knownCards, recorded);
       renderPreview();
     });
 
@@ -527,7 +564,7 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
         const update = (next: ImportRow) => {
           const before = state!.rows.map((r) => JSON.stringify(r));
           state!.rows[i] = next;
-          state!.rows = validateAll(state!.rows, cardIds, recorded);
+          state!.rows = validateAll(state!.rows, knownCards, recorded);
           state!.edited = true;
           for (const [j, again] of editors)
             if (j === i || state!.rows[j]!.txn_type === "REFUND" || JSON.stringify(state!.rows[j]) !== before[j]) again();
@@ -545,6 +582,9 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
           try { update({ ...now(), amount_paise: parseRupeesToPaise(amt.value), rawAmount: amt.value }); }
           catch { update({ ...now(), amount_paise: null, rawAmount: amt.value }); }
         });
+        const mcc = textInput("mcc_code", cur.mcc_code, { inputmode: "numeric", placeholder: "4 digits, or leave empty" });
+        mcc.addEventListener("change", () => update({ ...now(), mcc_code: mcc.value.trim() }));
+        const hasMcc = state!.mapping.columns.some((c) => c.role === "mcc_code");
         const skip = h("input", { type: "checkbox", checked: cur.skip });
         skip.addEventListener("change", () => update(setSkip(now(), skip.checked)));
         // "Add anyways": a refund with no original purchase picked can still go in, as an unlinked refund
@@ -562,7 +602,8 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
               : cur.unlinked ? badge("UNLINKED REFUND", "ok") : badge("READY", "ok")),
           cur.issues.length ? h("ul", { class: "issues" }, cur.issues.map((x) => h("li", null, x))) : null,
           cur.skip ? null : h("div", { class: "form grid2 flag-fields" },
-            field("Date", date), field("Amount ₹", amt), field("Type", typeSel),
+            (() => { const d = field("Date", date); d.append(futureNote(date)); return d; })(), field("Amount ₹", amt), field("Type", typeSel),
+            hasMcc ? field("MCC (optional)", mcc) : null,
             cur.txn_type === "REFUND" ? field("Original purchase", refPick) : null),
           h("div", { class: "row wrap flag-actions" },
             h("label", { class: "check" }, skip, h("span", null, "Skip this row")),
@@ -591,8 +632,9 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
       void busy(importNow, async () => {
         if (!state) return;
         const allReady = state.rows.every((r) => !r.skip && !r.issues.length);
-        // an untouched file already in the engine's format is sent byte-for-byte (keeps re-upload de-duplication)
-        const upload = state.mapping.isEngineFormat && allReady && !state.edited
+        // an untouched file already in the engine's format is sent byte-for-byte (keeps re-upload de-duplication),
+        // unless a row names its card by something other than its ID: then the rows with their IDs are sent
+        const upload = state.mapping.isEngineFormat && allReady && !state.edited && !cardsRewritten(state.rows)
           ? state.original
           : new File([toEngineCsv(state.rows)], state.name.replace(/\.csv$/i, "") + "-import.csv", { type: "text/csv" });
         const name = state.name;
@@ -608,6 +650,7 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
       const flaggedIdx = state.rows.map((r, i) => (r.issues.length ? i : -1)).filter((i) => i >= 0);
       const ready = state.rows.filter((r) => !r.issues.length);
       const hasCategory = m.columns.some((c) => c.role === "category");
+      const hasMcc = m.columns.some((c) => c.role === "mcc_code");
       put(body,
         m.missing.length ? null : h("div", { class: "stack tight" },
           summary,
@@ -616,6 +659,7 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
             { head: "Date", cell: (r: ImportRow) => shortDate(r.txn_date) },
             { head: "Merchant", cell: (r) => r.merchant || "—" },
             ...(hasCategory ? [{ head: "Category", cell: (r: ImportRow) => r.category || "—" }] : []),
+            ...(hasMcc ? [{ head: "MCC", cell: (r: ImportRow) => r.mcc_code || "—" }] : []),
             { head: "Type", cell: (r) => (r.txn_type ? IMPORT_TYPE_LABELS[r.txn_type] : "—") },
             { head: "Amount", cls: "num", cell: (r) => formatPaise(r.amount_paise) },
           ], ready)) : null,
@@ -738,14 +782,17 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
   sortSel.setAttribute("aria-label", "Sort transactions");
   const fType = select("f_type", [["", "All types"], ...(Object.entries(TYPE_NAMES) as [string, string][])], "");
   const fCat = select("f_category", [["", "All categories"]], "");
-  const fMerchant = textInput("f_merchant", "", { placeholder: "Search merchant" });
+  const fMerchantBox = combobox("f_merchant", [], { placeholder: "Choose or search a merchant", onChange: () => onFilter() });
+  const fMerchant = fMerchantBox.input;
+  fMerchant.id = "history-merchant";
+  const fMerchantField = h("div", { class: "field" }, h("label", { class: "lbl", for: fMerchant.id }, "Merchant"), fMerchantBox.el);
   const fFrom = textInput("f_from", "", { type: "date" });
   const fTo = textInput("f_to", "", { type: "date" });
   const clearBtn = h("button", { type: "button", class: "btn ghost sm" }, "Clear filters");
   const filterBox = h("details", { class: "disclosure history-filters" },
     h("summary", null, "Filter"),
     h("div", { class: "disclosure-body form grid2" },
-      field("Type", fType), field("Category", fCat), field("Merchant", fMerchant),
+      field("Type", fType), field("Category", fCat), fMerchantField,
       h("div", { class: "row wrap date-range" }, field("From", fFrom), field("To", fTo)),
       h("div", { class: "row end span2" }, clearBtn)));
   const readFilter = (): HistoryFilter => ({ type: fType.value as HistoryFilter["type"], category: fCat.value, merchant: fMerchant.value, from: fFrom.value, to: fTo.value });
@@ -774,13 +821,13 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
     const keep = fCat.value;
     fCat.replaceChildren(...[["", "All categories"], ...categoriesIn(all).map((c) => [c, c])].map(([v, l]) => h("option", { value: v }, l)));
     fCat.value = categoriesIn(all).includes(keep) ? keep : "";
+    fMerchantBox.setOptions([...new Set(all.map(merchantName))].sort((a, b) => a.localeCompare(b)).map((v) => ({ value: v, label: v })));
     filter = readFilter();
     shown = PAGE;
     renderHistory();
   };
   const onFilter = () => { filter = readFilter(); shown = PAGE; renderHistory(); };
   for (const el of [fType, fCat, fFrom, fTo]) el.addEventListener("change", onFilter);
-  fMerchant.addEventListener("input", onFilter);
   sortSel.addEventListener("change", () => { shown = PAGE; renderHistory(); });
   clearBtn.addEventListener("click", () => { for (const el of [fType, fCat, fMerchant, fFrom, fTo]) el.value = ""; onFilter(); });
   filterSel.addEventListener("change", () => { void loadHistory().catch(toastError); });

@@ -44,15 +44,19 @@ import duckdb
 from fastapi import Body, Depends, FastAPI, File, Form, HTTPException, Path as PathParam, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
+from pydantic import (
+    BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator, model_validator,
+)
 
 from .bronze import ALL_COLUMNS, BronzeFileError, _read_csv, compute_row_hash, parse_record
 from .config_loader import (
     ConfigError, ProfileNameTaken, ProfileNotFound, _insert_entities, delete_profile, init_schema, lint_config,
     read_config, register_user, rename_user,
 )
+from .dq import MccMismatch, mcc_mismatches
 from .models import (
-    CardSpec, EntityId, MerchantMappingSpec, Name, PositivePaise, RewardRuleSpec, UserConfig, UserId,
+    CardSpec, EntityId, Mcc, MerchantMappingSpec, Name, PositivePaise, RewardRule, RewardRuleSpec, UserConfig, UserId,
+    blank_to_none, split_mccs,
 )
 from .pipeline import (
     DEFAULT_DB, DEFAULT_SQL_DIR, PROJECT_ROOT, DeleteRefused, PipelineError, PipelineResult, delete_transaction,
@@ -86,6 +90,18 @@ class UserRenameIn(_In):
     display_name: Name
 
 
+class RuleMccChangeIn(_In):
+    """MCCs to add to one rule's allowlist, or to take back off it (Undo)."""
+    add: tuple[Mcc, ...] = ()
+    remove: tuple[Mcc, ...] = ()
+
+    @model_validator(mode="after")
+    def _something(self) -> RuleMccChangeIn:
+        if not (self.add or self.remove):
+            raise ValueError("give at least one MCC to add or remove")
+        return self
+
+
 def _name_taken(exc: ProfileNameTaken) -> HTTPException:
     """409 with a machine-readable code so the UI can offer the existing profile instead. A hosted API is shared by
     strangers and has no login, so there it never names the other profile: its user_id is all it takes to use it."""
@@ -115,6 +131,9 @@ class TransactionIn(_In):
     is_emi_converted: bool = False
     emi_tenure_months: Annotated[int, Field(strict=True, gt=0, le=120)] | None = None
     as_of: date | None = None
+    mcc_code: Mcc | None = None  # optional merchant category code
+
+    _blank_mcc = field_validator("mcc_code", mode="before")(blank_to_none)
 
     @model_validator(mode="after")
     def _consistent(self) -> TransactionIn:
@@ -432,6 +451,42 @@ def _refund_problem(refund_date: date, amount_paise: int, orig: _Original) -> st
     return None
 
 
+def _card_key(text: str) -> str:
+    """How a card cell is compared with names and IDs: trimmed, runs of spaces collapsed, case ignored."""
+    return " ".join(text.split()).casefold()
+
+
+def _resolve_card_names(con: duckdb.DuckDBPyConnection, uid: str, data: bytes, name: str) -> bytes:
+    """A row may name its card by the display name Setup shows ('F_AXIS') instead of its ID ('f-axis'). Rewrites such
+    a card cell to the card's ID (trimmed, any case, spaces collapsed), so nothing after this ever sees the name. An
+    exact ID is kept; a cell naming no card, or more than one, is left as written (silver rejects it as
+    UNKNOWN_CARD, as before). A file that needs no rewriting comes back byte for byte."""
+    header, records = _read_csv(data, name)
+    if "card_id" not in header:
+        return data
+    cards = con.execute("SELECT card_id, display_name FROM cfg_cards WHERE user_id = ?", [uid]).fetchall()
+    ids = {card_id for card_id, _ in cards}
+    named: dict[str, set[str]] = {}
+    for card_id, display_name in cards:
+        for text in (card_id, display_name):
+            named.setdefault(_card_key(text), set()).add(card_id)
+    at, rewritten = header.index("card_id"), False
+    for fields in records:
+        if len(fields) != len(header):  # a malformed row is bronze's to quarantine
+            continue
+        cell = fields[at].strip()
+        hits = named.get(_card_key(cell), set())
+        if cell and cell not in ids and len(hits) == 1:
+            fields[at], rewritten = next(iter(hits)), True
+    if not rewritten:
+        return data
+    out = io.StringIO(newline="")
+    writer = csv.writer(out, lineterminator="\n")
+    writer.writerow(header)
+    writer.writerows(records)
+    return out.getvalue().encode()
+
+
 def _csv_refund_problems(con: duckdb.DuckDBPyConnection, uid: str, data: bytes, name: str,
                          restore: bool = False) -> list[str]:
     """Refund rows of an upload that break the refund bounds against their original purchase (recorded, or in the
@@ -504,7 +559,7 @@ def _record_transaction(store: Store, con: duckdb.DuckDBPyConnection, uid: str, 
         "description": t.description, "amount": _money(t.amount_paise), "txn_type": t.txn_type,
         "txn_ref": txn_ref, "ref_txn_id": t.ref_txn_id or "",
         "is_emi_converted": "true" if t.is_emi_converted else "", "emi_tenure_months": str(t.emi_tenure_months or ""),
-        "category": "", "is_unlinked_refund": "",
+        "category": "", "is_unlinked_refund": "", "mcc_code": t.mcc_code or "",
     }
     path = _write_inbox_csv(store, uid, "manual", [[row_by_col[c] for c in ALL_COLUMNS]])
     payload, code = _execute_run(store, con, uid, t.as_of)
@@ -551,15 +606,18 @@ def _dump(model: Any) -> dict[str, Any]:
 
 def _add_ledger_names(con: duckdb.DuckDBPyConnection, uid: str, rows: list[dict[str, Any]]) -> None:
     """Human-readable attribution per ledger row. A clawback names the merchant/category of the purchase it
-    reverses; date and amount are its own transaction (the refund)."""
+    reverses; date and amount are its own transaction (the refund). ``mcc_code`` is the purchase's own: the code
+    entered with it, else its merchant mapping's (NULL when neither has one, and on clawbacks)."""
     txns = {r["txn_id"]: r for r in _rows(
-        con, "SELECT txn_id, merchant_key, category, amount_paise FROM silver_transactions WHERE user_id = ?", [uid])}
+        con, "SELECT txn_id, merchant_key, category, amount_paise, coalesce(txn_mcc_code, mcc_code) AS mcc_code"
+             " FROM silver_transactions WHERE user_id = ?", [uid])}
     rules = dict(con.execute("SELECT rule_id, rule_name FROM cfg_reward_rules WHERE user_id = ?", [uid]).fetchall())
     for row in rows:
         own = txns.get(row["txn_id"], {})
         source = txns.get(row["ref_txn_id"], own)
         row.update(merchant=source.get("merchant_key"), category=source.get("category"),
-                   txn_amount_paise=own.get("amount_paise"), rule_name=rules.get(row["rule_id"]))
+                   txn_amount_paise=own.get("amount_paise"), rule_name=rules.get(row["rule_id"]),
+                   mcc_code=own.get("mcc_code") if row["entry_type"] == "ACCRUAL" else None)
 
 
 def _add_cap_names(con: duckdb.DuckDBPyConnection, uid: str, rows: list[dict[str, Any]]) -> None:
@@ -777,10 +835,11 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 (flat route table)
             _in_tx(con, lambda: con.execute(
                 "UPDATE cfg_reward_rules SET rule_name=?, match_type=?, match_value=?, priority=?,"
                 " reward_rate_bps=?, is_excluded=?, min_txn_paise=?, is_capped=?, cap_amount_paise=?,"
-                " cap_window_type=?, cap_group=?, is_active=? WHERE user_id=? AND rule_id=?",
+                " cap_window_type=?, cap_group=?, is_active=?, mcc_code=? WHERE user_id=? AND rule_id=?",
                 [rule.rule_name, rule.match_type, rule.match_value, rule.priority,
                  rule.reward_rate_bps, rule.is_excluded, rule.min_txn_paise, rule.is_capped,
-                 rule.cap_amount_paise, rule.cap_window_type, rule.cap_group, rule.is_active, user_id, rule_id]))
+                 rule.cap_amount_paise, rule.cap_window_type, rule.cap_group, rule.is_active, rule.mcc_code,
+                 user_id, rule_id]))
             if old.card_id != rule.card_id:
                 _clear_derived(con, user_id)
                 _in_tx(con, lambda: con.execute("UPDATE cfg_reward_rules SET card_id=? WHERE user_id=? AND rule_id=?",
@@ -803,6 +862,49 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 (flat route table)
                                             [user_id, rule_id]))
             return {"deleted": rule_id, "deactivated": None, "action": "deleted",
                     "pipeline": _maybe_rebuild(store, con, user_id, rebuild)}
+
+    # -- MCC allowlist fix (offered in System Health; never applied by the pipeline) --
+    @app.get("/users/{user_id}/mcc-mismatches")
+    def mcc_mismatch_list(store: StoreDep, user_id: UserPath) -> list[dict[str, Any]]:
+        """The purchases behind the MCC warning, one entry per rule and code, so each can be offered as a fix.
+        Reading changes nothing."""
+        with store.session() as con:
+            _require_user(con, user_id)
+            cfg = read_config(con, user_id)
+            rules = {r.rule_id: r for r in cfg.rules}
+            cards = {c.card_id: c.display_name for c in cfg.cards}
+            groups: dict[tuple[str, str], dict[str, Any]] = {}
+            for m in mcc_mismatches(con, user_id):
+                rule = rules[m.rule_id]
+                groups.setdefault((m.rule_id, m.mcc_code), {
+                    "rule_id": rule.rule_id, "rule_name": rule.rule_name, "card_id": rule.card_id,
+                    "card_name": cards[rule.card_id], "merchant": m.merchant_key, "mcc_code": m.mcc_code,
+                    "rule_mcc_code": rule.mcc_code, "purchases": [],
+                })["purchases"].append(_mismatch_purchase(m))
+            return list(groups.values())
+
+    @app.post("/users/{user_id}/reward-rules/{rule_id}/mcc-codes")
+    def change_rule_mccs(store: StoreDep, user_id: UserPath, rule_id: IdPath, body: RuleMccChangeIn,
+                         rebuild: bool = True) -> dict[str, Any]:
+        """Add codes to (or take them back off) one rule's MCC allowlist, at the user's request. Nothing else about
+        the rule changes, so matching and the one-active-rule-per-target check stand as they were."""
+        with store.session() as con:
+            _require_user(con, user_id)
+            cfg = read_config(con, user_id)
+            old = _find(cfg.rules, "rule_id", rule_id, "rule")
+            before = split_mccs(old.mcc_code)
+            after = [c for c in dict.fromkeys([*before, *body.add]) if c not in body.remove]
+            rule = RewardRule.model_validate({**old.model_dump(), "mcc_code": ", ".join(after) or None})
+            new = _validated(user_id, cfg.cards, [rule if r.rule_id == rule_id else r for r in cfg.rules], cfg.mappings)
+            # read before the change: the purchases the added codes take off the warning
+            cleared = [_mismatch_purchase(m) for m in mcc_mismatches(con, user_id)
+                       if m.rule_id == rule_id and m.mcc_code in body.add]
+            if after != before:
+                _in_tx(con, lambda: con.execute("UPDATE cfg_reward_rules SET mcc_code=? WHERE user_id=? AND rule_id=?",
+                                                [rule.mcc_code, user_id, rule_id]))
+            return {**_config_response(store, con, user_id, rule, new, rebuild, "rule", rule_id),
+                    "previous_mcc_code": old.mcc_code, "added": [c for c in after if c not in before],
+                    "removed": [c for c in before if c not in after], "purchases": cleared}
 
     # -- merchant mappings --
     @app.post("/users/{user_id}/merchant-map", status_code=201)
@@ -883,6 +985,7 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 (flat route table)
                      restore: bool = False) -> JSONResponse:
         with store.session() as con:
             _require_user(con, user_id)
+            data = _resolve_card_names(con, user_id, data, name)  # before the refund checks: they are keyed by card ID
             problems = _csv_refund_problems(con, user_id, data, name, restore)
             if problems:  # nothing is stored: fix the rows (or the purchase they name) and upload again
                 raise HTTPException(422, problems)
@@ -1070,11 +1173,14 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 (flat route table)
 
     @app.get("/users/{user_id}/merchants")
     def known_merchants(store: StoreDep, user_id: UserPath) -> list[dict[str, Any]]:
-        """Merchant suggestions: names seen in the user's history plus active merchant mappings.
+        """Merchant suggestions: names seen in the user's history, named by active merchant mappings, or named by
+        active merchant reward rules (so a merchant set up before its first transaction is still offered).
 
         ``entry_text`` is the text to submit so the pipeline resolves the same merchant/category: the latest raw
-        text actually seen for a historical merchant, or a mapping's own pattern (which every match kind accepts).
-        Categories are those silver/mappings assigned; nothing is computed here."""
+        text actually seen for a historical merchant, a mapping's own pattern (which every match kind accepts), or
+        a rule's merchant name. Categories are those silver/mappings assigned (blank for a rule-only merchant);
+        nothing is computed here. ``mcc_codes`` lists the codes known for that merchant alone, for quick-pick: its
+        rules', then its mappings', then those given on its transactions (latest first)."""
         with store.session() as con:
             _require_user(con, user_id)
             seen = _rows(con, """
@@ -1084,12 +1190,28 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 (flat route table)
                 WHERE user_id = ? AND txn_type IN ('PURCHASE', 'FEE') AND coalesce(merchant_raw, '') <> ''
                 GROUP BY merchant_key""", [user_id])
             out = {r["name"]: {**r, "source": "HISTORY"} for r in seen}
-            for m in read_config(con, user_id).mappings:
-                if m.is_active and m.canonical_merchant not in out:
-                    out[m.canonical_merchant] = {"name": m.canonical_merchant, "category": m.category,
-                                                 "entry_text": m.merchant_pattern, "uses": 0, "last_used": None,
-                                                 "source": "MAPPING"}
-            return sorted(out.values(), key=lambda r: (-r["uses"], r["name"]))
+            cfg = read_config(con, user_id)
+            mappings = [m for m in cfg.mappings if m.is_active]
+            rules = [r for r in cfg.rules if r.is_active and r.match_type == "MERCHANT"]
+            unused = {"uses": 0, "last_used": None}
+            for m in mappings:
+                out.setdefault(m.canonical_merchant, {"name": m.canonical_merchant, "category": m.category,
+                                                      "entry_text": m.merchant_pattern, **unused, "source": "MAPPING"})
+            for r in rules:
+                out.setdefault(r.match_value, {"name": r.match_value, "category": "", "entry_text": r.match_value,
+                                               **unused, "source": "RULE"})
+            given = _rows(con, """
+                SELECT merchant_key AS name, txn_mcc_code AS mcc_code FROM silver_transactions
+                WHERE user_id = ? AND txn_mcc_code IS NOT NULL
+                GROUP BY merchant_key, txn_mcc_code ORDER BY max(txn_date) DESC, txn_mcc_code""", [user_id])
+            codes: dict[str, dict[str, None]] = {name: {} for name in out}  # per merchant, ordered and de-duplicated
+            for name, listed in ([(r.match_value, r.mcc_code) for r in rules]  # a rule may list several codes
+                                 + [(m.canonical_merchant, m.mcc_code) for m in mappings]
+                                 + [(g["name"], g["mcc_code"]) for g in given]):
+                if name in codes:
+                    codes[name].update(dict.fromkeys(split_mccs(listed)))
+            return [{**r, "mcc_codes": list(codes[r["name"]])}
+                    for r in sorted(out.values(), key=lambda r: (-r["uses"], r["name"]))]
 
     @app.get("/users/{user_id}/gold/dq-results")
     def gold_dq(store: StoreDep, user_id: UserPath, run_id: str | None = None, only_failed: bool = False) -> dict[str, Any]:
@@ -1108,6 +1230,11 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 (flat route table)
                           if run else None)
             env["dq_failed"] = bool(run and run["status"] == "DQ_FAILED")
             return env
+
+
+def _mismatch_purchase(m: MccMismatch) -> dict[str, Any]:
+    return {"txn_id": m.txn_id, "txn_date": m.txn_date, "amount_paise": m.amount_paise,
+            "merchant": m.merchant_raw or m.merchant_key}
 
 
 def _find(items, key: str, value: str, label: str):

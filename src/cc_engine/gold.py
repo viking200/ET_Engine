@@ -14,6 +14,7 @@ Reward evaluation (one ACCRUAL per PURCHASE, EMI-converted purchases earn on the
   * Caps are stateful buckets per (card, cap_group): a single-rule cap is a group of one; rules sharing a
     cap_group share one pool. The window a transaction consumes:
         CYCLE        its billing_cycle (silver)          MONTH    calendar month of txn_date
+        BILLING_QUARTER  the statement quarter of its billing_cycle (silver.statement_quarter)
         QUARTER      calendar quarter of txn_date        YEAR     calendar year of txn_date
         ROLLING_90D  the 90 days ending on txn_date (inclusive)
     granted = min(raw, headroom); APPLIED (granted = raw), PARTIAL_CAP (0 < granted < raw), CAPPED (0).
@@ -47,6 +48,7 @@ import duckdb
 from .control import require_run
 from .models import rule_rank
 from .settlement import AVAILABLE_CREDIT_SQL, PAYMENT_STATUS_SQL, payment_status  # noqa: F401 (re-export)
+from .silver import statement_quarter
 
 ROLLING_WINDOW_DAYS = 90
 EARNING_TXN_TYPES = ("PURCHASE",)       # only these accrue rewards
@@ -102,9 +104,12 @@ def rolling_window(d: date) -> tuple[date, date]:
     return d - timedelta(days=ROLLING_WINDOW_DAYS - 1), d
 
 
-def window_key(window_type: str, txn_date: date, billing_cycle: str) -> str:
+def window_key(window_type: str, txn_date: date, billing_cycle: str, cycle_start_day: int | None = None) -> str:
     if window_type == "CYCLE":
         return billing_cycle
+    if window_type == "BILLING_QUARTER":
+        lo, hi = statement_quarter(billing_cycle, cycle_start_day)
+        return f"{lo.isoformat()}..{hi.isoformat()}"
     if window_type == "MONTH":
         return f"{txn_date.year:04d}-{txn_date.month:02d}"
     if window_type == "QUARTER":
@@ -249,9 +254,11 @@ _LEDGER_COLUMNS = (
 def build_gold(con: duckdb.DuckDBPyConnection, user_id: str, run_id: str) -> GoldResult:
     """Rebuild gold_reward_ledger, gold_cap_usage and gold_cycle_summary for ``user_id`` from silver + cfg_*."""
     require_run(con, user_id, run_id)
-    units_of = {c: (num, den) for c, num, den in con.execute(
-        "SELECT card_id, unit_value_paise_num, unit_value_paise_den FROM cfg_cards WHERE user_id = ?",
-        [user_id]).fetchall()}
+    units_of, start_day_of = {}, {}
+    for c, num, den, start_day in con.execute(
+            "SELECT card_id, unit_value_paise_num, unit_value_paise_den, cycle_start_day FROM cfg_cards"
+            " WHERE user_id = ?", [user_id]).fetchall():
+        units_of[c], start_day_of[c] = (num, den), start_day
     rules_by_card: dict[str, list[Rule]] = defaultdict(list)
     for row in con.execute(
             "SELECT rule_id, card_id, match_type, match_value, priority, reward_rate_bps, is_excluded, min_txn_paise,"
@@ -287,7 +294,7 @@ def build_gold(con: duckdb.DuckDBPyConnection, user_id: str, run_id: str) -> Gol
     for t in sorted(txns, key=lambda t: (t.card_id, *sort_key(t))):
         num, den = units_of[t.card_id]
         if t.txn_type == "PURCHASE":
-            a = _accrue(t, ordered.get(t.card_id, []), caps, num, den)
+            a = _accrue(t, ordered.get(t.card_id, []), caps, num, den, start_day_of[t.card_id])
             accruals[t.txn_id] = a
             r = a.rule
             capped_rule = r is not None and r.is_capped
@@ -301,7 +308,8 @@ def build_gold(con: duckdb.DuckDBPyConnection, user_id: str, run_id: str) -> Gol
             continue
 
         if t.ref_txn_id is None:  # explicitly unlinked refund: standard clawback, no purchase touched
-            ledger.append(_unlinked_clawback(user_id, run_id, t, ordered.get(t.card_id, []), caps, num, den))
+            ledger.append(_unlinked_clawback(user_id, run_id, t, ordered.get(t.card_id, []), caps, num, den,
+                                             start_day_of[t.card_id]))
             n_clawbacks += 1
             continue
         a = accruals.get(t.ref_txn_id)
@@ -354,7 +362,7 @@ def build_gold(con: duckdb.DuckDBPyConnection, user_id: str, run_id: str) -> Gol
     return GoldResult(n_accruals, n_clawbacks, len(usage), n_summaries)
 
 
-def _accrue(t: _Txn, rules: list[Rule], caps: CapBook, num: int, den: int) -> _Accrual:
+def _accrue(t: _Txn, rules: list[Rule], caps: CapBook, num: int, den: int, start_day: int) -> _Accrual:
     rule = select_rule(rules, t.merchant_key, t.category, t.amount)
     headroom = None
     key = None
@@ -367,7 +375,7 @@ def _accrue(t: _Txn, rules: list[Rule], caps: CapBook, num: int, den: int) -> _A
         if rule.is_excluded:
             granted, status = 0, "EXCLUDED"
         elif rule.is_capped:
-            key = window_key(rule.cap_window_type, t.txn_date, t.billing_cycle)
+            key = window_key(rule.cap_window_type, t.txn_date, t.billing_cycle, start_day)
             headroom = caps.headroom(t.card_id, rule, key, t.txn_date)
             granted = min(raw, headroom)
             status = cap_status(raw, granted)
@@ -379,7 +387,7 @@ def _accrue(t: _Txn, rules: list[Rule], caps: CapBook, num: int, den: int) -> _A
 
 
 def _unlinked_clawback(user_id: str, run_id: str, t: _Txn, rules: list[Rule], caps: CapBook,
-                       num: int, den: int) -> list[object]:
+                       num: int, den: int, start_day: int) -> list[object]:
     """Ledger row of an unlinked refund (see the module docstring)."""
     rule = select_rule(rules, t.merchant_key, t.category, t.amount)
     capped_rule = rule is not None and rule.is_capped
@@ -392,7 +400,7 @@ def _unlinked_clawback(user_id: str, run_id: str, t: _Txn, rules: list[Rule], ca
         if rule.is_excluded:
             claw, status = 0, "EXCLUDED"
         elif capped_rule:
-            key = window_key(rule.cap_window_type, t.txn_date, t.billing_cycle)
+            key = window_key(rule.cap_window_type, t.txn_date, t.billing_cycle, start_day)
             claw = min(raw, caps.unlinked_room(t.card_id, rule, key, t.txn_date))
             status = cap_status(raw, claw)
             if claw:

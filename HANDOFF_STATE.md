@@ -3,6 +3,83 @@
 ## Status
 **Phase 1, Phase 2, Stage 3A and Stage 3B complete and passing (2026-12-16).**
 
+## UI / UX / messaging refinements (2026-12-18, uncommitted)
+Tests: **395 pytest**, **435 vitest**, `npm run build` 0 errors. No schema changes. Checked in headless Chrome on a
+scratch DB (1280px and 375px), no console errors.
+- Read API: reward-ledger rows now carry `mcc_code` (accruals only: the transaction's code, else its mapping's).
+- Config-lint messages are plain English (`config_loader.lint_config`); DQ wording lives in `web/src/healthText.ts`.
+- One foreground banner (`banner.ts`); a DQ_FAILED save now shows a plain acknowledgement, the page banner warns.
+- Theme switch uses View Transitions (`themeReveal.ts`), falling back to the old cross-fade.
+- Follow-up, same day (**398 pytest**, **441 vitest**, build 0 errors): to Light the circle now opens out of the toggle
+  (to Dark it still closes into it). `GET /merchants` also lists active merchant rules (`source: RULE`, blank category)
+  and returns per-merchant `mcc_codes`, offered as quick-picks in the rule modal and Add-a-transaction MCC boxes.
+- **Next:** hands-on local testing of the uncommitted tree (with billing quarter + MCC), then commit.
+
+## Multiple MCCs per rule + rule-name suggestions (2026-12-18, uncommitted)
+Tests: **423 pytest**, **457 vitest**, `npm run build` 0 errors. Checked in headless Chrome on a scratch DB (1280px and
+375px), no console errors.
+- **Schema:** `cfg_reward_rules.mcc_code` now holds one code or a canonical list (`5311, 5411`); CHECK relaxed. Older
+  database files are rebuilt in place on open (`_STALE_CHECKS`), rows kept. Transactions and merchant mappings still
+  take one code. Rule matching and the duplicate-active-rule check are unchanged.
+- `models.canonical_mcc_list` trims, de-duplicates and refuses any non-4-digit entry by name (`web/src/mcc.ts` mirrors it).
+- `UNMAPPED_MERCHANT_RATE`: the list is an allowlist; detail also names up to 3 mismatches
+  (`mcc_mismatch=<code>|<allowed>|<merchant>`), worded in `healthText.ts`.
+- Rule modal: "Multiple MCC" tick with inline Undo (local draft until Save); Rule name is a free-text combobox
+  (`web/src/ruleNames.ts`).
+- Neither MCC box (rule modal, Add a transaction) has a `maxLength`: a too-long code is refused, never cut short.
+
+## One-click MCC allowlist fix in System Health (2026-12-18, uncommitted)
+Tests: **435 pytest**, **468 vitest**, `npm run build` 0 errors. No schema changes. Checked in headless Chrome on a
+scratch DB (1280px and 375px), no console errors.
+- `GET /users/{id}/mcc-mismatches`: read only, one entry per rule and code, with its purchases.
+- `POST /users/{id}/reward-rules/{rule_id}/mcc-codes` `{add|remove: [codes]}`: changes only that rule's `mcc_code`,
+  re-runs the pipeline, returns the previous list and the purchases cleared. Nothing else ever edits a rule.
+- `dq.mcc_mismatches` is shared by the check and both endpoints, so the offers match the warning's count.
+- `web/src/mccFix.ts`: offers, receipt (added code bold, 8 rows then "Show all"), Undo (removes only what was added).
+  Receipts live in memory until dismissed or the page is reloaded.
+
+## System Health: one apply notice, session dismissals, `<N> Warnings` (2026-12-18, uncommitted)
+Tests: **435 pytest** (unchanged: no backend change), **493 vitest**, `npm run build` 0 errors. Checked in headless
+Chrome on a scratch DB (1280px and 375px), no console errors. Web only, no schema or API change.
+- Applying an MCC fix shows the receipt only (`mccFix.applyFix`); a failed run and "already on the rule" still toast.
+- ONE dismissal engine, `web/src/dismissals.ts` (`createDismissals`, `visibleItems`, `dismissAllConfirmed`), instantiated
+  per section in `healthWarnings.ts` (`latestUpdate`, `setupChecks`: own state and keys). Only WARN rows can be
+  dismissed; errors never. (Persistence since the next section: they were session-only at first.)
+- Fingerprints (`dqFingerprint`, `configFingerprint`): check + what it found (MCC: each rule, code and a digest of the
+  purchase ids), not the run. A new mismatch is a new fingerprint, so it is shown again.
+- `healthView.ts` builds the rows, `Dismiss all` (2+ active, after a confirm dialog) and the read-only log, with `h`
+  injected so they are tested without a DOM (`fakeEl.ts`). The badge is `runBadge`; the footer count uses
+  `activeWarningCount`. Dismissed warnings and applied-fix receipts are separate stores.
+
+## System Health dismissals now persist (2026-12-18, uncommitted)
+Tests: **452 pytest** (+1), **538 vitest** (+28), `npm run build` 0 errors. Checked in headless
+Chrome on a scratch DB (1280px and 375px), no console errors. Web only; the one new pytest only checks a payload.
+- `dismissals.ts` keeps each section's dismissals in `localStorage` under `cc.dismissed.<section>.<userId>` (one key
+  per profile and section; JSON `{v, entries:[{key, item}]}`), written through on every change and read back with a
+  safe parse (bad JSON / wrong shape / unknown items are dropped; a missing or blocked store means this page only).
+  At most `MAX_DISMISSED` (200) per key, oldest first out. Data warnings are stored without their purchases.
+- Deleting a profile (`users.remove`) or finding it gone (`verifyUsers`, 404) drops its keys (`forgetDismissals`).
+  Forget (log out) keeps them. Receipts of applied fixes stay in memory only and are never mixed in.
+- Copy: the log is `Dismissed warnings (N)` (read only, no restore); the Dismiss all dialog says they stay hidden
+  after a reload. There is no way to bring one back except a changed warning or clearing the site's data.
+- `NO_DEFAULT_RULE` (Card has no base rule) is keyed by code + card name + fixed wording, so adding an MCC, changing a
+  rate or adding another rule does not revive it (`tests/test_mcc.py` pins the server payload). Renaming the card does.
+
+## CSV import: a row may name its card by display name (2026-12-18, uncommitted)
+Tests: **451 pytest** (+16), **510 vitest** (+17), `npm run build` 0 errors. Checked in headless Chrome with the user's
+own `sampleTransactionsTesting.csv` (kept as `tests/fixtures/sampleTransactionsTesting.csv`): 12 rows ready, imported
+onto the card, no rejects.
+- Cause: the preview (`csvImport.validateRow`) matched a row's card cell against internal card IDs only, exactly. Setup
+  derives the ID from the name (`F_AXIS` -> `f-axis`), so a file naming the card by its name was `Unknown card`. An
+  untouched engine-format file was also uploaded as is, and `silver.py` matches `card_id` exactly too, so it would have
+  landed and been dropped silently (`UNKNOWN_CARD`).
+- Fix: `csvImport.resolveCard` (exact ID first, then ID or display name, trimmed, any case, spaces collapsed; several
+  cards fitting is ambiguous, never guessed). Rows carry the resolved ID; `cardsRewritten` makes the import send
+  `toEngineCsv` rows instead of the original file. The message now lists the cards expected.
+- Backend: `api._resolve_card_names` rewrites such cells to the ID at `POST /ingest/csv`, before the refund checks and
+  storage; a file needing no change is stored byte for byte; unknown / ambiguous cells still reach silver unchanged.
+  The pipeline CLI (`--input-dir`) is unchanged: there `card_id` is still an ID.
+
 ## Diagnosis — live "Cannot reach CardLedger" (2026-12-16)
 Tests: **355 pytest** (+2 CORS cases for the Vercel origin), **379 vitest**, build 0 errors. No app code change.
 - Live `GET /health` is 200; CORS rejects `https://et-engine-three.vercel.app` ("Disallowed CORS origin").

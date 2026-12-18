@@ -4,7 +4,7 @@ import { cycleLabel, shortDate } from "./cycleView";
 import { formatPaise } from "./money";
 import type { CapUsage, Card, LedgerRow } from "./types";
 
-const WINDOW_LABEL: Record<string, string> = { CYCLE: "billing cycle", MONTH: "month", QUARTER: "quarter", YEAR: "year", ROLLING_90D: "rolling 90 days" };
+const WINDOW_LABEL: Record<string, string> = { CYCLE: "billing cycle", BILLING_QUARTER: "billing quarter", MONTH: "month", QUARTER: "quarter", YEAR: "year", ROLLING_90D: "rolling 90 days" };
 
 export const cardName = (cards: Card[], cardId: string): string => cards.find((c) => c.card_id === cardId)?.display_name ?? "Unknown card";
 
@@ -38,6 +38,11 @@ export function attribution(r: LedgerRow): string {
   const amount = r.txn_amount_paise === null ? "" : formatPaise(r.txn_amount_paise);
   const who = r.merchant ?? "Unknown merchant";
   return [r.entry_type === "CLAWBACK" ? `Refund from ${who}` : who, shortDate(r.txn_date), amount].filter(Boolean).join(" · ");
+}
+
+/** The muted line under a ledger entry: card, rule, and the purchase's MCC when it has one. */
+export function ledgerMeta(cards: Card[], r: LedgerRow): string {
+  return [cardName(cards, r.card_id), r.rule_name, r.mcc_code ? `MCC ${r.mcc_code}` : ""].filter(Boolean).join(" · ");
 }
 
 const CAP_STATUS: Record<LedgerRow["cap_status"], string> = { APPLIED: "Applied", PARTIAL_CAP: "Partial cap", CAPPED: "Capped", EXCLUDED: "Excluded" };

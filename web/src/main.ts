@@ -1,4 +1,6 @@
 import { showDqBanner } from "./dqBanner";
+import { plainCheck, SEVERITY_LABEL } from "./healthText";
+import { activeWarningCount, forgetDismissals } from "./healthWarnings";
 import { BRAND_FIRST, BRAND_SECOND, CARD_MOTIF_SVG, ENTRY_FEATURES, ENTRY_TAGLINE, FEATURE_ICONS } from "./entry";
 import { createIntroGate, introStart } from "./entryIntro";
 import { createDirtyTracker, createHomeClick, discardCopy } from "./homeGuard";
@@ -8,7 +10,7 @@ import {
   dedupeProfiles, duplicateWarning, findProfileByName, renameConflict, renameTakenMessage, takenProfile,
 } from "./profiles";
 import "./style.css";
-import { ApiError, api, describeError, isPublicDemo, safeText } from "./api";
+import { ApiError, api, describeError, isPublicDemo } from "./api";
 import { renderDq } from "./pages/dq";
 import { renderOverview } from "./pages/overview";
 import { renderRewards } from "./pages/rewards";
@@ -50,7 +52,7 @@ let pendingGreeting: string | null = null;
 // --- registration / switching ---------------------------------------------------------------------
 function registerForm(onDone: (u: User) => void, close?: () => void): HTMLElement {
   const f = h("form", { class: "form" });
-  const name = textInput("display_name", "", { required: true, maxLength: 120, placeholder: "e.g. Asha" });
+  const name = textInput("display_name", "", { required: true, maxLength: 120, placeholder: "e.g. Personal or Demo Ledger" });
   const warnHost = h("div", { class: "inline-warn-host", "aria-live": "polite" });
   const useExisting = (u: User) => { close?.(); switchTo(u); };
   const warn = (existing: User) => warnHost.replaceChildren(duplicateWarning<HTMLElement>(h, existing, useExisting));
@@ -90,16 +92,17 @@ function switchTo(u: User): void {
 
 async function verifyUsers(): Promise<User[]> {
   // Drop locally remembered users the database no longer knows (404). Network errors keep them.
-  const keep: User[] = [];
+  const keep: User[] = [], gone: string[] = [];
   for (const u of users.all()) {
     try { keep.push(await api.getUser(u.user_id)); } catch (e) {
-      if (!(e instanceof ApiError && e.status === 404)) keep.push(u);
+      if (e instanceof ApiError && e.status === 404) gone.push(u.user_id); else keep.push(u);
     }
   }
   const active = users.activeId();
   // Names are refreshed from the server above; collapse same-name entries (the active profile wins).
   const clean = dedupeProfiles(keep, active);
   users.save(clean);
+  gone.forEach(forgetDismissals);  // a profile the database no longer has keeps nothing here
   if (active && !clean.some((u) => u.user_id === active)) localStorage.removeItem("cc.activeUser");
   return clean;
 }
@@ -110,7 +113,7 @@ function themeButton(): HTMLElement {
   const next = () => (theme.get() === "dark" ? "Light" : "Dark");
   const glyph = h("span", { class: "theme-glyph", "aria-hidden": "true" });
   const word = h("span", { class: "theme-word" });
-  const b = h("button", { type: "button", class: "btn ghost theme-toggle", onclick: () => { theme.toggle(); sync(); } }, glyph, word);
+  const b = h("button", { type: "button", class: "btn ghost theme-toggle", onclick: () => theme.toggle(b.getBoundingClientRect(), sync) }, glyph, word);
   const sync = () => {
     glyph.textContent = theme.get() === "dark" ? "☀" : "☾";
     word.textContent = next();
@@ -347,7 +350,7 @@ async function shell(user: User): Promise<void> {
     user,
     go: (tab) => { location.hash = `#/${tab}`; },
     refresh: async () => { await Promise.all([loadStatus(), loadPage()]); },
-    afterWrite: async (what, run) => { toastRun(run, what); await ctx.refresh(); },
+    afterWrite: async (what, run, note) => { toastRun(run, what, note); await ctx.refresh(); },
   };
 
   // Unsaved edits: real (trusted) typing / choosing inside a form or the CSV import panel of the current page. Reset
@@ -371,7 +374,8 @@ async function shell(user: User): Promise<void> {
   async function loadStatus(): Promise<void> {
     try { lastEnv = await api.dqResults(user.user_id); } catch { lastEnv = null; }
     banner.replaceChildren(...bannerNodes(lastEnv, ctx));
-    const n = lastEnv?.warnings.length ?? 0;
+    // the same count System Health shows: warnings dismissed in this session are not counted
+    const n = lastEnv ? await activeWarningCount(user.user_id, lastEnv.warnings, () => api.mccMismatches(user.user_id)) : 0;
     healthNote.textContent = n ? `· ${n} warning${n === 1 ? "" : "s"}` : "";  }
 
   async function loadPage(): Promise<void> {
@@ -424,16 +428,22 @@ function bannerNodes(env: Envelope<DqResult> | null, ctx: Ctx): Node[] {
   if (!env?.run) return [];
   const out: Node[] = [];
   const run = env.run;
+  // one banner at most: a run is either FAILED or DQ_FAILED, never both
   if (run.status === "FAILED") {
-    out.push(h("div", { class: "banner error", role: "alert" }, h("strong", null, "The latest pipeline run FAILED."),
-      h("div", null, run.error_message ? safeText(run.error_message) : "No error message recorded."),h("div", { class: "muted" }, "The tables below show whatever the last successful rebuild left.")));
-  }
-  if (showDqBanner(env, dqDismissed())) {
+    out.push(h("div", { class: "banner error", role: "alert" }, h("strong", null, "Your figures could not be updated."),
+      h("div", null, "What you see below is from the last update that worked."),
+      h("div", null, h("strong", null, "How to fix: "), "try your last change again. If it keeps failing, open System Health."),
+      h("button", { class: "btn sm", onclick: () => ctx.go(HEALTH) }, "Open System Health")));
+  } else if (showDqBanner(env, dqDismissed())) {
     const el: HTMLElement = h("div", { class: "banner error dismissible", role: "alert" },
       h("button", { class: "x", "aria-label": "Dismiss", onclick: () => { dismissDq(run.run_id); el.remove(); } }, "×"),
-      h("div", { class: "row between wrap" }, h("strong", null, `Data-quality check${env.failing_checks.length === 1 ? "" : "s"} FAILED — figures below are shown but flagged, do not rely on them yet.`),
+      h("div", { class: "row between wrap" }, h("strong", null, "Some figures may be wrong. Check them before relying on them."),
         h("button", { class: "btn sm", onclick: () => ctx.go(HEALTH) }, "Open System Health")),
-      h("ul", null, env.failing_checks.map((c) => h("li", null, h("strong", null, c.check_name), `: ${safeText(c.detail)}`))),
+      h("ul", null, env.failing_checks.map((c) => {
+        const p = plainCheck(c);
+        return h("li", null, h("strong", null, `${SEVERITY_LABEL[c.severity]} · ${p.title}: `), p.problems.join(" "),
+          p.fixes.map((fix) => h("div", null, h("strong", null, "How to fix: "), fix)));
+      })),
     );
     out.push(el);
   }

@@ -144,16 +144,29 @@ _WINDOW_WORDS = {
     "cycle": "CYCLE",
     "monthly": "MONTH",
     "month": "MONTH",
-    "quarterly": "QUARTER",
+    "quarterly": "QUARTER",  # or BILLING_QUARTER, see _QUARTERS
     "quarter": "QUARTER",
     "yearly": "YEAR",
     "annual": "YEAR",
     "year": "YEAR",
     "rolling": "ROLLING_90D",
 }
+_QUARTERS = ("QUARTER", "BILLING_QUARTER")
 _WINDOW_RE = re.compile(r"\b(" + "|".join(_WINDOW_WORDS) + r")\b", re.IGNORECASE)
 _SHARES_RE = re.compile(r"\bshar(?:es|ed|ing)\b", re.IGNORECASE)
 _EXCLUDED_RE = re.compile(r"\bexclu", re.IGNORECASE)
+
+
+_WINDOW_PHRASE = {
+    "CYCLE": "every billing cycle", "BILLING_QUARTER": "every billing quarter", "MONTH": "every calendar month",
+    "QUARTER": "every calendar quarter", "YEAR": "every calendar year", "ROLLING_90D": "over a rolling 90 days",
+}
+
+
+def _percent(bps: int) -> str:
+    """Integer basis points as a percentage: 150 -> '1.5%' (integer math only)."""
+    whole, frac = divmod(bps, 100)
+    return f"{whole}.{frac:02d}".rstrip("0").rstrip(".") + "%"
 
 
 def lint_config(cfg: UserConfig) -> list[ConfigIssue]:
@@ -161,6 +174,7 @@ def lint_config(cfg: UserConfig) -> list[ConfigIssue]:
 
     LABEL_* codes: the rule_name claims something (a percent, a cap window, 'excluded', 'shares ... cap')
     that the numeric/boolean fields do not say. Integer-only: percents are parsed with Decimal.
+    ``message`` is shown to users (System Health), so it is plain English: no field names, ids or basis points.
     """
     issues: list[ConfigIssue] = []
     active = [r for r in cfg.rules if r.is_active]
@@ -175,20 +189,22 @@ def lint_config(cfg: UserConfig) -> list[ConfigIssue]:
             label_bps = Decimal(m.group(1)) * 100
             if label_bps != r.reward_rate_bps:
                 issues.append(ConfigIssue("WARN", "LABEL_RATE", subject,
-                                          f"name says {m.group(1)}% but reward_rate_bps is {r.reward_rate_bps}"))
+                                          f"The name says {m.group(1)}%, but the reward rate is "
+                                          f"{_percent(r.reward_rate_bps)}."))
         for m in _WINDOW_RE.finditer(r.rule_name):
             claimed = _WINDOW_WORDS[m.group(1).lower()]
-            if not r.is_capped or r.cap_window_type != claimed:
+            allowed = _QUARTERS if claimed == "QUARTER" else (claimed,)
+            if not r.is_capped or r.cap_window_type not in allowed:
+                actual = f"the cap resets {_WINDOW_PHRASE[r.cap_window_type]}" if r.is_capped else "the rule has no cap"
                 issues.append(ConfigIssue("WARN", "LABEL_WINDOW", subject,
-                                          f"name says {m.group(1)!r} ({claimed}) but cap is "
-                                          f"{r.cap_window_type if r.is_capped else 'absent'}"))
+                                          f"The name says “{m.group(1)}”, but {actual}."))
         if bool(_EXCLUDED_RE.search(r.rule_name)) != r.is_excluded:
             issues.append(ConfigIssue("WARN", "LABEL_EXCLUDED", subject,
-                                      f"name {'does not say' if r.is_excluded else 'says'} 'excluded' "
-                                      f"but is_excluded={r.is_excluded}"))
+                                      "The rule is set to earn nothing, but its name does not say it is excluded."
+                                      if r.is_excluded else "The name says excluded, but the rule still applies."))
         if _SHARES_RE.search(r.rule_name) and (not r.is_capped or group_size.get((r.card_id, r.cap_group), 0) < 2):
             issues.append(ConfigIssue("WARN", "LABEL_SHARED_CAP", subject,
-                                      "name says it shares a cap but no other active rule on the card uses its cap_group"))
+                                      "The name says it shares a cap, but no other active rule on this card shares it."))
 
     categories = {m.category for m in cfg.mappings if m.is_active}
     merchants = {m.canonical_merchant for m in cfg.mappings if m.is_active}
@@ -196,10 +212,10 @@ def lint_config(cfg: UserConfig) -> list[ConfigIssue]:
         for r in active:
             if r.match_type == "CATEGORY" and r.match_value not in categories:
                 issues.append(ConfigIssue("WARN", "DEAD_RULE", f"rule {r.rule_id}",
-                                          f"no active merchant mapping yields category {r.match_value!r}"))
+                                          f"None of your merchant mappings uses the category “{r.match_value}”."))
             if r.match_type == "MERCHANT" and r.match_value not in merchants:
                 issues.append(ConfigIssue("WARN", "DEAD_RULE", f"rule {r.rule_id}",
-                                          f"no active merchant mapping yields merchant {r.match_value!r}"))
+                                          f"None of your merchant mappings uses the merchant “{r.match_value}”."))
 
     for card in cfg.cards:
         card_rules = [r for r in active if r.card_id == card.card_id]
@@ -208,7 +224,8 @@ def lint_config(cfg: UserConfig) -> list[ConfigIssue]:
         # Precedence is derived from rule type (models.rule_rank), so DEFAULT is always evaluated last.
         if not any(r.match_type == "DEFAULT" for r in card_rules):
             issues.append(ConfigIssue("WARN", "NO_DEFAULT_RULE", f"card {card.card_id}",
-                                      "has active rules but no DEFAULT rule; unmatched spend would earn nothing"))
+                                      "This card has reward rules but no Base / Default rule, so any other spending "
+                                      "earns nothing."))
     return issues
 
 
@@ -216,7 +233,13 @@ def lint_config(cfg: UserConfig) -> list[ConfigIssue]:
 _CREATE_TABLE_RE = re.compile(r"CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+(\w+)", re.IGNORECASE)
 # CHECKs relaxed since a database file may have been created (DuckDB cannot ALTER a CHECK in place):
 # (table, constraint expression as an old file stores it).
-_STALE_CHECKS = (("cfg_cards", "(cycle_start_day BETWEEN 1 AND 28)"),)
+_STALE_CHECKS = (("cfg_cards", "(cycle_start_day BETWEEN 1 AND 28)"),
+                 # cap windows as listed before BILLING_QUARTER
+                 ("cfg_reward_rules", "(cap_window_type IN ('NONE', 'CYCLE', 'MONTH', 'QUARTER', 'YEAR', 'ROLLING_90D'))"),
+                 ("gold_reward_ledger", "(cap_window_type IN ('CYCLE', 'MONTH', 'QUARTER', 'YEAR', 'ROLLING_90D'))"),
+                 ("gold_cap_usage", "(cap_window_type IN ('CYCLE', 'MONTH', 'QUARTER', 'YEAR', 'ROLLING_90D'))"),
+                 # a rule held one MCC only, before it could hold a list
+                 ("cfg_reward_rules", "((mcc_code IS NULL) OR regexp_full_match(mcc_code, '[0-9]{4}'))"))
 # Derived (silver/gold) tables whose stored definition predates the current DDL, recognised by an FK they no longer
 # have: (table, referenced table). silver_emi_schedules lost its FK to silver_billing_cycles when installments
 # started posting only once their cycle opens (scheduled ones reference cycles that do not exist yet).
@@ -231,7 +254,10 @@ _STALE_DERIVED_COLUMNS = (("silver_cycle_status", "net_due_paise"), ("gold_cycle
 # bronze.category_raw / is_unlinked_refund_raw, silver_transactions.is_unlinked_refund and, in the same DDL
 # generation, the relaxed refund-link CHECKs on silver_transactions and gold_reward_ledger.
 _ADDED_COLUMNS = (("bronze_transactions", "category_raw"), ("bronze_transactions", "is_unlinked_refund_raw"),
-                  ("silver_transactions", "is_unlinked_refund"))
+                  ("silver_transactions", "is_unlinked_refund"),
+                  # optional MCC on reward rules and transactions
+                  ("cfg_reward_rules", "mcc_code"), ("bronze_transactions", "mcc_code_raw"),
+                  ("silver_transactions", "txn_mcc_code"))
 
 
 def _ddl_scripts(sql_dir: str | Path) -> list[str]:
@@ -683,10 +709,10 @@ def _insert_entities(con: duckdb.DuckDBPyConnection, uid: str, cards, rules, map
             con.execute(
                 "INSERT INTO cfg_reward_rules (user_id, rule_id, card_id, rule_name, match_type, match_value,"
                 " priority, reward_rate_bps, is_excluded, min_txn_paise, is_capped, cap_amount_paise,"
-                " cap_window_type, cap_group, is_active) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                " cap_window_type, cap_group, is_active, mcc_code) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 [uid, r.rule_id, r.card_id, r.rule_name, r.match_type, r.match_value, r.priority,
                  r.reward_rate_bps, r.is_excluded, r.min_txn_paise, r.is_capped, r.cap_amount_paise,
-                 r.cap_window_type, r.cap_group, r.is_active])
+                 r.cap_window_type, r.cap_group, r.is_active, r.mcc_code])
         for m in mappings:
             con.execute(
                 "INSERT INTO cfg_merchant_map (user_id, map_id, match_kind, merchant_pattern, canonical_merchant,"

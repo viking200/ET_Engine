@@ -1,5 +1,7 @@
-import { runToast, type ToastKind } from "./actionToast";
+import { runToast, type ToastKind, type ToastNote, withNote } from "./actionToast";
 import { describeError } from "./api";
+import { BANNER_LEAVE_MS, createBannerSlot } from "./banner";
+import { type ComboOption, comboMatches } from "./combo";
 import { TRANSITION_HINT, createTransitions, isSkipKey, type TransitionKind, type TransitionView } from "./transition";
 import type { RunPayload } from "./types";
 
@@ -26,20 +28,56 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Attrs | 
 
 export const clear = (el: Element) => { while (el.firstChild) el.removeChild(el.firstChild); };
 
-// --- toasts -----------------------------------------------------------------------------------
+// --- the one foreground banner (validation, warnings, acknowledgements) ---------------------------
+// Only one shows at a time (banner.ts): a new one takes the old one's place. A modal dialog makes everything
+// outside it inert and covers it, so while one is open the banner lives inside it, and is a popover (top layer) so
+// it is positioned against the viewport and painted above the dialog and its backdrop.
 let toastHost: HTMLElement | null = null;
 
-export function toast(kind: ToastKind, title: string, lines: string[] = [], ms = kind === "error" ? 9000 : 4500): void {
+const bannerParent = (): HTMLElement => [...document.querySelectorAll<HTMLElement>("dialog[open]")].pop() ?? document.body;
+
+function raiseBanner(): void {
+  const host = toastHost!;
+  const parent = bannerParent();
+  if (host.parentElement !== parent) parent.append(host);
+  if (typeof host.showPopover !== "function") return;  // no popover support: a plain fixed element
+  if (host.matches(":popover-open")) host.hidePopover();  // re-show: the latest top-layer entry is in front
+  host.showPopover();
+}
+
+function bannerHost(): HTMLElement {
   if (!toastHost) {
-    toastHost = h("div", { class: "toasts", role: "status", "aria-live": "polite" });
-    document.body.append(toastHost);
+    toastHost = h("div", { class: "toasts", role: "status", "aria-live": "polite", popover: "manual" });
+    // dialogs are direct children of <body>: follow one that opens, and move out of one that is removed
+    new MutationObserver(() => {
+      if (toastHost!.firstChild && toastHost!.parentElement !== bannerParent()) raiseBanner();
+    }).observe(document.body, { childList: true });
   }
-  const el = h("div", { class: `toast ${kind}` },
-    h("button", { class: "x", "aria-label": "Dismiss", onclick: () => el.remove() }, "×"),
-    h("strong", null, title),
-    ...lines.map((l) => h("div", null, l)));
-  toastHost.append(el);
-  if (ms > 0) setTimeout(() => el.remove(), ms);
+  return toastHost;
+}
+
+const banner = createBannerSlot<HTMLElement>({
+  mount(spec, dismiss) {
+    const el: HTMLElement = h("div", { class: `toast ${spec.kind}` },
+      h("button", { class: "x", "aria-label": "Dismiss", onclick: () => dismiss(el) }, "×"),
+      h("strong", null, spec.title),
+      ...spec.lines.map((l) => h("div", null, l)));
+    bannerHost().append(el);
+    raiseBanner();
+    return el;
+  },
+  retire(el) {
+    el.classList.add("leaving");
+    el.setAttribute("aria-hidden", "true");
+    setTimeout(() => el.remove(), BANNER_LEAVE_MS);
+  },
+}, {
+  set: (fn, ms) => setTimeout(fn, ms),
+  clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+});
+
+export function toast(kind: ToastKind, title: string, lines: string[] = [], ms = kind === "error" ? 9000 : 4500): void {
+  banner.show({ kind, title, lines, ms });
 }
 
 export function toastError(e: unknown): void {
@@ -47,9 +85,9 @@ export function toastError(e: unknown): void {
   toast("error", d.title, d.lines);
 }
 
-/** Report the outcome of a pipeline run that a write triggered. */
-export function toastRun(run: RunPayload | null | undefined, what: string): void {
-  const t = runToast(run, what);  // plain acknowledgement; check detail stays in System Health
+/** Report the outcome of a pipeline run that a write triggered. `note` is an extra remark about the same write. */
+export function toastRun(run: RunPayload | null | undefined, what: string, note?: ToastNote | null): void {
+  const t = withNote(runToast(run, what), note);  // plain acknowledgement; check detail stays in System Health
   toast(t.kind, t.title, t.lines, t.ms);
 }
 
@@ -211,14 +249,16 @@ export function kebab(label: string, actions: MenuAction[]): HTMLElement {
 }
 
 // --- searchable combobox ----------------------------------------------------------------------------
-export interface ComboOption { value: string; label: string; meta?: string; keywords?: string }
+export type { ComboOption };
 let comboSeq = 0;
 
-/** Free-text input with a filtered suggestion list (ARIA combobox). Opens on typing/focus/ArrowDown, picks on
- *  click or Enter; the typed text is always kept as the value when nothing is picked. No hover behaviour. */
-export function combobox(name: string, options: ComboOption[], o: { placeholder?: string; maxLength?: number; onChange?: (v: string, picked: ComboOption | null) => void } = {}): { el: HTMLElement; input: HTMLInputElement; setOptions(opts: ComboOption[]): void } {
+/** Free-text input with a suggestion list (ARIA combobox). Focus, click and ArrowDown list every option; typing
+ *  narrows it; picks on click or Enter. The typed text is kept as the value when nothing is picked. No hover
+ *  behaviour. A box with its own idea of what to list passes `suggest` (`typing` is false for focus / click), and
+ *  one whose pick does not replace the whole value passes `merge`. */
+export function combobox(name: string, options: ComboOption[], o: { placeholder?: string; maxLength?: number; inputMode?: string; onChange?: (v: string, picked: ComboOption | null) => void; suggest?: (text: string, typing: boolean) => ComboOption[]; merge?: (text: string, value: string) => string } = {}): { el: HTMLElement; input: HTMLInputElement; setOptions(opts: ComboOption[]): void } {
   const id = `combo-${++comboSeq}`;
-  const input = h("input", { name, type: "text", placeholder: o.placeholder, maxLength: o.maxLength, autocomplete: "off",
+  const input = h("input", { name, type: "text", placeholder: o.placeholder, maxLength: o.maxLength, inputMode: o.inputMode, autocomplete: "off",
     role: "combobox", "aria-autocomplete": "list", "aria-expanded": "false", "aria-controls": id });
   const list = h("ul", { class: "combo-list", role: "listbox", id, hidden: true });
   let opts = options, shown: ComboOption[] = [], active = -1;
@@ -230,10 +270,9 @@ export function combobox(name: string, options: ComboOption[], o: { placeholder?
     [...list.children].forEach((li, n) => { li.classList.toggle("active", n === i); li.setAttribute("aria-selected", String(n === i)); });
     if (i >= 0) { input.setAttribute("aria-activedescendant", `${id}-${i}`); (list.children[i] as HTMLElement).scrollIntoView({ block: "nearest" }); }
   };
-  const pick = (opt: ComboOption) => { input.value = opt.value; close(); o.onChange?.(opt.value, opt); };
-  const open = () => {
-    const t = norm(input.value);
-    shown = opts.filter((x) => !t || norm(`${x.label} ${x.value} ${x.keywords ?? ""}`).includes(t)).slice(0, 8);
+  const pick = (opt: ComboOption) => { input.value = o.merge ? o.merge(input.value, opt.value) : opt.value; close(); o.onChange?.(input.value, opt); };
+  const open = (typing = false) => {
+    shown = o.suggest ? o.suggest(input.value, typing) : comboMatches(opts, typing ? input.value : "");
     list.replaceChildren(...shown.map((x, i) => h("li", { id: `${id}-${i}`, role: "option", class: "combo-opt", "aria-selected": "false",
       onmousedown: (e: Event) => { e.preventDefault(); pick(x); } },
       h("span", { class: "combo-label" }, x.label), x.meta ? h("span", { class: "combo-meta" }, x.meta) : null)));
@@ -241,9 +280,11 @@ export function combobox(name: string, options: ComboOption[], o: { placeholder?
     input.setAttribute("aria-expanded", String(!list.hidden));
     active = -1;
   };
-  input.addEventListener("input", () => { open(); o.onChange?.(input.value, exact(input.value)); });
-  input.addEventListener("focus", open);
+  input.addEventListener("input", () => { open(true); o.onChange?.(input.value, exact(input.value)); });
+  input.addEventListener("focus", () => open());
+  input.addEventListener("click", () => { if (list.hidden) open(); });  // already focused: after a pick or Escape
   input.addEventListener("blur", close);
+  list.addEventListener("mousedown", (e) => e.preventDefault());        // scrolling the list must not blur the box
   input.addEventListener("keydown", (e) => {
     if (e.key === "ArrowDown") { e.preventDefault(); if (list.hidden) open(); setActive(Math.min(active + 1, shown.length - 1)); }
     else if (e.key === "ArrowUp") { e.preventDefault(); setActive(Math.max(active - 1, 0)); }

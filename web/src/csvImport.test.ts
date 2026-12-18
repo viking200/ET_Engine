@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
+import sampleTransactions from "../../tests/fixtures/sampleTransactionsTesting.csv?raw";
 import {
-  batchOf, batchPurchasesFor, buildRows, canAddUnlinked, detectMapping, detectRole, editorColumns, exportRefs, type ImportRow, linkValue,
-  parseCsv, parseStatementAmount, parseStatementDate, pickLink, pinnedColumns, purchaseDatesOf, type RecordedPurchases, refKey, SAMPLE_CSV,
-  setSkip, setUnlinked, toEngineCsv, validateAll, validateRow, withRole,
+  batchOf, batchPurchasesFor, buildRows, canAddUnlinked, cardsRewritten, detectMapping, detectRole, editorColumns, exportRefs,
+  type ImportRow, linkValue, parseCsv, parseStatementAmount, parseStatementDate, pickLink, pinnedColumns, purchaseDatesOf,
+  type RecordedPurchases, refKey, resolveCard, SAMPLE_CSV, setSkip, setUnlinked, toEngineCsv, validateAll, validateRow, withRole,
 } from "./csvImport";
 
 const CARDS = ["C1", "C2"];
@@ -90,7 +91,8 @@ describe("buildRows", () => {
   it("reads explicit types, Dr/Cr columns and card ids", () => {
     const { rows } = rowsOf("card_id,txn_date,amount,txn_type,ref_txn_id\nC2,2026-01-01,10,purchase,\nC9,2026-01-02,10,REFUND,P1\nC1,2026-01-03,10,REFUND,");
     expect(rows.map((r) => [r.card_id, r.txn_type, r.issues])).toEqual([
-      ["C2", "PURCHASE", []], ["C9", "REFUND", ["Unknown card “C9”"]], ["C1", "REFUND", ["Pick the original purchase"]],
+      ["C2", "PURCHASE", []], ["C9", "REFUND", ["Unknown card “C9”. Expected the name or ID of one of your cards: “C1”, “C2”"]],
+      ["C1", "REFUND", ["Pick the original purchase"]],
     ]);
     const dc = rowsOf("Date,Narration,Amount,Dr/Cr\n01/01/2026,UPI payment received,100,CR\n01/01/2026,Store,100,DR").rows;
     expect(dc.map((r) => r.txn_type)).toEqual(["PAYMENT", "PURCHASE"]);
@@ -122,17 +124,43 @@ describe("toEngineCsv", () => {
     const a = toEngineCsv(rowsOf(text).rows);
     expect(a).toBe(toEngineCsv(rowsOf(text).rows));
     const lines = a.trim().split("\n");
-    expect(lines[0]).toBe("card_id,txn_date,amount,txn_type,posted_date,merchant,description,txn_ref,ref_txn_id,is_emi_converted,emi_tenure_months,category,is_unlinked_refund");
+    expect(lines[0]).toBe("card_id,txn_date,amount,txn_type,posted_date,merchant,description,txn_ref,ref_txn_id,is_emi_converted,emi_tenure_months,category,is_unlinked_refund,mcc_code");
     expect(lines).toHaveLength(3); // the bad row is left out
-    expect(lines[1]).toMatch(/^C1,2026-01-01,10,PURCHASE,,"Shop, Inc",,csv-[0-9a-f]{16},,,,,$/);
+    expect(lines[1]).toMatch(/^C1,2026-01-01,10,PURCHASE,,"Shop, Inc",,csv-[0-9a-f]{16},,,,,,$/);
     expect(lines[1]).not.toBe(lines[2]); // identical rows keep distinct references
   });
 
   it("keeps a refund's original reference and drops skipped rows", () => {
     const { rows } = rowsOf("Date,Description,Amount\n03/01/2026,Refund,-20\n04/01/2026,Shop,5");
     const out = toEngineCsv([validateRow({ ...rows[0]!, txn_type: "REFUND", ref_txn_id: "P1" }, CARDS), { ...rows[1]!, skip: true }]);
-    expect(out.trim().split("\n")[1]).toMatch(/^C1,2026-01-03,20,REFUND,,Refund,,csv-[0-9a-f]{16},P1,,,,$/);
+    expect(out.trim().split("\n")[1]).toMatch(/^C1,2026-01-03,20,REFUND,,Refund,,csv-[0-9a-f]{16},P1,,,,,$/);
     expect(out.trim().split("\n")).toHaveLength(2);
+  });
+});
+
+describe("MCC column", () => {
+  const lastCell = (rows: ImportRow[]) => toEngineCsv(rows).trim().split("\n").slice(1).map((l) => l.split(",").at(-1));
+
+  it.each(["mcc_code", "MCC", "MCC Code", "Merchant Category Code"])("recognises %s", (h) => expect(detectRole(h)).toBe("mcc_code"));
+
+  it("keeps the code through to the upload, and leaves it empty when a row or file has none", () => {
+    expect(lastCell(rowsOf("Date,Merchant,Amount,MCC\n01/01/2026,A,10,0742\n02/01/2026,B,10,").rows)).toEqual(["0742", ""]);
+    expect(lastCell(rowsOf("Date,Merchant,Amount\n01/01/2026,A,10").rows)).toEqual([""]);
+  });
+
+  it("is kept for an engine-format file and does not change the generated reference", () => {
+    const { mapping, rows } = rowsOf("card_id,txn_date,amount,txn_type,mcc_code\nC1,2026-01-01,10,PURCHASE,5411");
+    expect(mapping.isEngineFormat).toBe(true);
+    expect(lastCell(rows)).toEqual(["5411"]);
+    expect(exportRefs(rows)).toEqual(exportRefs([{ ...rows[0]!, mcc_code: "" }]));
+  });
+
+  it("flags a malformed code until it is corrected or cleared", () => {
+    const { rows } = rowsOf("Date,Merchant,Amount,MCC\n01/01/2026,A,10,54");
+    expect(rows[0]!.issues).toEqual(["MCC “54” is not a 4-digit code"]);
+    expect(lastCell(rows)).toEqual([]);
+    expect(validateRow({ ...rows[0]!, mcc_code: "" }, CARDS).issues).toEqual([]);
+    expect(validateRow({ ...rows[0]!, mcc_code: "5411" }, CARDS).issues).toEqual([]);
   });
 });
 
@@ -191,7 +219,7 @@ describe("column mapping editor", () => {
     expect(editorColumns(m, pinnedColumns(m))).toEqual([]);
     const rows = buildRows(grid, m, "C1", CARDS);
     expect(rows[0]!.category).toBe("Food, Dining");
-    expect(toEngineCsv(rows)).toContain(",\"Food, Dining\",\n");
+    expect(toEngineCsv(rows)).toContain(",\"Food, Dining\",,\n");
   });
 });
 
@@ -359,5 +387,101 @@ describe("sample statement: refund linking, over-refunds, Add anyways", () => {
     expect(out).toHaveLength(10);
     expect(out.filter((l) => l[COL("txn_type")] === "PURCHASE")).toHaveLength(9);
     expect([refundLine(rows)![COL("ref_txn_id")], refundLine(rows)![COL("is_unlinked_refund")]]).toEqual(["", "true"]);
+  });
+});
+// --- a row may name its card by ID or by the name Setup shows ---------------------------------------------
+describe("which card a row names", () => {
+  const AXIS = { card_id: "f-axis", display_name: "F_AXIS" };
+  const SLICE = { card_id: "slice", display_name: "Slice  Card" };
+
+  it.each(["f-axis", "F_AXIS", "  F_AXIS ", "f_axis", "F_Axis", "F-AXIS"])("%j is the card with ID f-axis", (cell) => {
+    expect(resolveCard([AXIS, SLICE], cell)).toEqual({ id: "f-axis" });
+  });
+
+  it("ignores case and runs of spaces in a name, and finds the right card among several", () => {
+    expect(resolveCard([AXIS, SLICE], "  slice card")).toEqual({ id: "slice" });
+    expect(resolveCard([AXIS, SLICE], "SLICE   CARD")).toEqual({ id: "slice" });
+  });
+
+  it("an exact ID wins over another card's name", () => {
+    const cards = [{ card_id: "x", display_name: "y" }, { card_id: "y", display_name: "z" }];
+    expect(resolveCard(cards, "y")).toEqual({ id: "y" });
+    expect(resolveCard(cards, "Z")).toEqual({ id: "y" });
+  });
+
+  it("never guesses between cards that fit equally, or when nothing fits", () => {
+    const twins = [{ card_id: "a", display_name: "Twin" }, { card_id: "b", display_name: "twin" }];
+    expect(resolveCard(twins, "TWIN")).toEqual({ id: null, ambiguous: twins });
+    expect(resolveCard([AXIS], "F_AXI")).toEqual({ id: null, ambiguous: [] });
+    expect(resolveCard([AXIS], "  ")).toEqual({ id: null, ambiguous: [] });
+  });
+
+  it("flags a name that fits several cards and a card that does not exist, saying what was expected", () => {
+    const grid = (card: string) => parseCsv(`card_id,txn_date,amount,txn_type\n${card},2026-01-01,10,PURCHASE`);
+    const rowFor = (card: string, known: Parameters<typeof buildRows>[3]) => buildRows(grid(card), detectMapping(grid(card)), "a", known)[0]!;
+    expect(rowFor("Twin", [{ card_id: "a", display_name: "Twin" }, { card_id: "b", display_name: "TWIN" }]).issues)
+      .toEqual(["“Twin” fits more than one card (“Twin” (ID a), “TWIN” (ID b)). Use the card ID."]);
+    expect(rowFor("F_AXI", [AXIS]).issues).toEqual(["Unknown card “F_AXI”. Expected the name or ID of one of your cards: “F_AXIS” (ID f-axis)"]);
+    expect(rowFor("Nope", []).issues).toEqual(["Unknown card “Nope”. No cards are set up yet."]);
+    const many = ["a", "b", "c", "d", "e"].map((id) => ({ card_id: id, display_name: id.toUpperCase() }));
+    expect(rowFor("Nope", many).issues[0]).toBe("Unknown card “Nope”. Expected the name or ID of one of your cards: “A” (ID a), “B” (ID b), “C” (ID c), “D” (ID d), …");
+  });
+});
+
+describe("sampleTransactionsTesting.csv: every row names the card F_AXIS", () => {
+  const grid = parseCsv(sampleTransactions);
+  const mapping = detectMapping(grid);
+  const cards = [{ card_id: "f-axis", display_name: "F_AXIS" }];  // the card Setup made from the name F_AXIS
+
+  it("is a file in the engine's own format, 12 purchases", () => {
+    expect(mapping.isEngineFormat).toBe(true);
+    expect(mapping.missing).toEqual([]);
+    expect(grid).toHaveLength(13);
+  });
+
+  it("was rejected row by row when only IDs were matched (the bug)", () => {
+    const rows = buildRows(grid, mapping, "f-axis", ["f-axis"]);
+    expect(rows).toHaveLength(12);
+    expect(rows.every((r) => r.issues.length === 1 && r.issues[0]!.startsWith("Unknown card “F_AXIS”"))).toBe(true);
+  });
+
+  it("imports every row without Unknown card once the card's name is matched", () => {
+    const rows = buildRows(grid, mapping, "f-axis", cards);
+    expect(rows).toHaveLength(12);
+    expect(rows.flatMap((r) => r.issues)).toEqual([]);
+    expect(new Set(rows.map((r) => r.card_id))).toEqual(new Set(["f-axis"]));
+    expect(rows[0]).toMatchObject({ txn_date: "2026-12-01", amount_paise: 129_900, txn_type: "PURCHASE", merchant: "FLIPKART_02",
+      mcc_code: "5999", description: "USB-C Hub", cardAsWritten: "F_AXIS" });
+    expect(rows.reduce((sum, r) => sum + r.amount_paise!, 0)).toBe(2_159_400);
+  });
+
+  it("is uploaded as rows with the card's ID, never as the file written with the name", () => {
+    const rows = buildRows(grid, mapping, "f-axis", cards);
+    expect(cardsRewritten(rows)).toBe(true);
+    const lines = toEngineCsv(rows).trim().split("\n");
+    expect(lines).toHaveLength(13);
+    const at = lines[0]!.split(",").indexOf("card_id");
+    expect(lines.slice(1).map((l) => l.split(",")[at])).toEqual(Array(12).fill("f-axis"));
+    expect(lines.join("\n")).not.toContain("F_AXIS");
+  });
+
+  it("the same file written with the ID needs no rewriting, and both import the same rows", () => {
+    const byId = parseCsv(sampleTransactions.replaceAll("F_AXIS", "f-axis"));
+    const rows = buildRows(byId, detectMapping(byId), "f-axis", cards);
+    expect(cardsRewritten(rows)).toBe(false);
+    expect(toEngineCsv(rows)).toBe(toEngineCsv(buildRows(grid, mapping, "f-axis", cards)));
+  });
+
+  it("stays valid after an edit, which revalidates every row by the card's ID", () => {
+    const rows = buildRows(grid, mapping, "f-axis", cards);
+    const edited = validateAll(rows.map((r, i) => (i === 0 ? { ...r, merchant: "FLIPKART_03" } : r)), cards);
+    expect(edited.flatMap((r) => r.issues)).toEqual([]);
+    expect(edited[0]!.card_id).toBe("f-axis");
+  });
+
+  it("a misspelt card name is flagged on every row with the card that was expected", () => {
+    const wrong = parseCsv(sampleTransactions.replaceAll("F_AXIS", "F_AXI"));
+    const rows = buildRows(wrong, detectMapping(wrong), "f-axis", cards);
+    expect(new Set(rows.map((r) => r.issues[0]))).toEqual(new Set(["Unknown card “F_AXI”. Expected the name or ID of one of your cards: “F_AXIS” (ID f-axis)"]));
   });
 });

@@ -2,7 +2,7 @@
 
 export type RewardUnit = "CASHBACK" | "POINTS";
 export type MatchType = "MERCHANT" | "CATEGORY" | "DEFAULT";
-export type CapWindowType = "NONE" | "CYCLE" | "MONTH" | "QUARTER" | "YEAR" | "ROLLING_90D";
+export type CapWindowType = "NONE" | "CYCLE" | "BILLING_QUARTER" | "MONTH" | "QUARTER" | "YEAR" | "ROLLING_90D";
 export type MatchKind = "EXACT" | "PREFIX" | "CONTAINS";
 /** Types accepted for a manually entered transaction. Bill payments use the dedicated payments endpoint. */
 export type TxnType = "PURCHASE" | "REFUND" | "FEE";
@@ -53,6 +53,8 @@ export interface Rule {
   cap_window_type: CapWindowType;
   cap_group: string | null;
   is_active: boolean;
+  /** Optional 4-digit merchant category code; never affects which rule matches. */
+  mcc_code?: string | null;
   user_id?: string;
 }
 
@@ -160,6 +162,8 @@ export interface LedgerRow {
   settlement_status: "UNSETTLED" | "SETTLED";
   /** Server-joined names; a clawback carries the reversed purchase's merchant / category. */
   merchant: string | null; category: string | null; txn_amount_paise: number | null; rule_name: string | null;
+  /** Accruals only: the purchase's merchant category code (null when it has none). */
+  mcc_code: string | null;
 }
 
 export interface CapUsage {
@@ -217,7 +221,12 @@ export interface DeletePayload extends RunPayload {
 
 /** Merchant suggestion; submit `entry_text` so the pipeline resolves the same merchant and category. */
 export interface KnownMerchant {
-  name: string; category: string; entry_text: string; uses: number; last_used: string | null; source: "HISTORY" | "MAPPING";
+  name: string;
+  /** Blank for a merchant only a reward rule names (nothing has assigned it a category yet). */
+  category: string;
+  entry_text: string; uses: number; last_used: string | null; source: "HISTORY" | "MAPPING" | "RULE";
+  /** Merchant category codes known for this merchant, for quick-pick (may be empty). */
+  mcc_codes: string[];
 }
 
 export interface TransactionBody {
@@ -232,9 +241,25 @@ export interface TransactionBody {
   ref_txn_id?: string | null;
   is_emi_converted?: boolean;
   emi_tenure_months?: number | null;
+  mcc_code?: string | null;
   as_of?: string | null;
 }
 
 
 /** A config lint finding (System Health only; subject is a display name, never an id). */
 export interface ConfigCheck { severity: string; code: string; subject: string; detail: string }
+
+/** A purchase whose MCC is not on its merchant rule's list. */
+export interface MccPurchase { txn_id: string; txn_date: string; amount_paise: number; merchant: string }
+
+/** One rule and code behind the MCC warning (GET /mcc-mismatches). */
+export interface MccMismatch {
+  rule_id: string; rule_name: string; card_id: string; card_name: string; merchant: string;
+  mcc_code: string; rule_mcc_code: string; purchases: MccPurchase[];
+}
+
+/** The answer to adding codes to a rule, or taking them back off. */
+export interface MccChange {
+  rule: Rule; previous_mcc_code: string | null; added: string[]; removed: string[];
+  purchases: MccPurchase[]; pipeline: RunPayload | null;
+}

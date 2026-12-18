@@ -15,10 +15,28 @@ export function done(subject: string, verb: string): string {
 /** Toast for a write and the pipeline run it triggered. `what` is the plain acknowledgement (see done()). */
 export function runToast(run: Pick<RunPayload, "status"> | null | undefined, what: string): ToastSpec {
   switch (run?.status) {
-    case "DQ_FAILED": return { kind: "warn", title: what, lines: [`Some of your data needs a look. ${SEE_HEALTH}`], ms: 8000 };
     case "FAILED": return { kind: "error", title: "Your change could not be processed.", lines: [SEE_HEALTH], ms: 10000 };
-    default: return { kind: "ok", title: what, lines: [] };  // SUCCESS, WARN (warnings are routine: System Health)
+    // SUCCESS, WARN (routine: System Health) and DQ_FAILED (the page banner carries that warning; one, not two)
+    default: return { kind: "ok", title: what, lines: [] };
   }
+}
+
+/** The toast for a run that failed, else null: a write that went through is acknowledged by what the page then
+ *  shows (a receipt, say), so a second toast for it would only repeat that. */
+export function failureToast(run: Pick<RunPayload, "status"> | null | undefined): ToastSpec | null {
+  const t = runToast(run, "");
+  return t.kind === "error" ? t : null;
+}
+
+/** An extra remark about a write (kept, not deleted; settings worth a look). */
+export type ToastNote = Pick<ToastSpec, "kind" | "lines" | "ms">;
+
+/** Only one banner shows at a time, so a remark about a write travels with its acknowledgement instead of in a
+ *  second banner the acknowledgement would replace. A flagged or failed run keeps its own kind and text too. */
+export function withNote(t: ToastSpec, note?: ToastNote | null): ToastSpec {
+  if (!note) return t;
+  const ms = Math.max(t.ms ?? 0, note.ms ?? 0);
+  return { ...t, kind: t.kind === "ok" ? note.kind : t.kind, lines: [...note.lines, ...t.lines], ...(ms ? { ms } : {}) };
 }
 
 /** After a config save that raised lint warnings: one plain line, never the raw warnings. */

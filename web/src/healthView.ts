@@ -1,0 +1,45 @@
+// The rows and controls of System Health, made through the `h` passed in, so they render in tests without a DOM.
+import { safeText } from "./api";
+import { canDismissAll, DISMISSED_LOG_LABEL } from "./dismissals";
+import { type PlainCheck, SEVERITY_LABEL } from "./healthText";
+import type { MakeEl } from "./mccFix";
+import type { DqResult } from "./types";
+
+/** One finding: what it is, how serious, what is wrong and how to fix it, with any one-click offers after that. Only
+ *  a warning gets a Dismiss button (`onDismiss`), and nothing is asked first: it hides the row until it changes. */
+export function findingRow<N>(h: MakeEl<N>, p: PlainCheck, severity: string,
+  o: { subject?: string; offers?: N | null; onDismiss?: (button: HTMLButtonElement) => void } = {}): N {
+  const { onDismiss } = o;
+  return h("li", { class: "check-item" },
+    h("div", { class: "row between wrap" },
+      h("strong", null, o.subject ? `${o.subject}: ${p.title}` : p.title),
+      h("div", { class: "row" },
+        h("span", { class: `badge ${severity === "ERROR" ? "error" : "warn"}` }, SEVERITY_LABEL[severity as DqResult["severity"]] ?? "Warning"),
+        onDismiss ? h("button", { type: "button", class: "btn sm ghost dismiss", onclick: (e: Event) => onDismiss(e.currentTarget as HTMLButtonElement) }, "Dismiss") : null)),
+    p.problems.map((text) => h("p", null, safeText(text))),
+    p.fixes.map((fix) => h("p", { class: "how-to-fix" }, h("strong", null, "How to fix: "), fix)),
+    o.offers ?? null);
+}
+
+export interface Described { heading: string; text: string }
+
+/** The two controls every section has, built by this one function: Dismiss all (only with 2+ active warnings; the
+ *  caller asks before doing it) and a read-only log of what was dismissed. The log carries no buttons: it is for
+ *  looking, not restoring. */
+export function dismissalControls<N, T>(h: MakeEl<N>, o: {
+  activeCount: number; log: readonly T[]; describe: (item: T) => Described; onDismissAll: (button: HTMLButtonElement) => void;
+}): { dismissAll: N | null; log: N | null } {
+  const dismissAll = canDismissAll(o.activeCount)
+    ? h("button", { type: "button", class: "btn sm ghost dismiss-all", onclick: (e: Event) => o.onDismissAll(e.currentTarget as HTMLButtonElement) }, "Dismiss all")
+    : null;
+  const log = o.log.length
+    ? h("details", { class: "disclosure dismissed-log" },
+      h("summary", null, `${DISMISSED_LOG_LABEL} (${o.log.length})`),
+      h("div", { class: "disclosure-body" },
+        h("ul", { class: "plain-list" }, o.log.map((item) => {
+          const d = o.describe(item);
+          return h("li", null, h("strong", null, d.heading), ` ${d.text}`);
+        }))))
+    : null;
+  return { dismissAll, log };
+}

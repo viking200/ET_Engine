@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS silver_transactions (
     category            VARCHAR  NOT NULL,              -- cfg_merchant_map.category, else the file's category, else 'OTHER'
     mcc_code            VARCHAR,                        -- cfg_merchant_map.mcc_code (NULL when unmapped)
     merchant_map_id     VARCHAR,                        -- winning cfg_merchant_map row (NULL when unmapped)
+    txn_mcc_code        VARCHAR,                        -- MCC given with the transaction itself (NULL when omitted)
     txn_type            VARCHAR  NOT NULL CHECK (txn_type IN ('PURCHASE', 'REFUND', 'PAYMENT', 'FEE')),
     amount_paise        BIGINT   NOT NULL CHECK (amount_paise > 0),  -- magnitude only; direction comes from txn_type
     source_txn_ref      VARCHAR,                        -- source system's own reference (bronze.txn_ref_raw)

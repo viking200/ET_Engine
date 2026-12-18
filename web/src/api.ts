@@ -1,6 +1,6 @@
 import type {
   CapUsage, Card, ConfigCheck, CycleStatusRow, CycleSummary, DeletePayload, DeleteResult, DqResult, EmiPlan, EmiRow, Envelope,
-  KnownMerchant, LedgerRow, Mapping,
+  KnownMerchant, LedgerRow, Mapping, MccChange, MccMismatch,
   RunPayload, Rule, SilverTxn, TransactionBody, User,
 } from "./types";
 
@@ -83,7 +83,7 @@ export function describeError(e: unknown): { title: string; lines: string[] } {
     case 503: return { title: "CardLedger is busy", lines: ["Wait a moment and retry."] };
     case 500: {
       const b = e.body as Partial<RunPayload> | undefined;
-      return { title: "Pipeline run FAILED", lines: b?.error ? [safeText(b.error)] : lines };
+      return { title: "Your figures could not be updated", lines: b?.error ? [safeText(b.error)] : lines };
     }
     default: return { title: `Request failed (HTTP ${e.status})`, lines };
   }
@@ -188,5 +188,9 @@ export const api = {
   merchants: (id: string) => request<KnownMerchant[]>("GET", `${u(id)}/merchants`),
   dqResults: (id: string) => request<Envelope<DqResult>>("GET", `${u(id)}/gold/dq-results`),
   configChecks: (id: string) => request<ConfigCheck[]>("GET", `${u(id)}/config-checks`),
+  mccMismatches: (id: string) => request<MccMismatch[]>("GET", `${u(id)}/mcc-mismatches`),
+  /** Only ever sent from a click: nothing else changes a rule. */
+  changeRuleMccs: (id: string, rule: string, change: { add?: string[]; remove?: string[] }) =>
+    request<MccChange>("POST", `${u(id)}/reward-rules/${encodeURIComponent(rule)}/mcc-codes`, change),
 };
 

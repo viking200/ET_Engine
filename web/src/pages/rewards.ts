@@ -1,6 +1,6 @@
 import { api } from "../api";
 import { formatBps, formatPaise } from "../money";
-import { attribution, capStatusLabel, cardName, filterCaps, LEDGER_NOTE, remainingText, windowPeriod, windowType, windowValue, type CapFilter } from "../rewardsView";
+import { attribution, capStatusLabel, cardName, filterCaps, LEDGER_NOTE, ledgerMeta, remainingText, windowPeriod, windowType, windowValue, type CapFilter } from "../rewardsView";
 import type { Ctx } from "../state";
 import type { CapUsage, LedgerRow } from "../types";
 import { badge, empty, h, select, table } from "../ui";
@@ -57,7 +57,7 @@ export async function renderRewards(ctx: Ctx): Promise<HTMLElement> {
     host.replaceChildren(h("p", { class: "muted" }, "Loading…"));
     const env = await api.rewardLedger(uid, filter);
     host.replaceChildren(env.data.length ? table<LedgerRow>([
-      { head: "Transaction", cls: "txn-cell", cell: (r) => h("div", null, h("strong", null, attribution(r)), h("div", { class: "muted" }, [cardName(cards, r.card_id), r.rule_name].filter(Boolean).join(" · "))) },
+      { head: "Transaction", cls: "txn-cell", cell: (r) => h("div", null, h("strong", null, attribution(r)), h("div", { class: "muted" }, ledgerMeta(cards, r))) },
       { head: "Type", cell: (r) => badge(r.entry_type) },
       { head: "Eligible", cls: "num", cell: (r) => formatPaise(r.eligible_spend_paise) },
       { head: "Rate", cls: "num", cell: (r) => formatBps(r.reward_rate_bps) },

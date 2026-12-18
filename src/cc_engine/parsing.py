@@ -17,6 +17,7 @@ _GROUPED_RE = re.compile(r"^(?:\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})*,\d{3})(?:\.
 _ISO_DATE_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
 _DMY_DATE_RE = re.compile(r"^(\d{2})[-/](\d{2})[-/](\d{4})$")
 _INT_RE = re.compile(r"^\d+$")
+_MCC_RE = re.compile(r"[0-9]{4}")
 _WS_RE = re.compile(r"\s+")
 _TRUE = {"TRUE", "T", "Y", "YES", "1"}
 _FALSE = {"FALSE", "F", "N", "NO", "0", ""}
@@ -114,6 +115,16 @@ def parse_optional_positive_int(value: str | None, field: str = "value") -> int 
     if not _INT_RE.match(s) or not 0 < int(s) <= INT32_MAX:
         raise ParseError("BAD_EMI", f"{field} {value!r} is not a positive whole number")
     return int(s)
+
+
+def parse_optional_mcc(value: str | None) -> str | None:
+    """Merchant category code: blank -> None, else exactly 4 digits."""
+    s = clean(value)
+    if s == "":
+        return None
+    if not _MCC_RE.fullmatch(s):
+        raise ParseError("BAD_MCC", f"mcc_code {value!r} is not a 4-digit code")
+    return s
 
 
 def parse_txn_type(value: str | None) -> str:

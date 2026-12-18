@@ -70,11 +70,12 @@ CREATE TABLE IF NOT EXISTS cfg_reward_rules (
     is_capped           BOOLEAN  NOT NULL DEFAULT FALSE,
     cap_amount_paise    BIGINT   CHECK (cap_amount_paise IS NULL OR cap_amount_paise > 0),
     cap_window_type     VARCHAR  NOT NULL DEFAULT 'NONE'
-                        -- CYCLE = billing cycle, MONTH/QUARTER/YEAR = calendar month/quarter/year of txn_date,
+                        -- CYCLE = billing cycle, BILLING_QUARTER = 3 billing cycles from Mar/Jun/Sep/Dec, MONTH/QUARTER/YEAR = calendar month/quarter/year of txn_date,
                         -- ROLLING_90D = the 90 days ending on txn_date (inclusive)
-                        CHECK (cap_window_type IN ('NONE', 'CYCLE', 'MONTH', 'QUARTER', 'YEAR', 'ROLLING_90D')),
+                        CHECK (cap_window_type IN ('NONE', 'CYCLE', 'BILLING_QUARTER', 'MONTH', 'QUARTER', 'YEAR', 'ROLLING_90D')),
     cap_group           VARCHAR,                        -- rules sharing a cap_group share one cap bucket
     is_active           BOOLEAN  NOT NULL DEFAULT TRUE,
+    mcc_code            VARCHAR  CHECK (mcc_code IS NULL OR regexp_full_match(mcc_code, '[0-9]{4}(, [0-9]{4})*')),  -- optional allowlist: '5411' or '5311, 5411'; never affects matching
     PRIMARY KEY (user_id, rule_id),
     FOREIGN KEY (user_id, card_id) REFERENCES cfg_cards (user_id, card_id),
     CHECK ((match_type = 'DEFAULT') = (match_value IS NULL)),

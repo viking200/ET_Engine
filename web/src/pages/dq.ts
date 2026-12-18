@@ -1,44 +1,97 @@
+import { done } from "../actionToast";
 import { api, safeText } from "../api";
-import { formatBps } from "../money";
+import { type Dismissals, dismissAllConfirmed, visibleItems } from "../dismissals";
+import { localDateTime, plainCheck, plainConfigCheck } from "../healthText";
+import { type DqWarning, LATEST_UPDATE_LABEL, MCC_CHECK, SETUP_CHECKS_LABEL, canDismiss, dqWarnings, latestUpdate, runBadge, setupChecks, setupHeading } from "../healthWarnings";
+import { dismissalControls, findingRow } from "../healthView";
+import { applyFix, dismissReceipt, fixOffers, receiptsFor, receiptView, undoMccFix, withoutExamples } from "../mccFix";
 import type { Ctx } from "../state";
-import type { ConfigCheck, DqResult } from "../types";
-import { badge, disclosure, empty, h, table } from "../ui";
-
-/** Config lint (moved here from action toasts): shown only when there is something to look at. */
-function configPanel(checks: ConfigCheck[]): HTMLElement | null {
-  if (!checks.length) return null;
-  return h("section", { class: "panel" },
-    h("h2", null, `Setup checks (${checks.length})`),
-    h("p", { class: "muted" }, "Cards and rules whose names or settings look inconsistent. Saving still works; review when convenient."),
-    table([
-      { head: "Item", cell: (c: ConfigCheck) => h("div", null, h("strong", null, c.subject), h("div", { class: "muted" }, c.code)) },
-      { head: "Detail", cell: (c: ConfigCheck) => safeText(c.detail) },
-    ], checks));
-}
+import type { ConfigCheck, MccMismatch } from "../types";
+import { badge, busy, confirmDialog, disclosure, empty, h, toast } from "../ui";
 
 export async function renderDq(ctx: Ctx): Promise<HTMLElement> {
-  const [env, checks] = await Promise.all([api.dqResults(ctx.user.user_id), api.configChecks(ctx.user.user_id).catch(() => [] as ConfigCheck[])]);
+  const uid = ctx.user.user_id;
+  const [env, checks, mismatches] = await Promise.all([api.dqResults(uid), api.configChecks(uid).catch(() => [] as ConfigCheck[]),
+    api.mccMismatches(uid).catch(() => [] as MccMismatch[])]);  // offers only: the page works without them
+
+  // --- rule fixes: applied and taken back on a click only; loading this page changes nothing. The receipts below are
+  // what was applied; they are never mixed with the warnings dismissed (a separate store, healthWarnings.ts).
+  const fix = (m: MccMismatch, button: HTMLButtonElement) => void busy(button, async () => {
+    await applyFix(api, uid, m, { toast: (t) => toast(t.kind, t.title, t.lines, t.ms), refresh: ctx.refresh });
+    document.querySelector(".mcc-receipt")?.scrollIntoView({ block: "nearest" });
+  });
+  const receipts = receiptsFor(uid).map((r) => receiptView<HTMLElement>(h, r, {
+    undo: (receipt, button) => void busy(button, async () => {
+      const { run } = await undoMccFix(api, uid, receipt);
+      await ctx.afterWrite(done(`MCC ${receipt.added.join(", ")}`, "removed from the rule"), run);
+    }),
+    dismiss: (receipt, button) => { dismissReceipt(uid, receipt); button.closest(".mcc-receipt")?.remove(); },
+  }));
+
+  // --- dismissals: the same two helpers for every section, each with its own state. Kept in this browser per profile
+  // (healthWarnings.ts), never sent to the server; they change no rule or transaction.
+  const dismissOne = <T,>(d: Dismissals<T>, item: T) => () => { d.dismiss(uid, item); void ctx.refresh(); };
+  const dismissAll = <T,>(d: Dismissals<T>, label: string, items: T[]) => (button: HTMLButtonElement) => void busy(button, async () => {
+    if (await dismissAllConfirmed(d, uid, items, label, (c) => confirmDialog(c.title, c.body, c.confirm))) await ctx.refresh();
+  });
+
+  /** Settings that look inconsistent: shown when there is something to look at, or something was dismissed. */
+  const setupPanel = (): HTMLElement | null => {
+    const log = setupChecks.log(uid);
+    if (!checks.length && !log.length) return null;
+    const { shown, warnings } = visibleItems(setupChecks, uid, checks, (c) => canDismiss(c.severity));
+    const controls = dismissalControls<HTMLElement, ConfigCheck>(h, {
+      activeCount: warnings.length, log,
+      describe: (c) => ({ heading: `${c.subject}: ${plainConfigCheck(c).title}`, text: plainConfigCheck(c).problems.join(" ") }),
+      onDismissAll: dismissAll(setupChecks, SETUP_CHECKS_LABEL, warnings),
+    });
+    return h("section", { class: "panel" },
+      h("div", { class: "row between wrap" }, h("h2", null, setupHeading(shown.length)), controls.dismissAll),
+      h("p", { class: "muted" }, "Cards and rules whose names or settings look inconsistent. Saving still works; review when convenient."),
+      shown.length
+        ? h("ul", { class: "check-list" }, shown.map((c) => findingRow<HTMLElement>(h, plainConfigCheck(c), c.severity,
+          { subject: c.subject, onDismiss: canDismiss(c.severity) ? dismissOne(setupChecks, c) : undefined })))
+        : h("p", null, "✓ All good."),
+      controls.log);
+  };
+
   const title = h("div", null, h("h1", null, "System Health"),
-    h("p", { class: "muted" }, "Data-quality and pipeline checks from the latest run, for troubleshooting."));
-  if (!env.run) return h("div", { class: "stack" }, title, h("section", { class: "panel" }, empty("No pipeline run yet. Add a transaction or run the pipeline to see data-quality checks.")), configPanel(checks));
+    h("p", { class: "muted" }, "Checks on your data from the last time your figures were updated."));
+  if (!env.run) return h("div", { class: "stack" }, title, receipts, h("section", { class: "panel" }, empty("Nothing to check yet. Add a transaction and the checks run by themselves.")), setupPanel());
+
   const failed = env.data.filter((d) => !d.passed);
   const passed = env.data.filter((d) => d.passed);
-  const cols = [
-    { head: "Check", cell: (d: DqResult) => h("div", null, h("strong", null, d.check_name), h("div", { class: "muted" }, d.layer.toLowerCase())) },
-    { head: "Severity", cell: (d: DqResult) => badge(d.severity, d.severity === "ERROR" ? "error" : "warn") },
-    { head: "Failed / checked", cls: "num", cell: (d: DqResult) => `${d.failed_rows} / ${d.checked_rows}` },
-    { head: "Rate vs limit", cls: "num", cell: (d: DqResult) => d.metric_bps === null ? "—" : `${formatBps(d.metric_bps)} / ${formatBps(d.threshold_bps)}` },
-    { head: "Detail", cell: (d: DqResult) => safeText(d.detail) },
-  ];
-  return h("div", { class: "stack" }, title,
+  const run = env.run;
+  const { shown, warnings } = visibleItems(latestUpdate, uid, dqWarnings(failed, mismatches), (w) => canDismiss(w.check.severity));
+  const row = (w: DqWarning): HTMLElement => {
+    const d = w.check, offered = d.check_name === MCC_CHECK && mismatches.length > 0;  // the offers say what the examples say
+    return findingRow<HTMLElement>(h, plainCheck(offered ? { ...d, detail: withoutExamples(d.detail) } : d), d.severity, {
+      offers: offered ? fixOffers<HTMLElement>(h, mismatches, fix) : null,
+      onDismiss: canDismiss(d.severity) ? dismissOne(latestUpdate, w) : undefined,
+    });
+  };
+  const controls = dismissalControls<HTMLElement, DqWarning>(h, {
+    activeCount: warnings.length, log: latestUpdate.log(uid),
+    describe: (w) => ({ heading: plainCheck(w.check).title, text: plainCheck(w.check).problems.join(" ") }),
+    onDismissAll: dismissAll(latestUpdate, LATEST_UPDATE_LABEL, warnings),
+  });
+  const status = runBadge(run.status, warnings.length);
+  return h("div", { class: "stack" }, title, receipts,
     h("section", { class: "panel" },
-      h("div", { class: "row between wrap" }, h("h2", null, "Latest run"), badge(env.run.status)),
-      h("p", { class: "muted" }, `Run ${env.run.run_id} · started ${env.run.started_at}${env.run.finished_at ? " · finished " + env.run.finished_at : ""}`),
-      env.run.error_message ? h("p", { class: "warn-text" }, safeText(env.run.error_message)) : null,
-      failed.length ? table(cols, failed) : h("p", null, "✓ Every check passed."),
-      disclosure(`Passed checks (${passed.length})`, passed.length ? table(cols, passed) : h("p", { class: "muted" }, "None.")),
-      disclosure("Methodology", h("p", { class: "muted" },
-        "ERROR checks guard ledger integrity: if one fails the run is marked DQ_FAILED, but the data stays visible and flagged. WARN checks flag things worth reviewing but do not block the run."))),
-    configPanel(checks));
+      h("div", { class: "row between wrap" }, h("h2", null, LATEST_UPDATE_LABEL), badge(status.label, status.kind)),
+      h("p", { class: "muted" }, `Updated ${localDateTime(run.finished_at ?? run.started_at)}`),
+      run.status === "FAILED" ? h("div", null,
+        h("p", { class: "warn-text" }, "Your figures could not be updated. What you see is from the last update that worked."),
+        h("p", { class: "how-to-fix" }, h("strong", null, "How to fix: "), "Try your last change again. If it keeps failing, share the error details below when reporting it."),
+        run.error_message ? disclosure("Error details", h("p", { class: "muted" }, safeText(run.error_message))) : null) : null,
+      controls.dismissAll ? h("div", { class: "row end" }, controls.dismissAll) : null,
+      shown.length ? h("ul", { class: "check-list" }, shown.map(row))
+        : run.status === "FAILED" ? null : h("p", null, failed.length ? "✓ No active warnings." : "✓ Every check passed."),
+      controls.log,
+      disclosure(`Passed checks (${passed.length})`, passed.length
+        ? h("ul", { class: "plain-list" }, passed.map((d) => h("li", null, plainCheck(d).title)))
+        : h("p", { class: "muted" }, "None.")),
+      disclosure("About these checks", h("p", { class: "muted" },
+        "An error means some figures may be wrong: they are still shown, so check them before relying on them. A warning is worth a look: something may have been left out, or entered in two different ways."))),
+    setupPanel());
 }
-

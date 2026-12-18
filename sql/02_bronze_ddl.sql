@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS bronze_transactions (
     emi_tenure_months_raw VARCHAR,
     category_raw         VARCHAR,                       -- statement's own category (optional; fallback when unmapped)
     is_unlinked_refund_raw VARCHAR,                     -- REFUND explicitly booked without an original purchase
+    mcc_code_raw         VARCHAR,                       -- MCC given with the transaction (optional)
     row_hash             VARCHAR  NOT NULL,             -- sha256 over user_id + normalized business columns
     run_id               VARCHAR  NOT NULL REFERENCES ctl_pipeline_runs (run_id),
     ingested_at          TIMESTAMP NOT NULL,

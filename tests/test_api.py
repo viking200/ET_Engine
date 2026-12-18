@@ -286,6 +286,70 @@ def test_known_merchants_merge_history_and_mappings(client):
     assert (r.json()["transaction"]["merchant_key"], r.json()["transaction"]["category"]) == ("SWIGGY", "FOOD")
 
 
+def merchant_rule(rule_id: str, merchant: str, card_id: str = "C1", **over) -> dict:
+    return rule_body(rule_id, card_id, match_type="MERCHANT", match_value=merchant, rule_name=rule_id, **over)
+
+
+def test_known_merchants_include_active_merchant_rules(client):
+    mk_user(client)
+    setup_card(client)
+    assert client.post("/users/alice/reward-rules", json=merchant_rule("R_BB", "bigbasket")).status_code == 201
+    assert client.post("/users/alice/reward-rules", json=merchant_rule("R_OFF", "croma", is_active=False)).status_code == 201
+    assert client.post("/users/alice/reward-rules", json=rule_body(
+        "R_CAT", match_type="CATEGORY", match_value="fuel")).status_code == 201
+    ms = {m["name"]: m for m in client.get("/users/alice/merchants").json()}
+    assert set(ms) == {"BIGBASKET"}  # no transaction yet; inactive and category rules name no merchant here
+    assert ms["BIGBASKET"] == {"name": "BIGBASKET", "category": "", "entry_text": "BIGBASKET", "uses": 0,
+                               "last_used": None, "source": "RULE", "mcc_codes": []}
+    # once it has a transaction it is one entry, from history, that the rule still matches
+    r = client.post("/users/alice/transactions", json={"card_id": "C1", "txn_date": "2026-01-05",
+                                                       "merchant": ms["BIGBASKET"]["entry_text"], "amount_paise": 500})
+    assert r.json()["transaction"]["merchant_key"] == "BIGBASKET"
+    (only,) = client.get("/users/alice/merchants").json()
+    assert (only["source"], only["uses"], only["category"]) == ("HISTORY", 1, "OTHER")
+
+
+def test_known_merchant_mcc_codes_are_scoped_to_that_merchant(client):
+    mk_user(client)
+    setup_card(client)
+    setup_card_2 = card_body("C2", display_name="Second")
+    assert client.post("/users/alice/cards", json=setup_card_2).status_code == 201
+    client.post("/users/alice/reward-rules", json=merchant_rule("R1", "swiggy", mcc_code="5814"))
+    client.post("/users/alice/reward-rules", json=merchant_rule("R2", "swiggy", "C2", mcc_code="5814"))
+    client.post("/users/alice/reward-rules", json=merchant_rule("R3", "croma", mcc_code="5732"))
+    client.post("/users/alice/merchant-map", json={
+        "map_id": "M1", "match_kind": "CONTAINS", "merchant_pattern": "swiggy", "canonical_merchant": "swiggy",
+        "category": "food", "mcc_code": "5812", "priority": 10})
+    for day, merchant, code in [("05", "Swiggy", "5499"), ("06", "Swiggy", None), ("07", "Corner Store", "5411")]:
+        r = client.post("/users/alice/transactions", json={
+            "card_id": "C1", "txn_date": f"2026-01-{day}", "merchant": merchant, "amount_paise": 500, "mcc_code": code})
+        assert r.status_code == 200, r.text
+    codes = {m["name"]: m["mcc_codes"] for m in client.get("/users/alice/merchants").json()}
+    assert codes == {"SWIGGY": ["5814", "5812", "5499"],  # rules (once), mapping, then its own transactions
+                     "CROMA": ["5732"], "CORNER STORE": ["5411"]}
+    # a suggestion never restricts what can be entered: another code, or none, is accepted
+    for code in ("1234", ""):
+        r = client.post("/users/alice/transactions", json={
+            "card_id": "C1", "txn_date": "2026-01-08", "merchant": "Swiggy", "amount_paise": 700, "mcc_code": code})
+        assert r.status_code == 200 and r.json()["transaction"]["txn_mcc_code"] == (code or None), r.text
+    mk_user(client, "bob")
+    assert client.get("/users/bob/merchants").json() == []
+
+
+def test_duplicate_active_merchant_rule_on_one_card_is_refused(client):
+    mk_user(client)
+    setup_card(client)
+    assert client.post("/users/alice/cards", json=card_body("C2", display_name="Second")).status_code == 201
+    assert client.post("/users/alice/reward-rules", json=merchant_rule("R1", "swiggy")).status_code == 201
+    dup = client.post("/users/alice/reward-rules", json=merchant_rule("R2", " Swiggy ", is_excluded=True,
+                                                                     reward_rate_bps=0))
+    assert dup.status_code == 422 and "duplicate active rule" in dup.text
+    assert client.post("/users/alice/reward-rules", json=merchant_rule("R3", "swiggy", "C2")).status_code == 201
+    assert client.post("/users/alice/reward-rules", json=merchant_rule("R4", "swiggy", is_active=False)).status_code == 201
+    revived = client.put("/users/alice/reward-rules/R4", json=merchant_rule("R4", "swiggy"))
+    assert revived.status_code == 422 and "duplicate active rule" in revived.text
+
+
 def test_manual_transaction_refuses_repayment_type(client):
     """Bill payments only go through the dedicated payments route, never as a 'standard' transaction."""
     mk_user(client)
@@ -432,7 +496,7 @@ def test_dq_failed_still_returns_gold_with_flag_and_details(client):
     dq = client.get("/users/alice/gold/dq-results", params={"only_failed": True}).json()
     assert dq["dq_failed"] is True and all(not d["passed"] for d in dq["data"])
     assert [d["check_name"] for d in dq["data"]][0] == "DUPLICATE_TXN"  # ERROR checks sort first
-    assert {d["check_name"] for d in dq["data"]} == {"DUPLICATE_TXN", "UNMAPPED_MERCHANT_RATE"}
+    assert {d["check_name"] for d in dq["data"]} == {"DUPLICATE_TXN"}  # unmapped merchants alone do not warn
     assert client.get("/users/alice/gold/dq-results", params={"run_id": "nope"}).status_code == 404
     assert client.get("/users/alice/runs/latest").json()["status"] == "DQ_FAILED"
 
@@ -1050,3 +1114,17 @@ def test_config_checks_list_lint_by_display_name_not_id(client):
     assert rate["subject"] == "Rule “Dining 5%”" and rate["severity"] == "WARN"
     assert all("r_dining_9f3" not in c["subject"] for c in checks)
     assert client.get("/users/ghost/config-checks").status_code == 404
+
+
+def test_config_check_wording_is_plain_english(client):
+    mk_user(client)
+    setup_card(client)
+    client.post("/users/alice/reward-rules", json=rule_body("r1", match_type="CATEGORY", match_value="DINING",
+                                                            rule_name="Excluded 5% monthly shared", priority=10,
+                                                            reward_rate_bps=150))
+    checks = client.get("/users/alice/config-checks").json()
+    assert {c["code"] for c in checks} >= {"LABEL_RATE", "LABEL_WINDOW", "LABEL_EXCLUDED", "LABEL_SHARED_CAP"}
+    text = " ".join(c["detail"] for c in checks)
+    assert "The name says 5%, but the reward rate is 1.5%." in text
+    for jargon in ("bps", "reward_rate", "is_excluded", "cap_group", "DEFAULT"):
+        assert jargon not in text

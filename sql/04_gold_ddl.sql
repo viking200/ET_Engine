@@ -25,8 +25,8 @@ CREATE TABLE IF NOT EXISTS gold_reward_ledger (
     signed_reward_paise         BIGINT   NOT NULL,      -- +capped for ACCRUAL, -capped for CLAWBACK
     cap_status                  VARCHAR  NOT NULL CHECK (cap_status IN ('APPLIED', 'PARTIAL_CAP', 'CAPPED', 'EXCLUDED')),
     cap_group                   VARCHAR,
-    cap_window_type             VARCHAR  CHECK (cap_window_type IN ('CYCLE', 'MONTH', 'QUARTER', 'YEAR', 'ROLLING_90D')),
-    cap_window_key              VARCHAR,                -- '2026-03' (cycle/month), '2026-Q1', '2026', '2026-01-01..2026-03-31'
+    cap_window_type             VARCHAR  CHECK (cap_window_type IN ('CYCLE', 'BILLING_QUARTER', 'MONTH', 'QUARTER', 'YEAR', 'ROLLING_90D')),
+    cap_window_key              VARCHAR,                -- '2026-03' (cycle/month), '2026-Q1', '2026', '2026-01-01..2026-03-31', billing quarter '2026-03-06..2026-06-05'
     cap_amount_paise            BIGINT   CHECK (cap_amount_paise IS NULL OR cap_amount_paise > 0),
     cap_headroom_before_paise   BIGINT   CHECK (cap_headroom_before_paise IS NULL OR cap_headroom_before_paise >= 0),
     reward_units                BIGINT   NOT NULL CHECK (reward_units >= 0),  -- native units: points, or cashback paise
@@ -62,7 +62,7 @@ CREATE TABLE IF NOT EXISTS gold_cap_usage (
     user_id                     VARCHAR  NOT NULL,
     card_id                     VARCHAR  NOT NULL,
     cap_group                   VARCHAR  NOT NULL,
-    cap_window_type             VARCHAR  NOT NULL CHECK (cap_window_type IN ('CYCLE', 'MONTH', 'QUARTER', 'YEAR', 'ROLLING_90D')),
+    cap_window_type             VARCHAR  NOT NULL CHECK (cap_window_type IN ('CYCLE', 'BILLING_QUARTER', 'MONTH', 'QUARTER', 'YEAR', 'ROLLING_90D')),
     cap_window_key              VARCHAR  NOT NULL,
     cap_amount_paise            BIGINT   NOT NULL CHECK (cap_amount_paise > 0),
     accrued_paise               BIGINT   NOT NULL CHECK (accrued_paise >= 0),

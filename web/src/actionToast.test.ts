@@ -17,17 +17,11 @@ describe("plain action acknowledgements", () => {
     expect(done("Card “Travel”", "saved")).toBe("Card “Travel” is saved successfully.");
   });
 
-  it.each(["SUCCESS", "WARN", undefined])("run %s -> just the acknowledgement", (status) => {
+  // DQ_FAILED too: the page banner carries that warning, so the pop-up must not be a second one
+  it.each(["SUCCESS", "WARN", "DQ_FAILED", undefined])("run %s -> just the acknowledgement", (status) => {
     const what = done(`The purchase of ${formatPaise(100_000)}`, "added");
     const t = runToast(status ? { ...dqWarn, status } as never : null, what);
     expect(t).toEqual({ kind: "ok", title: what, lines: [] });
-  });
-
-  it("DQ_FAILED keeps the acknowledgement and points to System Health without check detail", () => {
-    const t = runToast({ ...dqWarn, status: "DQ_FAILED" } as never, "The purchase of ₹10.00 is added successfully.");
-    expect(t.kind).toBe("warn");
-    expect(t.lines.join(" ")).toContain(SEE_HEALTH);
-    expect(looksTechnical(text(t))).toBe(false);
   });
 
   it("FAILED is plain too", () => {

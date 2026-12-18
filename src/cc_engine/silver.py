@@ -7,6 +7,7 @@ What ``build_silver`` does, in order:
        * merchant_key / category / mcc_code from cfg_merchant_map (lowest priority, then map_id, wins);
          unmapped -> merchant_key = normalized raw text (or 'UNKNOWN' when blank), category = the file's own
          category when it has one, else 'OTHER', mcc NULL (a mapping always beats the file's category)
+       * txn_mcc_code is the MCC given with the row itself (optional), kept apart from the mapping's mcc_code
        * billing cycle from cfg_cards.cycle_start_day / due_days_after_cycle_end (see ``map_cycle``)
        * REFUND.ref_txn_id resolved to the purchase's txn_id via its source txn_ref on the same card; a refund
          dated before that purchase is rejected (REFUND_REF_BEFORE_PURCHASE). An explicitly unlinked refund
@@ -99,6 +100,15 @@ def cycle_window(key: str, start_day: int, due_days: int) -> CycleWindow:
     ny, nm = add_months(y, m, 1)
     end = cycle_start_date(ny, nm, start_day) - timedelta(days=1)  # day before the next (clamped) start
     return CycleWindow(f"{y:04d}-{m:02d}", start, end, end + timedelta(days=due_days))
+
+
+def statement_quarter(billing_cycle: str, start_day: int) -> tuple[date, date]:
+    """(first day, last day) of the statement quarter holding ``billing_cycle``: the 3 consecutive billing cycles
+    that start in Mar-May, Jun-Aug, Sep-Nov or Dec-Feb. E.g. start_day 6 (statement on the 5th): 6 Mar - 5 Jun,
+    6 Jun - 5 Sep, 6 Sep - 5 Dec, 6 Dec - 5 Mar. Fixed by the card's cycle, never by the first purchase."""
+    first = cycle_key_add(billing_cycle, -(int(billing_cycle[5:7]) % 3))
+    return (cycle_window(first, start_day, 0).cycle_start_date,
+            cycle_window(cycle_key_add(first, 2), start_day, 0).cycle_end_date)
 
 
 def map_cycle(d: date, start_day: int, due_days: int) -> CycleWindow:
@@ -330,7 +340,7 @@ def build_silver(con: duckdb.DuckDBPyConnection, user_id: str, run_id: str,
         txn_rows.append([user_id, r.txn_id, r.row_hash, p.card_id, p.txn_date, p.posted_date, r.window.billing_cycle,
                          r.merchant_raw, mkey, category, mcc, map_id, p.txn_type, p.amount_paise, p.txn_ref,
                          r.ref_txn_id, p.is_unlinked_refund, p.is_emi_converted, p.emi_tenure_months, False,
-                         r.source_file, run_id])
+                         r.source_file, run_id, p.mcc_code])
 
     # 6. write. DuckDB does not see same-transaction deletes of child rows when checking a parent
     #    delete (see HANDOFF_STATE.md), so dependants are cleared tier by tier first. Every tier is
@@ -348,7 +358,7 @@ def build_silver(con: duckdb.DuckDBPyConnection, user_id: str, run_id: str,
                 "INSERT INTO silver_transactions (user_id, txn_id, row_hash, card_id, txn_date, posted_date,"
                 " billing_cycle, merchant_raw, merchant_key, category, mcc_code, merchant_map_id, txn_type,"
                 " amount_paise, source_txn_ref, ref_txn_id, is_unlinked_refund, is_emi_converted, emi_tenure_months,"
-                " is_settled, source_file, run_id) VALUES (" + ", ".join("?" * 22) + ")", txn_rows)
+                " is_settled, source_file, run_id, txn_mcc_code) VALUES (" + ", ".join("?" * 23) + ")", txn_rows)
         if emi_rows:
             con.executemany(
                 "INSERT INTO silver_emi_schedules (user_id, emi_id, txn_id, card_id, installment_no, tenure_months,"

@@ -2,7 +2,7 @@
 
     python -m cc_engine.pipeline --user-id <id> --input-dir data/fixtures [--config-dir config]
                                  [--display-name "Name"] [--db data/warehouse/cc_engine.duckdb]
-                                 [--as-of YYYY-MM-DD] [--unmapped-warn-bps 2000]
+                                 [--as-of YYYY-MM-DD]
 
 Run status (ctl_pipeline_runs.status) and CLI exit code:
     SUCCESS   0   every DQ check passed
@@ -28,7 +28,7 @@ import duckdb
 from .bronze import IngestResult, ingest_dir, remove_landed_rows, restore_landed_rows
 from .config_loader import ConfigError, import_config, init_schema, load_user_config, register_user
 from .control import finish_run, start_run
-from .dq import DEFAULT_UNMAPPED_WARN_BPS, DqResult, gate_status, run_dq
+from .dq import DqResult, gate_status, run_dq
 from .gold import GoldResult, build_gold
 from .silver import SilverResult, build_silver
 
@@ -65,7 +65,7 @@ class PipelineResult:
 
 def run_pipeline(con: duckdb.DuckDBPyConnection, user_id: str, input_dir: str | Path, *,
                  config_dir: str | Path | None = None, display_name: str | None = None,
-                 as_of: date | None = None, unmapped_warn_bps: int = DEFAULT_UNMAPPED_WARN_BPS,
+                 as_of: date | None = None,
                  revive_files: Collection[str] = ()) -> PipelineResult:
     """Run every layer for ``user_id``. The schema must already exist on ``con`` (see ``init_schema``).
     ``revive_files``: names of input files the user is re-importing on purpose; rows of them the user had deleted
@@ -89,7 +89,7 @@ def run_pipeline(con: duckdb.DuckDBPyConnection, user_id: str, input_dir: str | 
         result.ingest = ingest_dir(con, user_id, input_dir, run_id, revive=revive_files)
         result.silver = build_silver(con, user_id, run_id, as_of)
         result.gold = build_gold(con, user_id, run_id)
-        result.dq = run_dq(con, user_id, run_id, unmapped_warn_bps=unmapped_warn_bps)
+        result.dq = run_dq(con, user_id, run_id)
         result.status = gate_status(result.dq)
     except Exception as exc:
         finish_run(con, run_id, status="FAILED", rows_bronze=sum(r.rows_loaded for r in result.ingest),
@@ -110,8 +110,7 @@ class DeleteRefused(Exception):
 
 
 def delete_transaction(con: duckdb.DuckDBPyConnection, user_id: str, txn_id: str, input_dir: str | Path, *,
-                       as_of: date | None = None,
-                       unmapped_warn_bps: int = DEFAULT_UNMAPPED_WARN_BPS) -> tuple[dict[str, object], PipelineResult]:
+                       as_of: date | None = None) -> tuple[dict[str, object], PipelineResult]:
     """Delete one transaction (silver ``txn_id``) and everything derived from it, then rebuild.
 
     * Refused (``DeleteRefused``) when the txn does not exist or is a purchase that refunds still point at:
@@ -140,11 +139,11 @@ def delete_transaction(con: duckdb.DuckDBPyConnection, user_id: str, txn_id: str
                             " refund(s) first", "HAS_REFUNDS", refunds)
     removed = remove_landed_rows(con, user_id, txn["row_hash"], txn)
     try:
-        result = run_pipeline(con, user_id, input_dir, as_of=as_of, unmapped_warn_bps=unmapped_warn_bps)
+        result = run_pipeline(con, user_id, input_dir, as_of=as_of)
     except PipelineError:
         restore_landed_rows(con, user_id, txn["row_hash"], removed)
         try:
-            run_pipeline(con, user_id, input_dir, as_of=as_of, unmapped_warn_bps=unmapped_warn_bps)
+            run_pipeline(con, user_id, input_dir, as_of=as_of)
         except PipelineError:
             pass  # the original failure is what the caller needs; derived data is rebuilt by the next run
         raise
@@ -186,7 +185,6 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     ap.add_argument("--db", default=str(DEFAULT_DB), help="DuckDB file (default: %(default)s)")
     ap.add_argument("--sql-dir", default=str(DEFAULT_SQL_DIR))
     ap.add_argument("--as-of", type=date.fromisoformat, help="statement status date (default: today)")
-    ap.add_argument("--unmapped-warn-bps", type=int, default=DEFAULT_UNMAPPED_WARN_BPS)
     return ap.parse_args(argv)
 
 
@@ -197,8 +195,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         init_schema(con, args.sql_dir)
         result = run_pipeline(con, args.user_id, args.input_dir, config_dir=args.config_dir,
-                              display_name=args.display_name, as_of=args.as_of,
-                              unmapped_warn_bps=args.unmapped_warn_bps)
+                              display_name=args.display_name, as_of=args.as_of)
     except (PipelineError, ConfigError) as exc:
         print(f"status FAILED: {exc}", file=sys.stderr)
         return EXIT_CODES["FAILED"]

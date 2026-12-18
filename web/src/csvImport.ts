@@ -5,19 +5,19 @@ import { formatPaise, ParseError, paiseToInput, parseRupeesToPaise } from "./mon
 
 /** Engine upload columns, in the order bronze documents them. */
 export const ENGINE_COLUMNS = ["card_id", "txn_date", "amount", "txn_type", "posted_date", "merchant", "description",
-  "txn_ref", "ref_txn_id", "is_emi_converted", "emi_tenure_months", "category", "is_unlinked_refund"] as const;
+  "txn_ref", "ref_txn_id", "is_emi_converted", "emi_tenure_months", "category", "is_unlinked_refund", "mcc_code"] as const;
 const ENGINE_REQUIRED = ["card_id", "txn_date", "amount", "txn_type"];
 
 /** What a statement column can mean. */
 export type ColRole = "txn_date" | "posted_date" | "merchant" | "description" | "category" | "amount" | "debit" | "credit"
   | "direction" | "txn_type" | "txn_ref" | "ref_txn_id" | "card_id" | "is_emi_converted" | "emi_tenure_months"
-  | "is_unlinked_refund";
+  | "is_unlinked_refund" | "mcc_code";
 
 export const ROLE_LABELS: Record<ColRole, string> = {
   txn_date: "Date", posted_date: "Posted date", merchant: "Merchant", description: "Description", category: "Category",
   amount: "Amount", debit: "Debit amount", credit: "Credit amount", direction: "Dr / Cr flag",
   txn_type: "Type", txn_ref: "Reference", ref_txn_id: "Original reference", card_id: "Card ID",
-  is_emi_converted: "EMI flag", emi_tenure_months: "EMI tenure", is_unlinked_refund: "Unlinked refund flag",
+  is_emi_converted: "EMI flag", emi_tenure_months: "EMI tenure", is_unlinked_refund: "Unlinked refund flag", mcc_code: "MCC",
 };
 
 const key = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -40,6 +40,7 @@ const ALIASES: Record<string, ColRole> = Object.fromEntries(([
   ["is_emi_converted", ["isemiconverted", "emi"]],
   ["emi_tenure_months", ["emitenuremonths", "tenure", "emitenure"]],
   ["is_unlinked_refund", ["isunlinkedrefund", "unlinkedrefund"]],
+  ["mcc_code", ["mcccode", "mcc", "merchantcategorycode"]],
 ] as [ColRole, string[]][]).flatMap(([role, names]) => names.map((n) => [n, role])));
 
 export function detectRole(header: string): ColRole | null {
@@ -186,10 +187,59 @@ export const IMPORT_TYPE_LABELS: Record<ImportType, string> = { PURCHASE: "Purch
 const FEE_TEXT = /\b(annual fee|joining fee|renewal fee|late (payment )?(fee|charges?)|finance charges?|processing fee|over ?limit fee|fuel surcharge|membership fee|card fee)\b/i;
 const PAYMENT_TEXT = /\b(payment received|thank you|repayment|bill ?pay(ment)?|autopay|auto debit|bbps|card payment|payment - |neft|imps|rtgs)\b/i;
 
+// --- which card a row names ------------------------------------------------------------------------
+/** A card as the importer knows it: its internal ID and the name Setup shows. */
+export interface CardRef { card_id: string; display_name: string }
+/** The cards a row may name. A bare string is an ID with no other name. */
+export type KnownCards = readonly (string | CardRef)[];
+
+const asRefs = (known: KnownCards): CardRef[] => known.map((k) => (typeof k === "string" ? { card_id: k, display_name: k } : k));
+/** How a card cell is compared with names and IDs: trimmed, runs of spaces collapsed, case ignored. */
+const nameKey = (s: string): string => s.trim().replace(/\s+/g, " ").toLowerCase();
+
+export type CardMatch = { id: string } | { id: null; ambiguous: CardRef[] };
+
+/** The card a file's card cell names. An exact card ID wins; otherwise the cell may be a card's display name or ID
+ *  in any case. Several cards fitting is never guessed at (`ambiguous` lists them); none fitting has none listed. */
+export function resolveCard(known: KnownCards, text: string): CardMatch {
+  const cards = asRefs(known);
+  const ref = text.trim();
+  const exact = cards.find((c) => c.card_id === ref);
+  if (exact) return { id: exact.card_id };
+  const key = nameKey(ref);
+  const hits = key ? cards.filter((c) => nameKey(c.card_id) === key || nameKey(c.display_name) === key) : [];
+  return hits.length === 1 ? { id: hits[0]!.card_id } : { id: null, ambiguous: hits };
+}
+
+const cardLabel = (c: CardRef): string => (c.display_name === c.card_id ? `“${c.card_id}”` : `“${c.display_name}” (ID ${c.card_id})`);
+const cardList = (cards: CardRef[]): string => cards.slice(0, 4).map(cardLabel).join(", ") + (cards.length > 4 ? ", …" : "");
+
+/** The issue for a card cell that names no single card; it says what would have matched. */
+export function unknownCardIssue(known: KnownCards, text: string, ambiguous: CardRef[] = []): string {
+  if (ambiguous.length) return `“${text}” fits more than one card (${cardList(ambiguous)}). Use the card ID.`;
+  const cards = asRefs(known);
+  return cards.length ? `Unknown card “${text}”. Expected the name or ID of one of your cards: ${cardList(cards)}`
+    : `Unknown card “${text}”. No cards are set up yet.`;
+}
+
+/** The row with its card cell turned into the card's ID, when it names a card some other way (display name,
+ *  another case or spacing). Rows that name no single card are left as written, for validation to report. */
+function withCard(r: ImportRow, known: KnownCards): ImportRow {
+  const m = resolveCard(known, r.card_id);
+  return m.id !== null && m.id !== r.card_id ? { ...r, card_id: m.id } : r;
+}
+
+/** True when a row's card cell was not the card's ID as written: the file itself would not import as it is, so
+ *  what is uploaded must be the rows with their IDs (`toEngineCsv`). */
+export const cardsRewritten = (rows: readonly ImportRow[]): boolean => rows.some((r) => r.cardAsWritten !== "" && r.cardAsWritten !== r.card_id);
+
 // --- rows ------------------------------------------------------------------------------------------
 export interface ImportRow {
   line: number;          // 1-based line in the file (for messages)
+  /** The card's ID: what the file's card cell named (an ID or a display name), else the card chosen for the file. */
   card_id: string;
+  /** The card cell exactly as the file wrote it ("" when the file has no card column or the cell is empty). */
+  cardAsWritten: string;
   txn_date: string;      // ISO, or "" when unreadable
   merchant: string;
   description: string;
@@ -207,6 +257,8 @@ export interface ImportRow {
   unlinked: boolean;
   is_emi_converted: boolean;
   emi_tenure_months: string;
+  /** Optional 4-digit merchant category code ("" when the row has none). */
+  mcc_code: string;
   skip: boolean;
   issues: string[];
   /** Raw cells that failed to parse, so the editor can show what the file said. */
@@ -354,12 +406,14 @@ export function setUnlinked(r: ImportRow, on: boolean): ImportRow {
 /** Recomputes `issues` for a row (also used after inline edits). For a refund, `batch` (the file with its
  *  purchases validated) and `claims` (what earlier refund rows took, see `claimsBefore`) bound the amount by what
  *  its original still has refundable: 0 < amount <= remaining refundable, as the API enforces. */
-export function validateRow(r: ImportRow, knownCards: string[], purchaseDates: PurchaseDates = new Map(),
+export function validateRow(row: ImportRow, knownCards: KnownCards, purchaseDates: PurchaseDates = new Map(),
                             batch?: Batch, claims: ReadonlyMap<string, number> = new Map()): ImportRow {
   const issues: string[] = [];
+  const r = withCard(row, knownCards);  // a card named by its display name carries its ID from here on
   if (!r.skip) {
+    const card = resolveCard(knownCards, r.card_id);
     if (!r.card_id) issues.push("No card");
-    else if (!knownCards.includes(r.card_id)) issues.push(`Unknown card “${r.card_id}”`);
+    else if (card.id === null) issues.push(unknownCardIssue(knownCards, r.card_id, card.ambiguous));
     if (!r.txn_date) issues.push(r.rawDate ? `Unreadable date “${r.rawDate}”` : "Missing date");
     if (r.amount_paise === null) issues.push(r.rawAmount ? `Unreadable amount “${r.rawAmount}”` : "Missing amount");
     else if (r.amount_paise === 0) issues.push("Amount is zero");
@@ -381,13 +435,15 @@ export function validateRow(r: ImportRow, knownCards: string[], purchaseDates: P
       } else if (!r.unlinked) issues.push("Pick the original purchase");
     }
     if (r.is_emi_converted && (r.txn_type !== "PURCHASE" || !/^\d+$/.test(r.emi_tenure_months))) issues.push("EMI needs a purchase and a tenure");
+    if (r.mcc_code && !/^[0-9]{4}$/.test(r.mcc_code)) issues.push(`MCC “${r.mcc_code}” is not a 4-digit code`);
   }
   return { ...r, issues };
 }
 
 /** Validates every row: other rows first, then refunds in file order, each against what its original (a purchase
  *  of the file or a `recorded` one) has left after the earlier ready refund rows. */
-export function validateAll(rows: readonly ImportRow[], knownCards: string[], recorded: RecordedPurchases = new Map()): ImportRow[] {
+export function validateAll(input: readonly ImportRow[], knownCards: KnownCards, recorded: RecordedPurchases = new Map()): ImportRow[] {
+  const rows = input.map((r) => withCard(r, knownCards));  // cards by ID first: references and dates are keyed by it
   const dates = purchaseDatesOf(rows, datesOf(recorded));
   const first = rows.map((r) => (r.txn_type === "REFUND" ? r : validateRow(r, knownCards, dates)));
   const batch = batchOf(first, recorded);  // purchases final: refund rows never change purchase references
@@ -415,7 +471,7 @@ function tryAmount(text: string): { paise: number; dir: Direction | null } | nul
 
 /** Builds one editable row per data line. `defaultCard` is used when the file has no card column; `recorded` holds
  *  already recorded purchases so a refund row naming one is checked against its date and remaining refundable. */
-export function buildRows(rows: string[][], mapping: Mapping, defaultCard: string, knownCards: string[],
+export function buildRows(rows: string[][], mapping: Mapping, defaultCard: string, knownCards: KnownCards,
                           recorded: RecordedPurchases = new Map()): ImportRow[] {
   const cols = mapping.columns;
   const out: ImportRow[] = [];
@@ -440,9 +496,10 @@ export function buildRows(rows: string[][], mapping: Mapping, defaultCard: strin
     const txn_type: ImportType | "" = explicit
       ?? (dir === "DEBIT" ? (FEE_TEXT.test(text) ? "FEE" : "PURCHASE") : (PAYMENT_TEXT.test(text) ? "PAYMENT" : ""));
     const flag = (role: ColRole) => /^(true|yes|y|1)$/i.test(cell(row, cols, role));
+    const cardAsWritten = cell(row, cols, "card_id");
     out.push({
       line: mapping.headerRow + i + 2,
-      card_id: cell(row, cols, "card_id") || defaultCard,
+      card_id: cardAsWritten || defaultCard, cardAsWritten,
       txn_date: rawDate ? parseStatementDate(rawDate) ?? "" : "",
       merchant: merchantCol || description,
       description: merchantCol ? description : "",
@@ -455,6 +512,7 @@ export function buildRows(rows: string[][], mapping: Mapping, defaultCard: strin
       unlinked: txn_type === "REFUND" && !cell(row, cols, "ref_txn_id") && flag("is_unlinked_refund"),
       is_emi_converted: flag("is_emi_converted"),
       emi_tenure_months: cell(row, cols, "emi_tenure_months"),
+      mcc_code: cell(row, cols, "mcc_code"),
       skip: false, issues: [], rawDate, rawAmount,
     });
   });
@@ -491,7 +549,7 @@ export function toEngineCsv(rows: ImportRow[]): string {
       card_id: r.card_id, txn_date: r.txn_date, amount: paiseToInput(r.amount_paise!), txn_type: r.txn_type,
       posted_date: "", merchant: r.merchant, description: r.description, txn_ref: refOf.get(r.line)!,
       ref_txn_id: original, is_emi_converted: emi ? "true" : "", emi_tenure_months: emi ? r.emi_tenure_months : "",
-      category: r.category, is_unlinked_refund: unlinked ? "true" : "",
+      category: r.category, is_unlinked_refund: unlinked ? "true" : "", mcc_code: r.mcc_code,
     };
     lines.push(ENGINE_COLUMNS.map((c) => csvCell(byCol[c])).join(","));
   }
