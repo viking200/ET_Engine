@@ -201,6 +201,8 @@ export interface SilverTxn {
   merchant_raw: string | null; merchant_key: string; category: string;
   /** Free-text description the row was entered with (null when blank). */
   description: string | null;
+  /** When the row first landed ("YYYY-MM-DD HH:MM:SS.ffffff", UTC) and its row in that file: order within one date. */
+  landed_at?: string | null; landed_row?: number | null;
   txn_type: "PURCHASE" | "REFUND" | "PAYMENT" | "FEE"; amount_paise: number;
   source_txn_ref: string | null; ref_txn_id: string | null;
   /** Refund added without an original purchase (ref_txn_id null); it changes no purchase's refundable amount. */

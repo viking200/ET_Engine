@@ -1099,7 +1099,9 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 (flat route table)
     def silver_transactions(store: StoreDep, user_id: UserPath, card_id: str | None = None,
                             txn_type: Literal["PURCHASE", "REFUND", "PAYMENT", "FEE"] | None = None,
                             limit: Limit = 500, offset: Offset = 0) -> dict[str, Any]:
-        """Cleaned transactions, newest first (history list; the refund picker lists a card's purchases).
+        """Cleaned transactions, newest first (history list; the refund picker lists a card's purchases): by date, and
+        within a date the one that landed last first (``landed_at``, then its row in the file: in an import the last
+        row is the newest). Both come from the first landed copy, so rebuilds and re-imports never reshuffle.
 
         Each row adds its EMI plan (``emi_id``, ``emi_status`` OPEN/CLOSED, ``emi_installments_posted``),
         ``refund_count`` (refunds pointing at it: a purchase with refunds cannot be deleted before them), the
@@ -1116,12 +1118,15 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 (flat route table)
                 WITH r AS (
                     SELECT ref_txn_id, count(*) AS n, SUM(amount_paise) AS refunded
                     FROM silver_transactions WHERE user_id = ? AND txn_type = 'REFUND' GROUP BY ref_txn_id),
-                d AS (  -- description is not part of row identity: take the first landed copy's text
+                d AS (  -- description is not part of row identity: take the first landed copy's text. The same copy
+                        -- says when and where the row landed (its place among same-day entries, newest last-landed).
                     SELECT row_hash,
                            arg_min(NULLIF(trim(description_raw), ''), (ingested_at, file_hash, source_row_number))
-                               AS description
+                               AS description,
+                           min(strftime(ingested_at, '%Y-%m-%d %H:%M:%S.%f')) AS landed_at,
+                           arg_min(source_row_number, (ingested_at, file_hash, source_row_number)) AS landed_row
                     FROM bronze_transactions WHERE user_id = ? GROUP BY row_hash)
-                SELECT t.*, d.description, p.emi_id, p.plan_status AS emi_status, p.installments_posted AS emi_installments_posted,
+                SELECT t.*, d.description, d.landed_at, d.landed_row, p.emi_id, p.plan_status AS emi_status, p.installments_posted AS emi_installments_posted,
                        COALESCE(r.n, 0) AS refund_count,
                        CASE WHEN t.txn_type = 'PURCHASE' THEN COALESCE(r.refunded, 0) END AS refunded_paise,
                        CASE WHEN t.txn_type = 'PURCHASE'
@@ -1131,7 +1136,8 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 (flat route table)
                 LEFT JOIN r ON r.ref_txn_id = t.txn_id
                 LEFT JOIN d ON d.row_hash = t.row_hash
                 WHERE {' AND '.join(where)}
-                ORDER BY t.txn_date DESC, t.txn_id LIMIT ? OFFSET ?""", [user_id, user_id] + params + [limit, offset])
+                ORDER BY t.txn_date DESC, d.landed_at DESC NULLS LAST, d.landed_row DESC NULLS LAST, t.txn_id
+                LIMIT ? OFFSET ?""", [user_id, user_id] + params + [limit, offset])
             return _envelope(con, user_id, rows)
 
     @app.delete("/users/{user_id}/transactions/{txn_id}")

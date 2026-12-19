@@ -170,7 +170,7 @@ export const api = {
     request<RunPayload>("POST", `${u(id)}/cycles/${encodeURIComponent(card)}/${cycle}/clear`, payment_date ? { payment_date } : {}),
 
   cycleSummary: (id: string) => request<Envelope<CycleSummary>>("GET", `${u(id)}/gold/cycle-summary${q({ limit: 1000 })}`),
-  rewardLedger: (id: string, f: { card_id?: string; entry_type?: string; cap_status?: string } = {}) =>
+  rewardLedger: (id: string, f: { card_id?: string; entry_type?: string; cap_status?: string; offset?: number } = {}) =>
     request<Envelope<LedgerRow>>("GET", `${u(id)}/gold/reward-ledger${q({ ...f, limit: 1000 })}`),
   capUsage: (id: string) => request<Envelope<CapUsage>>("GET", `${u(id)}/gold/cap-usage${q({ limit: 1000 })}`),
   emiSchedules: (id: string, f: { txn_id?: string } = {}) =>

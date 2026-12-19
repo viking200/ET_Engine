@@ -48,6 +48,35 @@ const rows: HistoryRow[] = [
 ];
 const ids = (r: HistoryRow[]) => r.map((t) => t.txn_id);
 
+describe("same-day order: the last to land is the newest", () => {
+  const landed = (id: string, date: string, at: string | null, row: number | null = 1): HistoryRow =>
+    ({ ...row_(id, date), landed_at: at, landed_row: row });
+  const row_ = (id: string, date: string) => row(id, date, "PURCHASE", "Shop", "OTHER");
+  const set = [
+    landed("a", "2026-12-03", "2026-12-03 09:00:00.000001"),
+    landed("b", "2026-12-03", "2026-12-03 09:00:05.000001"),
+    landed("z", "2026-12-03", "2026-12-03 09:00:09.000001"),  // an id that would sort last under the old tie-break
+    landed("old", "2026-12-01", "2026-12-04 10:00:00.000001"),  // added later, but dated earlier
+  ];
+  it("Newest first: date, then the later landing first, whatever the ids say", () =>
+    expect(ids(sortHistory(set, "date_desc"))).toEqual(["z", "b", "a", "old"]));
+  it("Oldest first is its exact mirror", () =>
+    expect(ids(sortHistory(set, "date_asc"))).toEqual(["old", "a", "b", "z"]));
+  it("one import shares a timestamp: its last row is the newest", () => {
+    const file = [1, 2, 3, 4].map((n) => landed(`id${5 - n}`, "2026-12-03", "2026-12-03 09:00:00.000001", n));
+    expect(sortHistory(file, "date_desc").map((t) => t.landed_row)).toEqual([4, 3, 2, 1]);
+  });
+  it("rows without landing data (older payloads) fall back to id, after the ones that have it", () => {
+    const mixed = [row_("m2", "2026-12-03"), landed("late", "2026-12-03", "2026-12-03 09:00:00.000001"), row_("m1", "2026-12-03")];
+    expect(ids(sortHistory(mixed, "date_desc"))).toEqual(["late", "m1", "m2"]);
+  });
+  it("other sorts break their ties newest-landed first, and any input order gives one result", () => {
+    const same = [landed("p", "2026-12-03", "2026-12-03 09:00:00.000001"), landed("q", "2026-12-03", "2026-12-03 09:00:07.000001")];
+    for (const k of ["merchant_asc", "category_asc", "type_asc"] as const) expect(ids(sortHistory(same, k))).toEqual(["q", "p"]);
+    for (const k of ["date_desc", "date_asc", "merchant_asc"] as const) expect(ids(sortHistory([...set].reverse(), k))).toEqual(ids(sortHistory(set, k)));
+  });
+});
+
 describe("Fix 3A: sort", () => {
   it("date both ways, ties by id", () => {
     expect(ids(sortHistory(rows, "date_desc"))).toEqual(["t2", "t1", "t5", "t6", "t4", "t3"]);

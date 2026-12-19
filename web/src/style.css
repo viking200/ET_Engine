@@ -188,6 +188,7 @@ html.greeting-open { overflow: hidden; } /* no page scrollbar left uncovered bes
 .field { display: flex; flex-direction: column; gap: .2rem; min-width: 0; } .field .lbl { font-weight: 600; font-size: .88em; } .hint { color: var(--muted); }
 input:not([type=checkbox]), select { font: inherit; padding: .5rem .6rem; border-radius: 8px; border: 1px solid var(--field-border); background: var(--bg); color: var(--text); min-height: 38px; width: 100%; min-width: 0; }
 input:disabled, select:disabled { opacity: .55; cursor: not-allowed; }
+.hint.at-limit { color: var(--err); }
 .override-note { color: var(--muted); font-size: .8em; font-style: italic; overflow-wrap: anywhere; }
 input[aria-invalid="true"] { border-color: var(--err); }
 .field-error { color: var(--err); font-size: .85em; overflow-wrap: anywhere; } .user-select { width: auto; max-width: 200px; }
@@ -281,6 +282,36 @@ dialog.dlg.wide { width: min(760px, calc(100vw - 1.5rem)); max-height: 92vh; } d
 .txn-item .emi-detail { flex: 1 0 100%; }
 .txn-name { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
 .txn-meta { margin-top: .1rem; }
+.txn-tags { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; margin-top: .25rem; font-size: .85em; }
+.badge.mcc-badge.none { background: transparent; color: var(--muted, var(--off)); border: 1px dashed var(--border); }
+/* View Details: a receipt slip. Closed state is the ease-in exit, .open the ease-out entrance (reduced motion: no transition). */
+:root { --slip-ms: 180ms; }
+dialog.slip { border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); color: var(--text); padding: 0; overflow: visible;
+  width: min(380px, calc(100vw - 1.5rem)); opacity: 0; transform: translateY(8px) scale(.98);
+  transition: opacity var(--slip-ms) ease-in, transform var(--slip-ms) ease-in; }
+dialog.slip.open { opacity: 1; transform: none; transition-timing-function: ease-out; }
+dialog.slip::backdrop { background: rgba(0, 0, 0, .45); opacity: 0; transition: opacity var(--slip-ms) ease-in; }
+dialog.slip.open::backdrop { opacity: 1; transition-timing-function: ease-out; }
+.slip-card { padding: .85rem 1rem 1rem; display: grid; gap: .7rem; }
+.slip-head { display: flex; align-items: flex-start; justify-content: space-between; gap: .5rem; }
+.slip-title h3 { margin: 0; font-size: 1.05rem; overflow-wrap: anywhere; }
+.slip-close { padding: 0 .55rem; font-size: 1.3rem; line-height: 1.4; }
+.slip-top { text-align: center; padding: .6rem 0; border-top: 1px dashed var(--border); border-bottom: 1px dashed var(--border); }
+.slip-amount { font-size: 1.9rem; font-weight: 700; line-height: 1.2; }
+.slip-sub { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin: .5rem .25rem 0; padding-top: .5rem; border-top: 1px solid var(--border); color: var(--off); }
+.slip-cat { text-align: left; overflow-wrap: anywhere; }
+.slip-mcc { margin-left: auto; flex: none; }
+.slip-note { display: grid; justify-items: start; gap: .1rem; }
+.slip-desc { margin: 0; max-width: 100%; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.slip-desc.expanded { display: block; -webkit-line-clamp: unset; line-clamp: unset; }
+/* `.btn.sm` (two classes) sets the side padding and the ghost border is 1px wide, so this needs the same weight to sit flush. */
+.btn.slip-more { padding-left: 0; margin-left: 0; text-align: left; border-left-width: 0; color: var(--accent); }
+.slip-lines { display: grid; grid-template-columns: auto 1fr; gap: .2rem .9rem; margin: 0; }
+.slip-lines + .slip-lines { margin-top: .5rem; padding-top: .5rem; border-top: 1px dashed var(--border); }
+.slip-lines dt { color: var(--off); }
+.slip-lines dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+.slip-band p { margin: 0; }
+.slip-foot { display: flex; flex-wrap: wrap; gap: .1rem .6rem; padding-top: .6rem; border-top: 1px dashed var(--border); font-size: .9em; }
 .txn-amt { flex: none; padding-top: .1rem; font-weight: 600; }
 .txn-amt.credit { color: var(--ok-text); }
 .emi-toggle { margin-top: .3rem; padding-left: 0; color: var(--accent); }

@@ -23,7 +23,7 @@ export function paidCycleText(cycle: CycleRow | null): string | null {
 }
 
 // --- Fix 3A: history sort & filter --------------------------------------------------------------------------
-export type HistoryRow = Pick<SilverTxn, "txn_id" | "txn_date" | "txn_type" | "merchant_raw" | "merchant_key" | "category">;
+export type HistoryRow = Pick<SilverTxn, "txn_id" | "txn_date" | "txn_type" | "merchant_raw" | "merchant_key" | "category"> & Partial<Pick<SilverTxn, "landed_at" | "landed_row">>;
 export type SortKey = "date_desc" | "date_asc" | "merchant_asc" | "merchant_desc" | "category_asc" | "type_asc";
 export const SORT_OPTIONS: [SortKey, string][] = [
   ["date_desc", "Newest first"], ["date_asc", "Oldest first"], ["merchant_asc", "Merchant A–Z"],
@@ -62,18 +62,24 @@ const text = (a: string, b: string) => {  // case-insensitive, blanks last
   return cmp(norm(a), norm(b));
 };
 
-/** Sorted copy. Ties always fall back to newest date, then a stable per-row key, so equal rows keep one order
- *  across re-renders and pages. */
+/** Within one date: the one that landed last is the newest (LIFO). `landed_at` is when the row first landed, then
+ *  `landed_row` its row in that file (in an import the last row is the newest). A row with neither (an older payload)
+ *  sorts after the ones that have them. Positive = `a` is newer than `b`. */
+const landedOrder = (a: HistoryRow, b: HistoryRow): number =>
+  (!a.landed_at !== !b.landed_at ? (a.landed_at ? 1 : -1) : 0) || cmp(a.landed_at ?? "", b.landed_at ?? "") || ((a.landed_row ?? 0) - (b.landed_row ?? 0));
+
+/** Sorted copy. Ties always fall back to newest date, then the last-landed first, then a stable per-row key, so equal
+ *  rows keep one order across re-renders and pages. "Oldest first" is its exact mirror on date and landing order. */
 export function sortHistory<T extends HistoryRow>(rows: T[], key: SortKey): T[] {
   const primary: Record<SortKey, (a: T, b: T) => number> = {
-    date_desc: (a, b) => cmp(b.txn_date, a.txn_date),
-    date_asc: (a, b) => cmp(a.txn_date, b.txn_date),
+    date_desc: (a, b) => cmp(b.txn_date, a.txn_date) || landedOrder(b, a),
+    date_asc: (a, b) => cmp(a.txn_date, b.txn_date) || landedOrder(a, b),
     merchant_asc: (a, b) => text(merchantName(a), merchantName(b)),
     merchant_desc: (a, b) => -text(merchantName(a), merchantName(b)),
     category_asc: (a, b) => text(categoryOf(a), categoryOf(b)),
     type_asc: (a, b) => cmp(TYPE_NAMES[a.txn_type], TYPE_NAMES[b.txn_type]),
   };
-  return [...rows].sort((a, b) => primary[key](a, b) || cmp(b.txn_date, a.txn_date) || cmp(a.txn_id, b.txn_id));
+  return [...rows].sort((a, b) => primary[key](a, b) || cmp(b.txn_date, a.txn_date) || landedOrder(b, a) || cmp(a.txn_id, b.txn_id));
 }
 
 export const filterCount = (f: HistoryFilter): number => Object.values(f).filter(Boolean).length;

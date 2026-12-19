@@ -3,6 +3,14 @@
 ## Status
 **Phase 1, Phase 2, Stage 3A and Stage 3B complete and passing (2026-12-16).**
 
+## Transaction history: MCC badge, correlation IDs, View Details (2026-12-18, uncommitted)
+- Scope: `Transactions -> Transaction history` only (Rewards, Setup, DQ and the backend are untouched). New pure module `web/src/txnDetail.ts` + `txnDetail.test.ts`; wiring in `pages/transactions.ts`; CSS in `style.css`; `api.rewardLedger` gained an optional `offset` so the ledger can be paged.
+- Each row shows an MCC badge (`MCC 5311` / `No MCC`; purchase's own code, else its merchant mapping's), the matched reward rule's name when its ledger entry has one, and short IDs `#t_<8 chars>` (transaction) / `#r_<8 chars>` (reward-ledger entry) with the full ID in the tooltip. The data already comes from `GET /silver/transactions` (`txn_mcc_code`, `mcc_code`, `row_hash`, `source_file`, `run_id`) and `GET /gold/reward-ledger`; no schema or route change.
+- Clicking an ID tag highlights that row, the purchase a refund points at, and refunds pointing at a purchase (view state only: no write, no toast); click again to clear. The Reward ledger itself lives on the Rewards page and was not changed, so "highlight" stays within the history list.
+- `View Details` is the first item of each row's ⋮ menu: a read-only dialog with every registered field (IDs, card, date, paise, MCC and its source, rule, ledger entries, source file / run / row hash). `Delete…` is unchanged; no bulk select or inline edit.
+- Deferred: bulk delete and audited edit in the public UI.
+- Local verification (pytest, vitest, `npm run build`) must pass before any commit/push, and before the Render (API) / Vercel (web) redeploys.
+
 ## UI / UX / messaging refinements (2026-12-18, uncommitted)
 Tests: **395 pytest**, **435 vitest**, `npm run build` 0 errors. No schema changes. Checked in headless Chrome on a
 scratch DB (1280px and 375px), no console errors.

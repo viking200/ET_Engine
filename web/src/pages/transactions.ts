@@ -19,6 +19,7 @@ import {
   refundLock, remainingRefundable,
 } from "../refund";
 import type { Ctx } from "../state";
+import { type LedgerEntry, ledgerByTxn, mccBadge, slipFor, slipView, type TxnRow, wireReadMore } from "../txnDetail";
 import type { Card, CycleSummary, KnownMerchant, RunPayload, SilverTxn, TransactionBody, TxnType } from "../types";
 import {
   badge, busy, checked, type ComboOption, combobox, confirmDialog, disclosure, empty, field, h, kebab, select, table, textInput,
@@ -26,6 +27,8 @@ import {
 } from "../ui";
 
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
+const DESC_MAX = 100, DESC_HINT = "100 characters max allowed", DESC_FULL = "Max character limit reached";
+const SLIP_MS = 180;  // keep in step with --slip-ms in style.css
 const TYPE_LABEL: Record<SilverTxn["txn_type"], string> = { PURCHASE: "Purchase", REFUND: "Refund", FEE: "Card fee", PAYMENT: "Repayment" };
 
 /** replaceChildren that skips null/false (conditional children). */
@@ -238,7 +241,7 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
     tenure.disabled = !emiInput.checked;
   };
   const dateIn = textInput("txn_date", todayIso(), { type: "date", required: true });
-  const descIn = textInput("description", "", { maxLength: 400 });
+  const descIn = textInput("description", "", { maxLength: 100 });
   const submitBtn = h("button", { type: "submit", class: "btn primary" }, "Add transaction");
 
   // Refund: picking the original purchase pre-fills Merchant, Description (when it has one) and Amount (what is
@@ -252,17 +255,27 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
   const amountNote = overrideNote("txn-amount-note"), merchantNote = overrideNote("txn-merchant-note"), descNote = overrideNote("txn-desc-note");
   amountIn.setAttribute("aria-describedby", "txn-amount-hint txn-amount-note txn-amount-error");
   merchant.input.setAttribute("aria-describedby", "txn-merchant-note");
-  descIn.setAttribute("aria-describedby", "txn-desc-note");
+  descIn.setAttribute("aria-describedby", "txn-desc-limit txn-desc-note");
   const amountField = field("Amount ₹", amountIn);
   amountField.append(amountHint, amountNote, amountErr);
   merchantField.append(merchantNote);
   const descField = field("Description (optional)", descIn);
-  descField.append(descNote);
+  // Live limit hint directly under the box: muted until the 100th character, then in the error colour.
+  const descLimit = h("small", { class: "hint", id: "txn-desc-limit", "aria-live": "polite" });
+  const syncDescLimit = () => {
+    const full = descIn.value.length >= DESC_MAX;
+    descLimit.textContent = full ? DESC_FULL : DESC_HINT;
+    descLimit.classList.toggle("at-limit", full);
+  };
+  syncDescLimit();
+  descIn.addEventListener("input", syncDescLimit);  // typing, pasting, deleting
+  descField.append(descLimit, descNote);
 
   const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
   const readFields = (): RefundFields => ({ merchant: merchant.input.value, description: descIn.value, amount: amountIn.value });
   const writeFields = (v: RefundFields) => {
     merchant.input.value = v.merchant; descIn.value = v.description; amountIn.value = v.amount;
+    syncDescLimit();
     showCategory(mOptions.find((o) => norm(o.value) === norm(v.merchant) || norm(o.label) === norm(v.merchant)) ?? null, v.merchant);
     syncMcc();
   };
@@ -741,6 +754,38 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
     }
   }
 
+  // Reward-ledger entries per transaction, read once with the history (display only; a failure just leaves them out).
+  let ledger = new Map<string, LedgerEntry[]>();
+  let ledgerLoaded = false;
+
+  /** The receipt slip: a native modal dialog that fades and settles in, and plays that back before it is removed.
+   *  Esc, a click on the backdrop and the header × all go through one close(), which runs once. Focus returns to the
+   *  row's ⋮ button. */
+  function showDetails(t: SilverTxn, opener: HTMLElement | null): void {
+    const slip = slipFor(t as TxnRow, { title: label(t), date: shortDate(t.txn_date), cardName: cardName(t.card_id) }, ledger.get(t.txn_id), ledgerLoaded);
+    const dlg = h("dialog", { class: "slip", "aria-labelledby": "slip-title" });
+    let closing = false;
+    const close = () => {
+      if (closing) return;
+      closing = true;
+      dlg.classList.remove("open");
+      const finish = () => { dlg.close(); dlg.remove(); opener?.focus(); };
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) { finish(); return; }
+      let ended = false;
+      const end = () => { if (!ended) { ended = true; finish(); } };
+      dlg.addEventListener("transitionend", (e) => { if (e.target === dlg) end(); }, { once: false });
+      setTimeout(end, SLIP_MS + 60);
+    };
+    dlg.append(slipView<HTMLElement>(h, slip, close));
+    dlg.addEventListener("cancel", (e) => { e.preventDefault(); close(); });  // Esc
+    dlg.addEventListener("click", (e) => { if (e.target === dlg) close(); });  // the backdrop is the dialog itself
+    document.body.append(dlg);
+    dlg.showModal();
+    const desc = dlg.querySelector<HTMLElement>(".slip-desc"), more = dlg.querySelector<HTMLButtonElement>(".slip-more");
+    if (desc && more) wireReadMore(desc, more);  // measured on screen: the button appears only for text cut at 2 lines
+    requestAnimationFrame(() => requestAnimationFrame(() => { if (!closing) dlg.classList.add("open"); }));
+  }
+
   function txnItem(t: SilverTxn): HTMLElement {
     const detail = h("div", { class: "emi-detail", hidden: true, id: `emi-${t.txn_id}` });
     let detailLoaded = false;
@@ -755,20 +800,19 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
       if (open && !detailLoaded) { detailLoaded = true; void emiDetail(t, detail).catch(() => { detailLoaded = false; }); }
     });
     const amount = signed(t);
+    const menu: HTMLElement = kebab(`Actions for ${label(t)} on ${shortDate(t.txn_date)}`, [
+      { label: "View Details", run: () => showDetails(t, menu.querySelector<HTMLElement>(".kebab-btn")) },
+      { label: "Delete…", danger: true, run: () => deleteTxn(t) }]);
     return h("li", { class: "item txn-item" },
       h("div", { class: "item-main" },
         h("div", { class: "item-title" },
           h("span", { class: "txn-name" }, label(t)),
-          t.txn_type !== "PURCHASE" ? badge(t.is_unlinked_refund ? "Refund · unlinked" : TYPE_LABEL[t.txn_type], t.txn_type === "PAYMENT" || t.txn_type === "REFUND" ? "ok" : "warn") : null,
-          t.is_emi_converted ? badge(`EMI ${t.emi_tenure_months}m`, "open") : null,
-          t.emi_status ? badge(t.emi_status, t.emi_status === "CLOSED" ? "ok" : "billed") : null),
-        h("div", { class: "txn-meta muted" },
-          [shortDate(t.txn_date), cards.length > 1 ? cardName(t.card_id) : "", t.txn_type === "PURCHASE" || t.txn_type === "REFUND" ? t.category : ""]
-            .filter(Boolean).join(" · "),
-          t.is_emi_converted && t.emi_installments_posted !== null ? ` · ${t.emi_installments_posted}/${t.emi_tenure_months} posted` : ""),
+          t.txn_type !== "PURCHASE" ? badge(t.is_unlinked_refund ? "Refund · unlinked" : TYPE_LABEL[t.txn_type], t.txn_type === "PAYMENT" || t.txn_type === "REFUND" ? "ok" : "warn") : null),
+        h("div", { class: "txn-meta muted" }, `${shortDate(t.txn_date)} · ${cardName(t.card_id)}`),
+        h("div", { class: "txn-tags" }, mccBadge<HTMLElement>(h, t as TxnRow)),
         toggle),
       h("div", { class: `txn-amt num${amount < 0 ? " credit" : ""}` }, formatPaise(amount)),
-      kebab(`Actions for ${label(t)} on ${shortDate(t.txn_date)}`, [{ label: "Delete…", danger: true, run: () => deleteTxn(t) }]),
+      menu,
       detail);
   }
 
@@ -818,6 +862,16 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
       if (env.data.length < 1000) break;
     }
     all = out;
+    try {  // display only: no toast when the reward ledger cannot be read
+      const entries: LedgerEntry[] = [];
+      for (let off = 0; ; off += 1000) {
+        const env = await api.rewardLedger(uid, { card_id: filterSel.value || undefined, offset: off });
+        entries.push(...env.data);
+        if (env.data.length < 1000) break;
+      }
+      ledger = ledgerByTxn(entries);
+      ledgerLoaded = true;
+    } catch { ledger = new Map(); ledgerLoaded = false; }
     const keep = fCat.value;
     fCat.replaceChildren(...[["", "All categories"], ...categoriesIn(all).map((c) => [c, c])].map(([v, l]) => h("option", { value: v }, l)));
     fCat.value = categoriesIn(all).includes(keep) ? keep : "";
