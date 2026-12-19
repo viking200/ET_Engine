@@ -32,11 +32,11 @@ function local(): Storage | undefined {
   return d && "value" in d ? (d.value as Storage | undefined) : undefined;
 }
 
-/** This browser's `localStorage`. Where it is missing or refuses (private mode, full), nothing is kept and
- *  dismissals last for the page only. */
+/** This browser's `localStorage`. Where it is missing or blocked, nothing is kept and dismissals last for the page
+ *  only. A refused write (full) throws, so the engine can retry with fewer entries. */
 export const browserStore: KeyValueStore = {
   getItem: (key) => { try { return local()?.getItem(key) ?? null; } catch { return null; } },
-  setItem: (key, value) => { try { local()?.setItem(key, value); } catch { /* full or blocked */ } },
+  setItem: (key, value) => { local()?.setItem(key, value); },
   removeItem: (key) => { try { local()?.removeItem(key); } catch { /* blocked */ } },
 };
 
@@ -101,13 +101,15 @@ export function createDismissals<T>(section: string, fingerprint: (item: T) => s
       if (write(userId, entries.slice(drop))) { for (const e of entries.slice(0, drop)) b.delete(e.key); return; }
     }
   };
-  /** Takes in what another tab stored meanwhile, so saving never overwrites it. Stored order first, then this page's own. */
+  /** Takes in what another tab stored meanwhile, so saving never overwrites it. What only this page
+   *  still holds goes first: another tab evicted it as the oldest, so it must not come back as the newest. */
   const refresh = (userId: string): void => {
     if (!store) return;
-    const b = bucket(userId), own = [...b];
+    const b = bucket(userId), kept = parseDismissed(stored(userId), isItem).map((e): [string, T] => [e.key, e.item]);
+    const keys = new Set(kept.map(([k]) => k));
+    const merged = [...[...b].filter(([k]) => !keys.has(k)), ...kept].slice(-MAX_DISMISSED);
     b.clear();
-    for (const e of parseDismissed(stored(userId), isItem)) b.set(e.key, e.item);
-    for (const [k, v] of own) if (!b.has(k)) b.set(k, v);
+    for (const [k, v] of merged) b.set(k, v);
   };
   const add = (userId: string, items: readonly T[]): void => {
     refresh(userId);

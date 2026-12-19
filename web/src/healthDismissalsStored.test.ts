@@ -242,6 +242,27 @@ describe("the cap is FIFO and never loses the newest dismissal", () => {
     b.dismiss("u", { n: 3 });                                      // this tab must not overwrite it
     expect(make(store).log("u")).toEqual([{ n: 1 }, { n: 2 }, { n: 3 }]);
   });
+
+  it("an entry another tab evicted is not brought back as the newest", () => {
+    const store = memoryStore(), a = make(store), b = make(store);
+    a.dismissAll("u", range(0, MAX_DISMISSED));
+    b.dismiss("u", { n: MAX_DISMISSED });                          // evicts 0; tab a still holds it
+    a.dismiss("u", { n: MAX_DISMISSED + 1 });                      // evicts 1, the oldest left
+    expect(a.log("u")).toEqual(range(2, MAX_DISMISSED + 2));
+    expect(make(store).log("u")).toEqual(range(2, MAX_DISMISSED + 2));
+  });
+
+  it("the browser store reports a full localStorage, so the oldest make room and the newest survives a reload", () => {
+    const store = memoryStore();
+    make(store).dismissAll("u", range(0, 10));
+    const limit = store.data.get(dismissalsKey("s", "u"))!.length;
+    vi.stubGlobal("localStorage", { ...store, setItem: (k: string, v: string) => { if (v.length > limit) throw new Error("quota"); store.setItem(k, v); } });
+    const d = make(browserStore);
+    d.dismiss("u", { n: 10 });
+    expect(d.isDismissed("u", { n: 10 })).toBe(true);
+    expect(make(browserStore).log("u")).toEqual(d.log("u"));
+    expect(make(browserStore).isDismissed("u", { n: 10 })).toBe(true);
+  });
 });
 
 describe("a kept dismissal never hides something new", () => {
