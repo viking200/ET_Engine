@@ -1,18 +1,34 @@
-"""Pipeline run bookkeeping (ctl_pipeline_runs). Every bronze/silver write is attributed to a run_id."""
+"""Pipeline run bookkeeping (ctl_pipeline_runs). Every bronze/silver write is attributed to a run_id.
+Also home of ``insert_rows``, the batched insert all layers share."""
 
 from __future__ import annotations
 
 import hashlib
 import uuid
+from collections.abc import Sequence
 from datetime import datetime, timezone
 
 import duckdb
 
 from .config_loader import ConfigError, read_config
 
+INSERT_BATCH_ROWS = 10_000  # bounds the column lists built for one INSERT statement
+
 
 def utc_now() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def insert_rows(con: duckdb.DuckDBPyConnection, into: str, rows: Sequence[Sequence[object]],
+                on_conflict: str = "") -> None:
+    """INSERT ``rows``, in order, INTO ``into`` ('table' or 'table (col, ...)'), one statement per batch.
+
+    DuckDB's ``executemany`` runs one statement per row; here every column travels as one list that ``unnest`` turns
+    back into rows. Keys and checks are enforced as usual. The caller owns the transaction, so a failing batch takes
+    the earlier ones with it. ``into`` and ``on_conflict`` are SQL text: never pass user input."""
+    for i in range(0, len(rows), INSERT_BATCH_ROWS):
+        columns = [list(c) for c in zip(*rows[i:i + INSERT_BATCH_ROWS], strict=True)]
+        con.execute(f"INSERT INTO {into} SELECT {', '.join(['unnest(?)'] * len(columns))} {on_conflict}", columns)
 
 
 def config_hash(con: duckdb.DuckDBPyConnection, user_id: str) -> str:

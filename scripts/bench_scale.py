@@ -3,15 +3,16 @@
 Standalone: pytest never collects it, it touches no real database, inbox or profile, and it calls the production
 functions as they are. Everything lives in a temporary directory that is deleted afterwards (``--keep`` keeps it).
 
-    python scripts/bench_scale.py --rows 100000 --override-row-cap                  # production path
-    python scripts/bench_scale.py --rows 1000000 --override-row-cap --bulk-inserts  # what-if, see below
-    python scripts/bench_scale.py --rows 5000                                       # quick check, cap respected
+    python scripts/bench_scale.py --rows 5000                          # quick check, cap respected
+    python scripts/bench_scale.py --rows 100000 --override-row-cap
+    python scripts/bench_scale.py --rows 1000000 --override-row-cap
 
 What is measured
   * Each stage runs in a process of its own, so its peak memory is the operating system's own high-water mark for
     that stage alone: ``rss`` (resident) and, on Windows, ``private`` (committed, also counts what was paged out).
     ``base`` is what Python + DuckDB + the opened database need before the stage starts.
-  * ``insert`` is the time inside ``executemany``, ``commit`` the time in COMMIT, ``compute`` the rest.
+  * ``insert`` is the time DuckDB spends on the batched INSERTs (``control.insert_rows``), ``commit`` the time in
+    COMMIT, ``compute`` the rest.
   * Invariants (exit code 1 when one fails): row counts and paise totals equal those the generator wrote down on its
     own; re-ingesting the same files lands nothing; the row_hash / txn_id sets and every silver/gold row (but for
     run_id) are identical after the replay. The row_hash digest depends only on --rows, --cards and --seed.
@@ -20,12 +21,7 @@ The upload cap (CARDLEDGER_MAX_UPLOAD_ROWS, default 1000 rows per file)
   * Default: the cap is respected. The rows are split into files no larger than the cap in force.
   * ``--override-row-cap``: one big export plus one overlapping export. The variable is then raised in the environment
     of this harness's bronze child processes only, never in your shell, the API or the code. Do NOT raise it like this
-    for the API: a file's rows are inserted one by one under the store lock, which blocks every other request.
-
-``--bulk-inserts`` is a WHAT-IF, not a production number
-    The production code inserts row by row, which takes hours at 1M rows. With this flag the harness sends the same
-    rows to the same tables (all keys and checks enforced) in column batches, by wrapping the connection. Parsing, hashing, dedup,
-    reward logic and SQL are unchanged, so it shows how the rest scales and what bulk inserts would be worth.
+    for the API: it holds the store lock for the whole import and rebuild, which blocks every other request.
 
 Limits: a stage that exceeds ``--stage-timeout`` or ``--max-memory-mb`` is killed and reported as DID NOT FINISH with
 the rows it had inserted; the stages after it are not run (exit code 3).
@@ -69,7 +65,6 @@ USER = "BENCH"
 AS_OF = date(2026, 1, 1)
 FIRST_DAY, DAYS = date(2023, 1, 1), 1095
 EMI_TENURE = 6
-BULK_CHUNK, ROW_CHUNK = 10_000, 500  # rows between two progress notes: --bulk-inserts / production inserts
 MIN_ROWS = 1_000
 HEADER = ["card_id", "txn_date", "amount", "txn_type", "merchant", "txn_ref", "ref_txn_id", "is_emi_converted",
           "emi_tenure_months"]
@@ -221,10 +216,10 @@ def write_exports(path: Path, n: int, n_cards: int, seed: int, rows_per_file: in
 
 # --- stages (each in its own process) -----------------------------------------------------------------------------------
 class TimedConnection:
-    """The DuckDB connection plus stopwatches around executemany and commit, and progress notes."""
+    """The DuckDB connection plus stopwatches around batched inserts and commit, and a progress note per batch."""
 
-    def __init__(self, con: duckdb.DuckDBPyConnection, progress: Path, bulk: bool) -> None:
-        self._con, self._progress, self._bulk = con, progress, bulk
+    def __init__(self, con: duckdb.DuckDBPyConnection, progress: Path) -> None:
+        self._con, self._progress = con, progress
         self.insert_s = self.commit_s = 0.0
         self.inserted: Counter[str] = Counter()
         self._started = time.perf_counter()
@@ -232,26 +227,18 @@ class TimedConnection:
     def __getattr__(self, name: str):
         return getattr(self._con, name)
 
-    def executemany(self, sql: str, rows: list) -> None:
+    def execute(self, sql: str, *params):
+        batch = re.match(r"INSERT INTO (\w+).* SELECT unnest\(\?\)", sql)  # what control.insert_rows sends
+        if not batch:
+            return self._con.execute(sql, *params)
         started = time.perf_counter()
-        table = re.match(r"\s*INSERT INTO (\w+)", sql)[1]
-        if self._bulk:
-            sql, n = re.subn(r"VALUES \([?, ]+\)$", "SELECT " + ", ".join(["unnest(?)"] * len(rows[0])), sql.strip())
-            if n != 1:
-                raise AssertionError(f"--bulk-inserts cannot rewrite: {sql}")
-        size = BULK_CHUNK if self._bulk else ROW_CHUNK
-        for i in range(0, len(rows), size):
-            chunk = rows[i:i + size]
-            if self._bulk:
-                self._con.execute(sql, [list(column) for column in zip(*chunk)])
-            else:
-                self._con.executemany(sql, chunk)
-            self.inserted[table] += len(chunk)
-            now = time.perf_counter()
-            self._progress.write_text(json.dumps({"table": table, "inserted": self.inserted[table], "of": len(rows),
-                                                  "compute_s": started - self._started - self.insert_s,
-                                                  "insert_s": self.insert_s + now - started}))
+        out = self._con.execute(sql, *params)
         self.insert_s += time.perf_counter() - started
+        self.inserted[batch[1]] += len(params[0][0])
+        self._progress.write_text(json.dumps({"table": batch[1], "inserted": self.inserted[batch[1]],
+                                              "compute_s": time.perf_counter() - self._started - self.insert_s,
+                                              "insert_s": self.insert_s}))
+        return out
 
     def commit(self) -> None:
         started = time.perf_counter()
@@ -294,7 +281,7 @@ def run_stage(stage: str, work: Path) -> None:
         con.close()
         (work / f"{stage}.json").write_text(json.dumps(result))
         return
-    con = TimedConnection(duckdb.connect(str(work / "bench.duckdb")), work / "progress.json", p["bulk"])
+    con = TimedConnection(duckdb.connect(str(work / "bench.duckdb")), work / "progress.json")
     run_id = json.loads((work / "prepare.json").read_text())["run_id"]
     base = peak_memory_mb(os.getpid())
     con._started = started = time.perf_counter()
@@ -414,16 +401,14 @@ def bench(n: int, args: argparse.Namespace) -> dict:
         env[MAX_ROWS_ENV] = str(n)  # for the child processes of this harness only
     print(f"\n{n:,} rows, {args.cards} cards, "
           + (f"2 files, {MAX_ROWS_ENV}={n} in the harness's child processes only" if args.override_row_cap
-             else f"files of at most {cap} rows (upload cap respected)")
-          + (", WHAT-IF bulk inserts (not the production path)" if args.bulk_inserts else ", production inserts"),
-          flush=True)
+             else f"files of at most {cap} rows (upload cap respected)"), flush=True)
     print(f"  {'stage':<14}{'wall s':>10}{'compute':>10}{'insert':>10}{'commit':>9}{'rows/s':>10}{'base MB':>9}"
           f"{'rss MB':>9}{'private':>9}", flush=True)
     result: dict = {"rows": n, "cards": args.cards, "seed": args.seed, "row_cap_overridden": args.override_row_cap,
-                    "bulk_inserts": args.bulk_inserts, "stages": {}}
+                    "stages": {}}
     try:
         (work / "params.json").write_text(json.dumps({"rows": n, "cards": args.cards, "seed": args.seed,
-                                                      "rows_per_file": cap, "bulk": args.bulk_inserts}))
+                                                      "rows_per_file": cap}))
         want = supervise("prepare", work, env, 3600, args.max_memory_mb)
         if "unfinished" in want:
             raise SystemExit(f"preparing the data {want['unfinished']}")
@@ -435,8 +420,8 @@ def bench(n: int, args: argparse.Namespace) -> dict:
                 p = r["progress"]
                 print(f"  {stage:<14}{r['wall_s']:>10.1f}  DID NOT FINISH: {r['unfinished']}; peak rss {r['peak_rss_mb']}"
                       f" MB, private {r['peak_private_mb']} MB" + (
-                          f"; {p['inserted']:,} of {p['of']:,} rows into {p['table']} after {p['insert_s']:.0f} s of"
-                          f" inserts ({p['compute_s']:.0f} s compute before)" if p else "; no inserts recorded yet"), flush=True)
+                          f"; {p['inserted']:,} rows into {p['table']} after {p['insert_s']:.0f} s of inserts and"
+                          f" {p['compute_s']:.0f} s of the rest" if p else "; no inserts recorded yet"), flush=True)
                 break
             print(f"  {stage:<14}{r['wall_s']:>10.1f}{r['compute_s']:>10.1f}{r['insert_s']:>10.1f}{r['commit_s']:>9.1f}"
                   f"{n / r['wall_s']:>10,.0f}{r['base_rss_mb'] or 0:>9}{r['peak_rss_mb'] or 0:>9}"
@@ -464,7 +449,6 @@ def main() -> int:
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--override-row-cap", action="store_true", help=f"one big file; raises {MAX_ROWS_ENV} for this"
                                                                      " harness's child processes only")
-    ap.add_argument("--bulk-inserts", action="store_true", help="what-if: insert in batches (not the production path)")
     ap.add_argument("--until", choices=STAGES, default=STAGES[-1], help="last stage to run (default: all)")
     ap.add_argument("--stage-timeout", type=float, default=60, metavar="MIN", help="minutes per stage (default: 60)")
     ap.add_argument("--max-memory-mb", type=int, default=total * 3 // 4 if total else None,
