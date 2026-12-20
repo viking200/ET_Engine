@@ -130,66 +130,76 @@ def cap_status(raw: int, granted: int) -> str:
 
 @dataclass
 class _Slot:
-    """One capped accrual's consumption of its bucket. ``net`` drops when the purchase is refunded."""
-    window_key: str
-    txn_date: date
-    accrued: int
-    net: int
+    """Running totals of the capped accruals of one bucket entry. Its purchases share it: a refund lowers ``net``."""
+    accrued: int = 0
+    net: int = 0
 
 
-def _window_sum(slots: list[_Slot], window_type: str, key: str, txn_date: date) -> int:
-    if window_type == "ROLLING_90D":
-        lo, hi = rolling_window(txn_date)
-        return sum(s.net for s in slots if lo <= s.txn_date <= hi)
-    return sum(s.net for s in slots if s.window_key == key)
+# One cap bucket, indexed so that a lookup never walks past purchases: by window key, or by txn_date for ROLLING_90D,
+# whose window slides. All rules of a cap_group have the same window type (models.py), so a bucket never mixes both.
+_Bucket = dict[str | date, _Slot]
+
+
+def _entry(rule: Rule, key: str, txn_date: date) -> str | date:
+    return txn_date if rule.cap_window_type == "ROLLING_90D" else key
+
+
+def _window_slots(bucket: _Bucket, entry: str | date) -> list[_Slot]:
+    """The slots inside one window: the entry itself, or for ROLLING_90D the days of the window ending on it."""
+    if isinstance(entry, date):
+        lo, _ = rolling_window(entry)
+        days = (lo + timedelta(days=n) for n in range(ROLLING_WINDOW_DAYS))
+        return [bucket[d] for d in days if d in bucket]
+    return [bucket[entry]] if entry in bucket else []
 
 
 class CapBook:
     """Stateful cap buckets keyed by (card_id, cap_group)."""
 
     def __init__(self) -> None:
-        self._slots: dict[tuple[str, str], list[_Slot]] = defaultdict(list)
+        self._slots: dict[tuple[str, str], _Bucket] = {}
         self._meta: dict[tuple[str, str], tuple[str, int]] = {}
         # clawbacks of unlinked refunds per bucket: bound later unlinked ones, never change usage / headroom
-        self._unlinked: dict[tuple[str, str], list[_Slot]] = defaultdict(list)
+        self._unlinked: dict[tuple[str, str], _Bucket] = {}
+
+    @staticmethod
+    def _net(buckets: dict[tuple[str, str], _Bucket], card_id: str, rule: Rule, key: str, txn_date: date) -> int:
+        bucket = buckets.get((card_id, rule.cap_group), {})
+        return sum(s.net for s in _window_slots(bucket, _entry(rule, key, txn_date)))
+
+    @staticmethod
+    def _add(buckets: dict[tuple[str, str], _Bucket], card_id: str, rule: Rule, key: str, txn_date: date,
+             amount: int) -> _Slot:
+        slot = buckets.setdefault((card_id, rule.cap_group), {}).setdefault(_entry(rule, key, txn_date), _Slot())
+        slot.accrued += amount
+        slot.net += amount
+        return slot
 
     def headroom(self, card_id: str, rule: Rule, key: str, txn_date: date) -> int:
-        return max(rule.cap_amount_paise - self._used(card_id, rule.cap_group, rule.cap_window_type, key, txn_date), 0)
-
-    def _used(self, card_id: str, group: str, window_type: str, key: str, txn_date: date) -> int:
-        return _window_sum(self._slots.get((card_id, group), []), window_type, key, txn_date)
+        return max(rule.cap_amount_paise - self._net(self._slots, card_id, rule, key, txn_date), 0)
 
     def unlinked_room(self, card_id: str, rule: Rule, key: str, txn_date: date) -> int:
         """What an unlinked refund may still claw back in this window: net granted minus earlier unlinked claws."""
-        used = self._used(card_id, rule.cap_group, rule.cap_window_type, key, txn_date)
-        taken = _window_sum(self._unlinked.get((card_id, rule.cap_group), []), rule.cap_window_type, key, txn_date)
+        used = self._net(self._slots, card_id, rule, key, txn_date)
+        taken = self._net(self._unlinked, card_id, rule, key, txn_date)
         return max(used - taken, 0)
 
     def take_unlinked(self, card_id: str, rule: Rule, key: str, txn_date: date, amount: int) -> None:
-        self._unlinked[(card_id, rule.cap_group)].append(_Slot(key, txn_date, amount, amount))
+        self._add(self._unlinked, card_id, rule, key, txn_date, amount)
 
     def consume(self, card_id: str, rule: Rule, key: str, txn_date: date, granted: int) -> _Slot:
-        slot = _Slot(key, txn_date, granted, granted)
-        self._slots[(card_id, rule.cap_group)].append(slot)
         self._meta[(card_id, rule.cap_group)] = (rule.cap_window_type, rule.cap_amount_paise)
-        return slot
+        return self._add(self._slots, card_id, rule, key, txn_date, granted)
 
     def usage_rows(self) -> list[tuple[str, str, str, str, int, int, int, int]]:
         """(card_id, cap_group, window_type, window_key, cap, accrued, clawed_back, used) per bucket window."""
         out = []
-        for (card_id, group), slots in sorted(self._slots.items()):
-            window_type, cap = self._meta[(card_id, group)]
-            if window_type == "ROLLING_90D":
-                windows = {}
-                for d in sorted({s.txn_date for s in slots}):
-                    lo, hi = rolling_window(d)
-                    windows[window_key(window_type, d, "")] = [s for s in slots if lo <= s.txn_date <= hi]
-            else:
-                windows = defaultdict(list)
-                for s in slots:
-                    windows[s.window_key].append(s)
+        for card_id, group in sorted(self._slots):
+            bucket, (window_type, cap) = self._slots[(card_id, group)], self._meta[(card_id, group)]
+            # ROLLING_90D: one window per day with a purchase, ending on that day
+            windows = {window_key(window_type, e, "") if isinstance(e, date) else e: e for e in bucket}
             for key in sorted(windows):
-                ws = windows[key]
+                ws = _window_slots(bucket, windows[key])
                 accrued, used = sum(s.accrued for s in ws), sum(s.net for s in ws)
                 out.append((card_id, group, window_type, key, cap, accrued, accrued - used, used))
         return out
