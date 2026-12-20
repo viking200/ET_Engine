@@ -2,9 +2,32 @@
 
 ## Status
 **Phase 1, Phase 2, Stage 3A and Stage 3B complete and passing (2026-12-16).**
-**DE hardening in progress: PR B, PR C and PR D are merged to `main` (`c427395`, 2026-12-20). Next: benchmark harness.**
-Baseline on `main`: **509 pytest** (501 + 8 from PR D), **595/595 vitest**, `npm --prefix web run build` green.
+**DE hardening in progress: PR B to PR F are merged to `main` (`554dfde`, 2026-12-20). Next: Gold/CapBook scaling.**
+Baseline on `main`: **509 pytest** (PR E and PR F added none), **595/595 vitest**, `npm --prefix web run build` green.
 Sections below headed "uncommitted" were written before their commit; all of that work is now on `main`.
+
+## DE hardening — PR F: batched inserts (merged, `perf/batched-inserts`)
+Files: `control.py`, `bronze.py`, `silver.py`, `gold.py`, `scripts/bench_scale.py`. No schema, reward-rule, `CapBook` or
+API change. Full suite: **509/509 passed**.
+- Row-by-row `executemany` in Bronze, Silver and Gold is replaced by one shared helper, `control.insert_rows`: column
+  batches via `INSERT ... SELECT unnest(?)`, `INSERT_BATCH_ROWS = 10_000`. Chunking `executemany` would not help: DuckDB
+  still runs it one row at a time. The caller owns the transaction, so a failing batch rolls back the earlier ones.
+- 100k-row build: ~18 min -> ~38-41 s (Bronze 14.3 s, Silver 14.0 s, Gold 12.6 s in the last run); peak memory about the
+  same (277-372 MB). 1M rows have not been re-measured on the merged code.
+- Every Silver/Gold table and the `row_hash`/`txn_id` digests at 100k are identical to the old row-by-row run.
+- `bench_scale.py`: `--bulk-inserts` removed (production now does this itself); `insert` times the batched statements.
+- `CARDLEDGER_MAX_UPLOAD_ROWS` stays at 1000. Its reason (comment at `bronze.py:64`) is now the store lock, which the API
+  holds for the whole import and rebuild.
+
+## DE hardening — PR E: benchmark harness (merged, `chore/bench-100k-1m`)
+New `scripts/bench_scale.py` only: synthetic data in a temporary directory, never collected by pytest, no real database.
+- Times Bronze, Silver, Gold, then a wipe and replay, each stage in its own process for its peak memory, and checks 12
+  invariants (counts, paise totals, re-ingest, identical `row_hash`es and rows after the replay).
+- Respects the row cap by splitting files; `--override-row-cap` raises it in the harness's child processes only.
+- Baseline before PR F (Windows 11, 8 CPUs, 8 GB RAM; single runs): 100k rows Bronze 313 s, Silver 325 s, Gold 444 s;
+  1M rows Bronze 2,880 s / 1,988 MB peak (Silver and Gold were not run at 1M on that path).
+- Gold grows faster than the data: without inserts and commits, 5.6 s at 100k but 209 s at 1M (both with the harness's
+  then batched-insert mode).
 
 ## DE hardening — PR D: deterministic wipe-and-replay tests (merged, `feat/wipe-and-replay`)
 Tests only: new `tests/test_wipe_and_replay.py` (8 tests); no `src/`, schema or API change. No determinism bug found.
@@ -601,8 +624,9 @@ All routes are under `/users/{user_id}` (404 for unknown user):
 - `web/` has no PWA artefacts.
 
 ## Next task
-**Benchmark harness, 100k to 1M rows**, on a new branch. Not started. Note: files over 1,000 rows are refused unless
-`CARDLEDGER_MAX_UPLOAD_ROWS` is raised, and Bronze still inserts row by row.
+**Profile and optimize Gold/CapBook scaling**, on a separate branch (`perf/capbook-lookup`). Not started. Profile first:
+the likely cause is `CapBook` rescanning all earlier slots of a cap group for every capped purchase, but this has not been
+confirmed. Rewards, cap statuses and `gold_cap_usage` must stay identical; `scripts/bench_scale.py` measures the effect.
 
 Still open from Stage 3A: user review of the Stage 3A cleanup (Phase 1 shell/rules + Phase 3 Transactions page, delete + time-aware EMI,
 Phase 4 Overview + settlement/credit) on desktop incl. a 375 px re-check of the credit notes; decide whether the open cycle should show a payment badge; decide whether rejected rows (System Health) should get a delete action. 3B still needs the user's explicit
