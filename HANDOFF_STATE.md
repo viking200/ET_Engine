@@ -2,9 +2,24 @@
 
 ## Status
 **Phase 1, Phase 2, Stage 3A and Stage 3B complete and passing (2026-12-16).**
-**DE hardening in progress: PR B to PR F are merged to `main` (`554dfde`, 2026-12-20). Next: Gold/CapBook scaling.**
-Baseline on `main`: **509 pytest** (PR E and PR F added none), **595/595 vitest**, `npm --prefix web run build` green.
+**DE hardening in progress: PR B to PR G are merged to `main` (`311e385`, 2026-12-21). Next: not chosen yet.**
+Baseline on `main`: **515 pytest** (509 + 6 from PR G), **595/595 vitest**, `npm --prefix web run build` green.
 Sections below headed "uncommitted" were written before their commit; all of that work is now on `main`.
+
+## DE hardening — PR G: CapBook running totals (merged, `perf/capbook-lookup`)
+Files: `gold.py` (+44/-34), `tests/test_rewards_and_caps.py`. No schema, API, reward-rule or rounding change. Full suite:
+**515/515 passed**.
+- Cause, confirmed by profiling: for every capped purchase `CapBook` re-read all earlier purchases of that card's cap group
+  (`headroom` -> `_used` -> `_window_sum`), O(n^2) per group: 2.61 billion re-reads at 1M rows, 90% of Gold's processing.
+- Fix: each cap group keeps running totals per cap window, or per day for `ROLLING_90D` (a lookup adds up at most 90 days).
+  Relies on all rules of a cap group having the same window type, which `models.py` enforces.
+- Gold at 1M rows (single runs): processing without inserts and commits 208.7 s -> 22.7 s, whole stage 303.7 s -> 93.5 s,
+  peak memory 1,587 -> 1,598 MB.
+- Output identical to the old code: all Silver/Gold tables at 100k and 1M rows, plus a 6,000-row run over all six window
+  types with shared caps, linked and unlinked refunds and same-day ties.
+- 6 new regression tests (one per window type) compare the running totals with a full rescan.
+- Optional future check: in a second 1M run the Gold commit took 98 s instead of 6 s. Seen once, cause unknown; the commit
+  code was not changed.
 
 ## DE hardening — PR F: batched inserts (merged, `perf/batched-inserts`)
 Files: `control.py`, `bronze.py`, `silver.py`, `gold.py`, `scripts/bench_scale.py`. No schema, reward-rule, `CapBook` or
@@ -13,7 +28,7 @@ API change. Full suite: **509/509 passed**.
   batches via `INSERT ... SELECT unnest(?)`, `INSERT_BATCH_ROWS = 10_000`. Chunking `executemany` would not help: DuckDB
   still runs it one row at a time. The caller owns the transaction, so a failing batch rolls back the earlier ones.
 - 100k-row build: ~18 min -> ~38-41 s (Bronze 14.3 s, Silver 14.0 s, Gold 12.6 s in the last run); peak memory about the
-  same (277-372 MB). 1M rows have not been re-measured on the merged code.
+  same (277-372 MB). 1M rows, measured during PR G: Bronze 140 s, Silver 144 s (Gold: see PR G).
 - Every Silver/Gold table and the `row_hash`/`txn_id` digests at 100k are identical to the old row-by-row run.
 - `bench_scale.py`: `--bulk-inserts` removed (production now does this itself); `insert` times the batched statements.
 - `CARDLEDGER_MAX_UPLOAD_ROWS` stays at 1000. Its reason (comment at `bronze.py:64`) is now the store lock, which the API
@@ -27,7 +42,7 @@ New `scripts/bench_scale.py` only: synthetic data in a temporary directory, neve
 - Baseline before PR F (Windows 11, 8 CPUs, 8 GB RAM; single runs): 100k rows Bronze 313 s, Silver 325 s, Gold 444 s;
   1M rows Bronze 2,880 s / 1,988 MB peak (Silver and Gold were not run at 1M on that path).
 - Gold grows faster than the data: without inserts and commits, 5.6 s at 100k but 209 s at 1M (both with the harness's
-  then batched-insert mode).
+  then batched-insert mode). Fixed in PR G.
 
 ## DE hardening — PR D: deterministic wipe-and-replay tests (merged, `feat/wipe-and-replay`)
 Tests only: new `tests/test_wipe_and_replay.py` (8 tests); no `src/`, schema or API change. No determinism bug found.
@@ -624,9 +639,7 @@ All routes are under `/users/{user_id}` (404 for unknown user):
 - `web/` has no PWA artefacts.
 
 ## Next task
-**Profile and optimize Gold/CapBook scaling**, on a separate branch (`perf/capbook-lookup`). Not started. Profile first:
-the likely cause is `CapBook` rescanning all earlier slots of a cap group for every capped purchase, but this has not been
-confirmed. Rewards, cap statuses and `gold_cap_usage` must stay identical; `scripts/bench_scale.py` measures the effect.
+**Not chosen yet**: PR B to PR G are done. Optional: check whether the 98 s Gold commit at 1M rows (see PR G) comes back.
 
 Still open from Stage 3A: user review of the Stage 3A cleanup (Phase 1 shell/rules + Phase 3 Transactions page, delete + time-aware EMI,
 Phase 4 Overview + settlement/credit) on desktop incl. a 375 px re-check of the credit notes; decide whether the open cycle should show a payment badge; decide whether rejected rows (System Health) should get a delete action. 3B still needs the user's explicit
