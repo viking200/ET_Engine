@@ -48,7 +48,10 @@ from pydantic import (
     BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator, model_validator,
 )
 
-from .bronze import ALL_COLUMNS, BronzeFileError, _read_csv, compute_row_hash, parse_record
+from .bronze import (
+    ALL_COLUMNS, BronzeFileError, _read_csv, compute_row_hash, file_sha256, parse_record, read_tombstones,
+    rollback_ingestion,
+)
 from .config_loader import (
     ConfigError, ProfileNameTaken, ProfileNotFound, _insert_entities, delete_profile, init_schema, lint_config,
     read_config, register_user, rename_user,
@@ -242,6 +245,10 @@ def create_app(db_path: str | None = None, *, sql_dir: str | Path = DEFAULT_SQL_
     app = FastAPI(title="cc-engine API", version="0.2.0", lifespan=lifespan)
     app.state.store = store
 
+    @app.exception_handler(BronzeFileError)
+    async def _bad_file(_: Request, exc: BronzeFileError) -> JSONResponse:
+        return JSONResponse({"detail": str(exc)}, status_code=422)  # the file as a whole; nothing was stored
+
     @app.exception_handler(duckdb.IOException)
     async def _db_unavailable(_: Request, exc: duckdb.IOException) -> JSONResponse:
         # e.g. another process (the pipeline CLI) holds the database file lock
@@ -363,6 +370,23 @@ def _execute_run(store: Store, con: duckdb.DuckDBPyConnection, uid: str, as_of: 
     return _run_payload(con, uid, result), 200
 
 
+def _execute_new_file(store: Store, con: duckdb.DuckDBPyConnection, uid: str, path: Path, created: bool,
+                      as_of: date | None, restore: bool = False) -> tuple[dict[str, Any], int]:
+    """Run the pipeline over the inbox with the file just stored at ``path``. If the run fails, what it landed from
+    that file is taken back, the file leaves the inbox (when this request put it there) and silver/gold are rebuilt
+    without it: a file that cannot be processed never blocks the profile's later writes."""
+    tombstones = read_tombstones(con, uid) if restore else []
+    payload, code = _execute_run(store, con, uid, as_of, (path.name,) if restore else ())
+    if code == 500:
+        file_hash = file_sha256(path.read_bytes())
+        if created:
+            path.unlink(missing_ok=True)
+        if payload["run_id"]:
+            rollback_ingestion(con, uid, payload["run_id"], file_hash, tombstones)
+            _execute_run(store, con, uid, as_of)  # the failed run stays what is reported; the next write rebuilds too
+    return payload, code
+
+
 def _maybe_rebuild(store: Store, con: duckdb.DuckDBPyConnection, uid: str, rebuild: bool) -> dict[str, Any] | None:
     if not rebuild or not _inbox_files(store, uid):
         return None
@@ -373,13 +397,13 @@ def _money(paise: int) -> str:
     return f"{paise // 100}.{paise % 100:02d}"
 
 
-def _write_inbox_csv(store: Store, uid: str, name_prefix: str, rows: list[list[str]]) -> Path:
+def _write_inbox_csv(store: Store, uid: str, name_prefix: str, rows: list[list[str]]) -> tuple[Path, bool]:
     buf = io.StringIO(newline="")
     w = csv.writer(buf)
     w.writerow(ALL_COLUMNS)
     w.writerows(rows)
     data = buf.getvalue().encode("utf-8")
-    return _store_inbox_bytes(store, uid, name_prefix, data)[0]
+    return _store_inbox_bytes(store, uid, name_prefix, data)
 
 
 def _store_inbox_bytes(store: Store, uid: str, prefix: str, data: bytes) -> tuple[Path, bool]:
@@ -561,10 +585,11 @@ def _record_transaction(store: Store, con: duckdb.DuckDBPyConnection, uid: str, 
         "is_emi_converted": "true" if t.is_emi_converted else "", "emi_tenure_months": str(t.emi_tenure_months or ""),
         "category": "", "is_unlinked_refund": "", "mcc_code": t.mcc_code or "",
     }
-    path = _write_inbox_csv(store, uid, "manual", [[row_by_col[c] for c in ALL_COLUMNS]])
-    payload, code = _execute_run(store, con, uid, t.as_of)
-    if code == 500:
-        path.unlink(missing_ok=True)  # never leave a file that fails to land in the inbox
+    _parsed, issues = parse_record(row_by_col)
+    if issues:  # bronze would quarantine it: say so instead of answering 200 without a transaction
+        raise HTTPException(422, "; ".join(i.message for i in issues))
+    path, created = _write_inbox_csv(store, uid, "manual", [[row_by_col[c] for c in ALL_COLUMNS]])
+    payload, code = _execute_new_file(store, con, uid, path, created, t.as_of)
     payload["txn_ref"] = txn_ref
     tx = _rows(con, "SELECT * FROM silver_transactions WHERE user_id = ? AND card_id = ? AND source_txn_ref = ?",
                [uid, t.card_id, txn_ref])
@@ -975,10 +1000,7 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 (flat route table)
         data = file.file.read(MAX_UPLOAD_BYTES + 1)
         if len(data) > MAX_UPLOAD_BYTES:
             raise HTTPException(413, f"file larger than {MAX_UPLOAD_BYTES} bytes")
-        try:
-            _read_csv(data, file.filename or "upload.csv")  # header / encoding check before anything is stored
-        except BronzeFileError as exc:
-            raise HTTPException(422, str(exc)) from exc
+        _read_csv(data, file.filename or "upload.csv")  # whole-file checks before anything is stored (422)
         return _ingest_sync(store, user_id, data, as_of, file.filename or "upload.csv", restore_deleted)
 
     def _ingest_sync(store: Store, user_id: str, data: bytes, as_of: date | None, name: str,
@@ -990,9 +1012,7 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 (flat route table)
             if problems:  # nothing is stored: fix the rows (or the purchase they name) and upload again
                 raise HTTPException(422, problems)
             path, created = _store_inbox_bytes(store, user_id, "upload", data)
-            payload, code = _execute_run(store, con, user_id, as_of, (path.name,) if restore else ())
-            if code == 500 and created:
-                path.unlink(missing_ok=True)
+            payload, code = _execute_new_file(store, con, user_id, path, created, as_of, restore)
             return JSONResponse(_json(payload), status_code=code)
 
     @app.post("/users/{user_id}/pipeline/run")
@@ -1010,6 +1030,16 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 (flat route table)
             if run is None:
                 raise HTTPException(404, "no pipeline run yet")
             return _run_payload(con, user_id)
+
+    @app.get("/users/{user_id}/quarantine")
+    def quarantine(store: StoreDep, user_id: UserPath, reason_code: str | None = None, limit: Limit = 500,
+                   offset: Offset = 0) -> dict[str, Any]:
+        """Rows bronze refused, latest file first, in file order: the raw fields as uploaded (``raw_record``, a JSON
+        array), ``reason_code`` and every problem found (``reason_detail``). Read only. DELETED_BY_USER rows are
+        ones the user deleted before, not bad data."""
+        with store.session() as con:
+            return _filtered_read(con, user_id, "bronze_quarantine", "ingested_at DESC, file_hash, source_row_number",
+                                  {"reason_code": reason_code}, limit, offset)
 
     # -- payments / clearing --
     @app.post("/users/{user_id}/cards/{card_id}/payments")

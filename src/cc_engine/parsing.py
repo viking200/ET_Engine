@@ -22,7 +22,8 @@ _WS_RE = re.compile(r"\s+")
 _TRUE = {"TRUE", "T", "Y", "YES", "1"}
 _FALSE = {"FALSE", "F", "N", "NO", "0", ""}
 INT32_MAX = 2**31 - 1
-INT64_MAX = 2**63 - 1
+MAX_AMOUNT_PAISE = 10**12  # 1,000 crore rupees per row: far above any real one, and sums stay well inside INT64
+MIN_DATE, MAX_DATE = date(1970, 1, 1), date(2099, 12, 31)  # cycle arithmetic on accepted dates cannot overflow
 
 
 class ParseError(ValueError):
@@ -43,6 +44,22 @@ def normalize_text(value: str | None) -> str:
     return _WS_RE.sub(" ", clean(value)).upper()
 
 
+def check_text(value: str | None, field: str = "text") -> None:
+    """Refuse a NUL byte (never part of a real value; it truncates or breaks text in other tools)."""
+    if value is not None and "\x00" in value:
+        raise ParseError("BAD_TEXT", f"{field} contains a NUL byte")
+
+
+def _bounded_int(digits: str, limit: int) -> int | None:
+    """int(digits), or None when it is above ``limit``. The length is checked first: int() is slow on very long
+    digit strings and refuses the longest with a plain ValueError. Leading zeros do not count."""
+    digits = digits.lstrip("0") or "0"
+    if len(digits) > len(str(limit)):
+        return None
+    n = int(digits)
+    return n if n <= limit else None
+
+
 def parse_amount_paise(value: str | None, field: str = "amount") -> int:
     """'1,299.50' -> 129950. Positive magnitude only, at most 2 decimals, never via float."""
     s = clean(value)
@@ -58,11 +75,12 @@ def parse_amount_paise(value: str | None, field: str = "amount") -> int:
     if not m:
         raise ParseError("BAD_AMOUNT", f"{field} {value!r} is not a positive amount with at most 2 decimals")
     rupees, frac = m.group(1), (m.group(2) or "").ljust(2, "0")
-    paise = int(rupees) * 100 + int(frac)
+    whole = _bounded_int(rupees, MAX_AMOUNT_PAISE // 100)
+    paise = None if whole is None else whole * 100 + int(frac)
+    if paise is None or paise > MAX_AMOUNT_PAISE:
+        raise ParseError("BAD_AMOUNT", f"{field} is above the limit of {MAX_AMOUNT_PAISE} paise per transaction")
     if paise <= 0:
         raise ParseError("BAD_AMOUNT", f"{field} {value!r} must be greater than zero")
-    if paise > INT64_MAX:
-        raise ParseError("BAD_AMOUNT", f"{field} {value!r} overflows INT64 paise")
     return paise
 
 
@@ -78,7 +96,8 @@ def parse_signed_amount_paise(value: str | None, field: str = "amount") -> int:
 
 
 def parse_date(value: str | None, field: str = "date") -> date:
-    """ISO 'YYYY-MM-DD', or day-first 'DD-MM-YYYY' / 'DD/MM/YYYY'. Month-first is never guessed."""
+    """ISO 'YYYY-MM-DD', or day-first 'DD-MM-YYYY' / 'DD/MM/YYYY'. Month-first is never guessed.
+    Only MIN_DATE..MAX_DATE is accepted."""
     s = clean(value)
     m = _ISO_DATE_RE.match(s)
     if m:
@@ -89,9 +108,12 @@ def parse_date(value: str | None, field: str = "date") -> date:
             raise ParseError("BAD_DATE", f"{field} {value!r} is not YYYY-MM-DD, DD-MM-YYYY or DD/MM/YYYY")
         d, mo, y = (int(g) for g in m.groups())
     try:
-        return date(y, mo, d)
+        parsed = date(y, mo, d)
     except ValueError as exc:
         raise ParseError("BAD_DATE", f"{field} {value!r} is not a real calendar date") from exc
+    if not MIN_DATE <= parsed <= MAX_DATE:
+        raise ParseError("BAD_DATE", f"{field} {value!r} is outside {MIN_DATE}..{MAX_DATE}")
+    return parsed
 
 
 def parse_optional_date(value: str | None, field: str = "date") -> date | None:
@@ -112,9 +134,12 @@ def parse_optional_positive_int(value: str | None, field: str = "value") -> int 
     s = clean(value)
     if s == "":
         return None
-    if not _INT_RE.match(s) or not 0 < int(s) <= INT32_MAX:
+    n = _bounded_int(s, INT32_MAX) if _INT_RE.match(s) else 0
+    if n is None:
+        raise ParseError("BAD_EMI", f"{field} is above {INT32_MAX}")
+    if n <= 0:
         raise ParseError("BAD_EMI", f"{field} {value!r} is not a positive whole number")
-    return int(s)
+    return n
 
 
 def parse_optional_mcc(value: str | None) -> str | None:
