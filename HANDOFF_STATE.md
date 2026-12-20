@@ -2,9 +2,22 @@
 
 ## Status
 **Phase 1, Phase 2, Stage 3A and Stage 3B complete and passing (2026-12-16).**
-**DE hardening in progress: PR B and PR C are merged to `main` (`187dfd2`, 2026-12-20). Next: PR D.**
-Baseline on `main`: **501 pytest**, **595/595 vitest**, `npm --prefix web run build` green.
+**DE hardening in progress: PR B, PR C and PR D are merged to `main` (`c427395`, 2026-12-20). Next: benchmark harness.**
+Baseline on `main`: **509 pytest** (501 + 8 from PR D), **595/595 vitest**, `npm --prefix web run build` green.
 Sections below headed "uncommitted" were written before their commit; all of that work is now on `main`.
+
+## DE hardening — PR D: deterministic wipe-and-replay tests (merged, `feat/wipe-and-replay`)
+Tests only: new `tests/test_wipe_and_replay.py` (8 tests); no `src/`, schema or API change. No determinism bug found.
+Targeted suite (with `test_pipeline_idempotency.py`, `test_delete_transaction.py`, `test_silver.py`): **40/40 passed**.
+- Repeated full Silver/Gold wipes, replayed from Bronze alone or with the inbox, give identical rows, `txn_id`s,
+  `row_hash`es, statuses and counts (only `run_id` and timestamps differ).
+- Same result after a wipe cut off between tiers, and with Bronze stored in reverse order on 1 and 4 threads.
+- Tombstones survive: deleted rows stay out after a replay, an overlapping export, and a re-landing of the original
+  files after Bronze itself was wiped.
+- `ctl_file_ingest` is unchanged by a replay; known files are still skipped and overlaps still counted.
+- Wiping and replaying one user leaves every row of another user unchanged, in all per-user tables.
+- `BRONZE_QUARANTINE` is left out of the comparison: by design it covers only what that run landed. So a run whose only
+  problem is quarantined rows is WARN, and the next run or replay is SUCCESS (the rows stay in `bronze_quarantine`).
 
 ## DE hardening — PR C: Bronze ingress & quarantine (merged, `feat/bronze-ingress-quarantine`)
 Files: `parsing.py`, `bronze.py`, `api.py`, `tests/test_bronze.py`, new `tests/test_bronze_ingress.py`. No schema change;
@@ -588,7 +601,8 @@ All routes are under `/users/{user_id}` (404 for unknown user):
 - `web/` has no PWA artefacts.
 
 ## Next task
-**PR D: deterministic wipe-and-replay tests** (wipe, replay the same inputs, get the same Silver/Gold). Not started.
+**Benchmark harness, 100k to 1M rows**, on a new branch. Not started. Note: files over 1,000 rows are refused unless
+`CARDLEDGER_MAX_UPLOAD_ROWS` is raised, and Bronze still inserts row by row.
 
 Still open from Stage 3A: user review of the Stage 3A cleanup (Phase 1 shell/rules + Phase 3 Transactions page, delete + time-aware EMI,
 Phase 4 Overview + settlement/credit) on desktop incl. a 375 px re-check of the credit notes; decide whether the open cycle should show a payment badge; decide whether rejected rows (System Health) should get a delete action. 3B still needs the user's explicit
