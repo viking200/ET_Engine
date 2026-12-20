@@ -45,7 +45,7 @@ from datetime import date, timedelta
 
 import duckdb
 
-from .control import require_run
+from .control import insert_rows, require_run
 from .models import rule_rank
 from .settlement import AVAILABLE_CREDIT_SQL, PAYMENT_STATUS_SQL, payment_status  # noqa: F401 (re-export)
 from .silver import statement_quarter
@@ -340,13 +340,11 @@ def build_gold(con: duckdb.DuckDBPyConnection, user_id: str, run_id: str) -> Gol
         for table in ("gold_reward_ledger", "gold_cap_usage", "gold_cycle_summary"):
             con.execute(f"DELETE FROM {table} WHERE user_id = ?", [user_id])
         if ledger:
-            con.executemany(f"INSERT INTO gold_reward_ledger ({', '.join(_LEDGER_COLUMNS)}) VALUES "
-                            f"({', '.join('?' * len(_LEDGER_COLUMNS))})", ledger)
+            insert_rows(con, f"gold_reward_ledger ({', '.join(_LEDGER_COLUMNS)})", ledger)
         if usage:
-            con.executemany(
-                "INSERT INTO gold_cap_usage (user_id, card_id, cap_group, cap_window_type, cap_window_key,"
-                " cap_amount_paise, accrued_paise, clawed_back_paise, used_paise, remaining_paise, run_id)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            insert_rows(
+                con, "gold_cap_usage (user_id, card_id, cap_group, cap_window_type, cap_window_key,"
+                " cap_amount_paise, accrued_paise, clawed_back_paise, used_paise, remaining_paise, run_id)",
                 [[user_id, c, g, wt, k, cap, acc, claw, used, cap - used, run_id]
                  for c, g, wt, k, cap, acc, claw, used in usage])
         # The statement uses the same as-of ledger as silver_cycle_status, so row figures reconcile with it

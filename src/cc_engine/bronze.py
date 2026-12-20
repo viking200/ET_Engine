@@ -53,7 +53,7 @@ from pathlib import Path
 import duckdb
 
 from . import parsing as p
-from .control import require_run, utc_now
+from .control import insert_rows, require_run, utc_now
 
 REQUIRED_COLUMNS = ("card_id", "txn_date", "amount", "txn_type")
 OPTIONAL_COLUMNS = ("posted_date", "merchant", "description", "txn_ref", "ref_txn_id",
@@ -61,7 +61,7 @@ OPTIONAL_COLUMNS = ("posted_date", "merchant", "description", "txn_ref", "ref_tx
 MAX_CATEGORY_LEN = 120  # same bound as cfg match keys (models.MatchKey)
 ALL_COLUMNS = REQUIRED_COLUMNS + OPTIONAL_COLUMNS
 MAX_ROWS_ENV = "CARDLEDGER_MAX_UPLOAD_ROWS"
-DEFAULT_MAX_ROWS = 1000  # rows are inserted one by one, so a big file blocks the store; raise once inserts are bulk
+DEFAULT_MAX_ROWS = 1000  # the API holds the store lock for the whole import and rebuild, so a big file blocks it
 DELETED_BY_USER = "DELETED_BY_USER"  # quarantine reason for a tombstoned row met again (not a data problem)
 
 # CSV column -> bronze_transactions column
@@ -264,10 +264,9 @@ def _read_csv(data: bytes, source: str) -> tuple[list[str], list[list[str]]]:
 
 
 # --- ingestion ---------------------------------------------------------------------------------
-_BRONZE_INSERT = (
-    "INSERT INTO bronze_transactions (user_id, file_hash, source_file, source_row_number, "
-    + ", ".join(RAW_COLUMNS[c] for c in ALL_COLUMNS)
-    + ", row_hash, run_id, ingested_at) VALUES (" + ", ".join("?" * (len(ALL_COLUMNS) + 7)) + ")"
+_BRONZE_TARGET = (
+    "bronze_transactions (user_id, file_hash, source_file, source_row_number, "
+    + ", ".join(RAW_COLUMNS[c] for c in ALL_COLUMNS) + ", row_hash, run_id, ingested_at)"
 )
 
 
@@ -346,12 +345,12 @@ def ingest_file(con: duckdb.DuckDBPyConnection, user_id: str, path: str | Path, 
             con.execute("DELETE FROM ctl_deleted_transactions WHERE user_id = ? AND list_contains(?, row_hash)",
                         [user_id, revived])
         if loaded:
-            con.executemany(_BRONZE_INSERT, [[user_id, fhash, source, row_no, *raw, row_hash, run_id, now]
-                                             for row_no, raw, row_hash in loaded])
+            insert_rows(con, _BRONZE_TARGET, [[user_id, fhash, source, row_no, *raw, row_hash, run_id, now]
+                                              for row_no, raw, row_hash in loaded])
         if quarantined:
-            con.executemany(
-                "INSERT INTO bronze_quarantine (user_id, file_hash, source_file, source_row_number, raw_record,"
-                " reason_code, reason_detail, run_id, ingested_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            insert_rows(
+                con, "bronze_quarantine (user_id, file_hash, source_file, source_row_number, raw_record,"
+                " reason_code, reason_detail, run_id, ingested_at)",
                 [[user_id, fhash, source, *q, run_id, now] for q in quarantined])
         _record_ingestion(con, user_id, run_id, result, started)
         con.commit()
@@ -389,9 +388,7 @@ def rollback_ingestion(con: duckdb.DuckDBPyConnection, user_id: str, run_id: str
         for table in ("bronze_transactions", "bronze_quarantine", "bronze_ingestion_runs"):
             con.execute(f"DELETE FROM {table} WHERE user_id = ? AND run_id = ? AND file_hash = ?", key)
         if tombstones:
-            marks = ", ".join("?" * len(next(iter(tombstones))))
-            con.executemany(f"INSERT INTO ctl_deleted_transactions VALUES ({marks}) ON CONFLICT DO NOTHING",
-                            [list(t) for t in tombstones])
+            insert_rows(con, "ctl_deleted_transactions", list(tombstones), "ON CONFLICT DO NOTHING")
         con.commit()
     except Exception:
         con.rollback()
@@ -432,7 +429,7 @@ def restore_landed_rows(con: duckdb.DuckDBPyConnection, user_id: str, row_hash: 
     try:
         con.execute("DELETE FROM ctl_deleted_transactions WHERE user_id = ? AND row_hash = ?", [user_id, row_hash])
         if rows:
-            con.executemany(f"INSERT INTO bronze_transactions VALUES ({', '.join('?' * len(rows[0]))})", rows)
+            insert_rows(con, "bronze_transactions", rows)
         con.commit()
     except Exception:
         con.rollback()

@@ -40,7 +40,7 @@ from fractions import Fraction
 import duckdb
 
 from .bronze import ALL_COLUMNS, RAW_COLUMNS, ParsedRow, parse_record
-from .control import require_run
+from .control import insert_rows, require_run
 from .settlement import CycleTotals, PaymentEvent, cycle_status, settle
 
 OTHER_CATEGORY = "OTHER"
@@ -352,23 +352,22 @@ def build_silver(con: duckdb.DuckDBPyConnection, user_id: str, run_id: str,
     try:
         con.execute("DELETE FROM silver_billing_cycles WHERE user_id = ?", [user_id])
         if cycle_rows:
-            con.executemany("INSERT INTO silver_billing_cycles VALUES (?, ?, ?, ?, ?, ?)", cycle_rows)
+            insert_rows(con, "silver_billing_cycles", cycle_rows)
         if txn_rows:
-            con.executemany(
-                "INSERT INTO silver_transactions (user_id, txn_id, row_hash, card_id, txn_date, posted_date,"
+            insert_rows(
+                con, "silver_transactions (user_id, txn_id, row_hash, card_id, txn_date, posted_date,"
                 " billing_cycle, merchant_raw, merchant_key, category, mcc_code, merchant_map_id, txn_type,"
                 " amount_paise, source_txn_ref, ref_txn_id, is_unlinked_refund, is_emi_converted, emi_tenure_months,"
-                " is_settled, source_file, run_id, txn_mcc_code) VALUES (" + ", ".join("?" * 23) + ")", txn_rows)
+                " is_settled, source_file, run_id, txn_mcc_code)", txn_rows)
         if emi_rows:
-            con.executemany(
-                "INSERT INTO silver_emi_schedules (user_id, emi_id, txn_id, card_id, installment_no, tenure_months,"
+            insert_rows(
+                con, "silver_emi_schedules (user_id, emi_id, txn_id, card_id, installment_no, tenure_months,"
                 " billing_cycle, principal_paise, processing_fee_paise, monthly_installment_paise,"
                 " principal_component_paise, interest_component_paise, fee_component_paise,"
-                " remaining_principal_paise, posts_on, is_posted, run_id) VALUES (" + ", ".join("?" * 17) + ")",
-                emi_rows)
+                " remaining_principal_paise, posts_on, is_posted, run_id)", emi_rows)
             write_emi_plans(con, user_id, run_id, as_of)
         if rejects:
-            con.executemany("INSERT INTO silver_rejects VALUES (?, ?, ?, ?, ?, ?, ?)", rejects)
+            insert_rows(con, "silver_rejects", rejects)
         _write_cycle_status(con, user_id, run_id, as_of)
         con.commit()
     except Exception:
@@ -538,9 +537,8 @@ def _write_cycle_status(con: duckdb.DuckDBPyConnection, user_id: str, run_id: st
                      s.payments_applied_paise, s.credit_applied_paise, s.net_due_paise, run_id])
     con.execute("DELETE FROM silver_cycle_status WHERE user_id = ?", [user_id])
     if rows:
-        con.executemany(
-            "INSERT INTO silver_cycle_status (user_id, card_id, billing_cycle, as_of_date, status,"
+        insert_rows(
+            con, "silver_cycle_status (user_id, card_id, billing_cycle, as_of_date, status,"
             " statement_due_paise, paid_applied_paise, outstanding_paise, billed_paise, refunds_paise,"
-            " payments_applied_paise, credit_applied_paise, net_due_paise, run_id)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
+            " payments_applied_paise, credit_applied_paise, net_due_paise, run_id)", rows)
     con.execute(_SETTLED_SQL, {"user_id": user_id, "as_of": as_of})
