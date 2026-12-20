@@ -27,8 +27,12 @@ Guarantees
     number of that exact tuple within its file. Overlapping exports therefore produce identical hashes
     (silver keeps one), while two genuinely identical purchases in one file stay two rows.
   * Structurally malformed rows go to bronze_quarantine with a reason code and are counted; they never
-    enter bronze_transactions. Referential checks (does the card exist?) belong to silver, so that a later
+    enter bronze_transactions (NUL bytes: BAD_TEXT; dates and amounts outside the parser's limits: BAD_DATE /
+    BAD_AMOUNT). A file that is not readable CSV, or has more than ``max_upload_rows()`` data rows, is refused as a
+    whole (BronzeFileError, nothing written). Referential checks (does the card exist?) belong to silver, so that a later
     config change can re-admit rows without re-ingesting.
+  * Undo: when the run that landed a file fails later on, ``rollback_ingestion`` takes back everything that run
+    landed from it, so the file can be uploaded again and cannot break later runs.
 
 No card-, merchant- or category-specific logic lives here.
 """
@@ -39,6 +43,7 @@ import csv
 import hashlib
 import io
 import json
+import os
 from collections import Counter
 from collections.abc import Collection
 from dataclasses import dataclass
@@ -55,6 +60,8 @@ OPTIONAL_COLUMNS = ("posted_date", "merchant", "description", "txn_ref", "ref_tx
                     "is_emi_converted", "emi_tenure_months", "category", "is_unlinked_refund", "mcc_code")
 MAX_CATEGORY_LEN = 120  # same bound as cfg match keys (models.MatchKey)
 ALL_COLUMNS = REQUIRED_COLUMNS + OPTIONAL_COLUMNS
+MAX_ROWS_ENV = "CARDLEDGER_MAX_UPLOAD_ROWS"
+DEFAULT_MAX_ROWS = 1000  # rows are inserted one by one, so a big file blocks the store; raise once inserts are bulk
 DELETED_BY_USER = "DELETED_BY_USER"  # quarantine reason for a tombstoned row met again (not a data problem)
 
 # CSV column -> bronze_transactions column
@@ -145,6 +152,8 @@ def parse_record(rec: dict[str, str | None]) -> tuple[ParsedRow | None, list[Row
             issues.append(RowIssue(exc.code, str(exc)))
             return None
 
+    for col, value in rec.items():
+        attempt(p.check_text, value, col)
     for col in REQUIRED_COLUMNS:
         if p.clean(rec.get(col)) == "":
             issues.append(RowIssue("MISSING_REQUIRED", f"required field {col!r} is blank"))
@@ -213,12 +222,29 @@ def file_sha256(data: bytes) -> str:
 
 
 # --- file reading ------------------------------------------------------------------------------
+def max_upload_rows() -> int:
+    """Most data rows accepted in one file: $CARDLEDGER_MAX_UPLOAD_ROWS, else DEFAULT_MAX_ROWS (also when the
+    variable is not a positive whole number, so a typo never removes the cap)."""
+    try:
+        return p.parse_optional_positive_int(os.environ.get(MAX_ROWS_ENV), MAX_ROWS_ENV) or DEFAULT_MAX_ROWS
+    except p.ParseError:
+        return DEFAULT_MAX_ROWS
+
+
 def _read_csv(data: bytes, source: str) -> tuple[list[str], list[list[str]]]:
     try:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
         raise BronzeFileError(f"{source}: not valid UTF-8 ({exc})") from exc
-    rows = [r for r in csv.reader(io.StringIO(text, newline="")) if any(f.strip() for f in r)]
+    limit, rows = max_upload_rows(), []
+    try:
+        for r in csv.reader(io.StringIO(text, newline="")):
+            if any(f.strip() for f in r):
+                rows.append(r)
+                if len(rows) > limit + 1:  # + the header; stop reading here
+                    raise BronzeFileError(f"{source}: more than {limit} rows; split it into smaller files")
+    except csv.Error as exc:
+        raise BronzeFileError(f"{source}: not a readable CSV file ({exc})") from exc
     if not rows:
         raise BronzeFileError(f"{source}: empty file (a header row is required)")
     header = [h.strip().lower() for h in rows[0]]
@@ -260,6 +286,9 @@ def ingest_file(con: duckdb.DuckDBPyConnection, user_id: str, path: str | Path, 
 
     already = con.execute("SELECT 1 FROM ctl_file_ingest WHERE user_id = ? AND file_hash = ?",
                           [user_id, fhash]).fetchone() is not None
+    if already and _is_rollback_leftover(con, user_id, fhash):
+        con.execute("DELETE FROM ctl_file_ingest WHERE user_id = ? AND file_hash = ?", [user_id, fhash])
+        already = False
     skipped = IngestResult(ingestion_id, fhash, source, "SKIPPED_DUPLICATE_FILE", 0, 0, 0, 0)
     if already and not revive:
         _record_ingestion(con, user_id, run_id, skipped, started)
@@ -330,6 +359,46 @@ def ingest_file(con: duckdb.DuckDBPyConnection, user_id: str, path: str | Path, 
         con.rollback()
         raise
     return result
+
+
+def _is_rollback_leftover(con: duckdb.DuckDBPyConnection, user_id: str, file_hash: str) -> bool:
+    """A ctl_file_ingest row whose file is not landed: ``rollback_ingestion`` was cut off between its two
+    transactions. Every landed file has a LOADED row in bronze_ingestion_runs, even if all its rows were bad."""
+    return not any(con.execute(f"SELECT 1 FROM {table} WHERE user_id = ? AND file_hash = ? {extra} LIMIT 1",
+                               [user_id, file_hash]).fetchone()
+                   for table, extra in (("bronze_ingestion_runs", "AND status = 'LOADED'"),
+                                        ("bronze_transactions", ""), ("bronze_quarantine", "")))
+
+
+def read_tombstones(con: duckdb.DuckDBPyConnection, user_id: str) -> list[tuple]:
+    """The user's ctl_deleted_transactions rows, to hand to ``rollback_ingestion`` should the run fail."""
+    return con.execute("SELECT * FROM ctl_deleted_transactions WHERE user_id = ?", [user_id]).fetchall()
+
+
+def rollback_ingestion(con: duckdb.DuckDBPyConnection, user_id: str, run_id: str, file_hash: str,
+                       tombstones: Collection[tuple] = ()) -> None:
+    """Take back what ``run_id`` landed from one file (its run failed after bronze had committed).
+
+    Only rows written by that run for that file go: bronze_transactions, bronze_quarantine, bronze_ingestion_runs
+    and, when this run was the first to land the file, its ctl_file_ingest row. Other files and earlier landings
+    of the same file are untouched. ``tombstones`` (``read_tombstones`` before the run): those a ``revive`` lifted
+    are put back, so rows the user had deleted stay deleted and can still be restored later."""
+    key = [user_id, run_id, file_hash]
+    con.begin()
+    try:
+        for table in ("bronze_transactions", "bronze_quarantine", "bronze_ingestion_runs"):
+            con.execute(f"DELETE FROM {table} WHERE user_id = ? AND run_id = ? AND file_hash = ?", key)
+        if tombstones:
+            marks = ", ".join("?" * len(next(iter(tombstones))))
+            con.executemany(f"INSERT INTO ctl_deleted_transactions VALUES ({marks}) ON CONFLICT DO NOTHING",
+                            [list(t) for t in tombstones])
+        con.commit()
+    except Exception:
+        con.rollback()
+        raise
+    # Its own transaction: DuckDB checks the foreign key against committed children. If this one never happens,
+    # the next ingest of the file recognises the leftover (_is_rollback_leftover).
+    con.execute("DELETE FROM ctl_file_ingest WHERE user_id = ? AND first_run_id = ? AND file_hash = ?", key)
 
 
 def remove_landed_rows(con: duckdb.DuckDBPyConnection, user_id: str, row_hash: str,

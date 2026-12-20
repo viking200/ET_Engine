@@ -27,13 +27,15 @@ def _count(con, table, user=TEST_USER):
 @pytest.mark.parametrize("raw, paise", [
     ("1299", 129900), ("1,299.00", 129900), ("12,34,567.89", 123456789), ("1,234,567.8", 123456780),
     ("₹ 49.5", 4950), ("INR 0.01", 1), ("Rs. 10", 1000), (" 7.05 ", 705),
+    ("10000000000.00", 10**12), ("0" * 5000 + "7", 700),  # the limit itself; leading zeros are not length
 ])
 def test_amount_parser_exact_integer_paise(raw, paise):
     got = p.parse_amount_paise(raw)
     assert got == paise and type(got) is int
 
 
-@pytest.mark.parametrize("raw", ["", "abc", "-100", "0", "0.00", "1.005", "12,34", "1,23,4567", "1e3", "1.2.3"])
+@pytest.mark.parametrize("raw", ["", "abc", "-100", "0", "0.00", "1.005", "12,34", "1,23,4567", "1e3", "1.2.3",
+                                 "10000000000.01", "10000000001", "99999999999999999999", "9" * 5000])
 def test_amount_parser_rejects(raw):
     with pytest.raises(p.ParseError) as exc:
         p.parse_amount_paise(raw)
@@ -41,15 +43,34 @@ def test_amount_parser_rejects(raw):
 
 
 @pytest.mark.parametrize("raw, iso", [("2024-02-29", "2024-02-29"), ("29-02-2024", "2024-02-29"),
-                                      ("29/02/2024", "2024-02-29")])
+                                      ("29/02/2024", "2024-02-29"), ("1970-01-01", "1970-01-01"),
+                                      ("31/12/2099", "2099-12-31")])
 def test_date_parser(raw, iso):
     assert p.parse_date(raw).isoformat() == iso
 
 
-@pytest.mark.parametrize("raw", ["2023-02-29", "31/04/2026", "2026/03/05", "03-05-26", "March 5"])
+@pytest.mark.parametrize("raw", ["2023-02-29", "31/04/2026", "2026/03/05", "03-05-26", "March 5",
+                                 "0001-01-01", "1969-12-31", "01/01/2100", "9999-12-31"])
 def test_date_parser_rejects(raw):
-    with pytest.raises(p.ParseError):
+    with pytest.raises(p.ParseError) as exc:
         p.parse_date(raw)
+    assert exc.value.code == "BAD_DATE"
+
+
+def test_tenure_parser_bounds():
+    assert p.parse_optional_positive_int("0012") == 12 and p.parse_optional_positive_int("2147483647") == p.INT32_MAX
+    for raw in ("0", "-3", "2147483648", "9" * 5000):
+        with pytest.raises(p.ParseError) as exc:
+            p.parse_optional_positive_int(raw)
+        assert exc.value.code == "BAD_EMI"
+
+
+def test_text_check_refuses_nul_only():
+    for ok in (None, "", "Café ₹ \t x"):
+        p.check_text(ok)
+    with pytest.raises(p.ParseError) as exc:
+        p.check_text("a\x00b", "merchant")
+    assert exc.value.code == "BAD_TEXT" and "merchant" in str(exc.value)
 
 
 # --- landing ------------------------------------------------------------------------------------
