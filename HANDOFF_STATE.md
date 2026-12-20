@@ -2,6 +2,29 @@
 
 ## Status
 **Phase 1, Phase 2, Stage 3A and Stage 3B complete and passing (2026-12-16).**
+**DE hardening in progress: PR B and PR C are merged to `main` (`187dfd2`, 2026-12-20). Next: PR D.**
+Baseline on `main`: **501 pytest**, **595/595 vitest**, `npm --prefix web run build` green.
+Sections below headed "uncommitted" were written before their commit; all of that work is now on `main`.
+
+## DE hardening — PR C: Bronze ingress & quarantine (merged, `feat/bronze-ingress-quarantine`)
+Files: `parsing.py`, `bronze.py`, `api.py`, `tests/test_bronze.py`, new `tests/test_bronze_ingress.py`. No schema change;
+`row_hash` unchanged.
+- Parser limits (shared by Bronze and Silver), each quarantining the row: `BAD_DATE` outside 1970-01-01..2099-12-31;
+  `BAD_AMOUNT` above 10^12 paise, with the digit length checked before `int()` (EMI tenures get the same length check,
+  `BAD_EMI`); `BAD_TEXT` on NUL bytes. A row landed earlier that breaks a limit becomes a Silver `PARSE_ERROR` reject.
+- File-level problems raise `BronzeFileError` -> HTTP 422 with nothing stored: malformed CSV (`csv.Error`), or more rows
+  than `CARDLEDGER_MAX_UPLOAD_ROWS` (default 1000; an invalid value falls back to it). The cap also applies to new files
+  ingested by the CLI.
+- A failed upload or manual entry is rolled back (`bronze.rollback_ingestion`): only the rows that run landed from that
+  file, its inbox CSV and its `ctl_file_ingest` row go; lifted tombstones return; Silver/Gold are rebuilt without it.
+  It takes two transactions (DuckDB FK limitation); an interrupted rollback is healed when that file is next ingested.
+- Manual entries outside the limits get 422. New read-only, user-scoped `GET /users/{id}/quarantine` (`reason_code`,
+  `limit`, `offset`; 404 for an unknown user).
+
+## DE hardening — PR B: CI gate (merged, `chore/ci-gate`)
+- DuckDB pinned `>=2.0.1,<2.1.0` in `pyproject.toml`.
+- `.github/workflows/ci.yml` runs on pull requests and pushes to `main`: pytest (Python 3.11 and 3.13, two shards) and
+  web (vitest + build). The aggregate job `ci` is a required status check on `main`.
 
 ## Transaction history: MCC badge, correlation IDs, View Details (2026-12-18, uncommitted)
 - Scope: `Transactions -> Transaction history` only (Rewards, Setup, DQ and the backend are untouched). New pure module `web/src/txnDetail.ts` + `txnDetail.test.ts`; wiring in `pages/transactions.ts`; CSS in `style.css`; `api.rewardLedger` gained an optional `offset` so the ledger can be paged.
@@ -565,6 +588,8 @@ All routes are under `/users/{user_id}` (404 for unknown user):
 - `web/` has no PWA artefacts.
 
 ## Next task
-User review of the Stage 3A cleanup (Phase 1 shell/rules + Phase 3 Transactions page, delete + time-aware EMI,
+**PR D: deterministic wipe-and-replay tests** (wipe, replay the same inputs, get the same Silver/Gold). Not started.
+
+Still open from Stage 3A: user review of the Stage 3A cleanup (Phase 1 shell/rules + Phase 3 Transactions page, delete + time-aware EMI,
 Phase 4 Overview + settlement/credit) on desktop incl. a 375 px re-check of the credit notes; decide whether the open cycle should show a payment badge; decide whether rejected rows (System Health) should get a delete action. 3B still needs the user's explicit
 go-ahead.
