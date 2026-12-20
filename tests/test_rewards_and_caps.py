@@ -4,12 +4,13 @@ and the cycle summary (all 4 fixture cards). Every expected number is hand-compu
 
 from __future__ import annotations
 
+import random
 from datetime import date, timedelta
 
 import pytest
 
 from cc_engine.gold import (
-    Rule, build_gold, cap_status, order_rules, raw_reward_paise, reward_units, select_rule, window_key,
+    CapBook, Rule, build_gold, cap_status, order_rules, raw_reward_paise, reward_units, select_rule, window_key,
 )
 from cc_engine.config_loader import read_config, save_config
 from cc_engine.models import CardSpec, RewardRuleSpec, UserConfig
@@ -255,6 +256,39 @@ def test_rolling_90_day_cap_window_slides(db, tmp_path):
     usage = _usage(db, "AURORA_SHOP_R90")
     assert len(usage) == 5 and all(used <= 10_000 for _, _, used, _ in usage.values())
     assert usage["2026-01-02..2026-04-01"] == (10000, 0, 10000, 0)
+
+
+@pytest.mark.parametrize("window", ["CYCLE", "MONTH", "BILLING_QUARTER", "QUARTER", "YEAR", "ROLLING_90D"])
+def test_cap_book_totals_equal_a_rescan_of_every_purchase(window):
+    """The running totals against the definition: add up each purchase (or unlinked clawback) inside the window."""
+    rnd, caps, cap = random.Random(window), CapBook(), 5_000
+    rule = Rule("R", "C", "DEFAULT", None, 100, 100, False, 0, True, cap, window, "G")
+    bought, unlinked, slots = [], [], []  # [window key, date, accrued, net] per purchase / unlinked clawback
+
+    def total(rows, key, d, col=3):
+        return sum(r[col] for r in rows if (d - timedelta(days=89) <= r[1] <= d if window == "ROLLING_90D" else r[0] == key))
+
+    for d in sorted(D("2025-01-01") + timedelta(days=rnd.randrange(500)) for _ in range(600)):  # with same-day ties
+        key = window_key(window, d, f"{d:%Y-%m}", 1)
+        if bought and rnd.random() < 0.3:  # refund of any earlier purchase, whatever window it was in
+            i = rnd.randrange(len(bought))
+            claw = rnd.randint(0, bought[i][3])
+            bought[i][3] -= claw
+            slots[i].net -= claw
+        room = max(total(bought, key, d) - total(unlinked, key, d), 0)
+        assert caps.unlinked_room("C", rule, key, d) == room
+        if room and rnd.random() < 0.2:
+            claw = rnd.randint(1, room)
+            caps.take_unlinked("C", rule, key, d, claw)
+            unlinked.append([key, d, claw, claw])
+        headroom = caps.headroom("C", rule, key, d)
+        assert headroom == max(cap - total(bought, key, d), 0)
+        granted = min(rnd.randrange(1_500), headroom)
+        slots.append(caps.consume("C", rule, key, d, granted))
+        bought.append([key, d, granted, granted])
+    assert caps.usage_rows() == [
+        ("C", "G", window, key, cap, total(bought, key, d, 2), total(bought, key, d, 2) - total(bought, key, d),
+         total(bought, key, d)) for key, d in sorted({r[0]: r[1] for r in bought}.items())]
 
 
 # --- NOVA_CASHBACK ----------------------------------------------------------------------------------
