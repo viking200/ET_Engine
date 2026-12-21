@@ -13,9 +13,11 @@ import "./style.css";
 import { ApiError, api, describeError, isPublicDemo } from "./api";
 import { renderDq } from "./pages/dq";
 import { renderOverview } from "./pages/overview";
+import { renderQuarantine } from "./pages/quarantine";
 import { renderRewards } from "./pages/rewards";
 import { renderSetup } from "./pages/setup";
 import { renderTransactions } from "./pages/transactions";
+import { QUARANTINE_ROUTE } from "./quarantineView";
 import { type Ctx, theme, users } from "./state";
 import type { DqResult, Envelope, User } from "./types";
 import { busy, confirmDialog, field, h, openModal, showTransition, textInput, toast, toastError, toastRun } from "./ui";
@@ -32,9 +34,10 @@ const TABS: [string, string, Page][] = [
   ["rewards", "Rewards", renderRewards],
   ["setup", "Setup", renderSetup],
 ];
-/** Pages reachable by route but not in the main nav (System Health opens from the footer). */
+/** Pages reachable by route but not in the main nav (System Health opens from the footer, Quarantine from there). */
 const HEALTH = "health";
-const ROUTES: Record<string, Page> = { ...Object.fromEntries(TABS.map(([k, , r]) => [k, r])), [HEALTH]: renderDq, dq: renderDq };
+const ROUTES: Record<string, Page> = { ...Object.fromEntries(TABS.map(([k, , r]) => [k, r])), [HEALTH]: renderDq, dq: renderDq,
+  [QUARANTINE_ROUTE]: renderQuarantine };
 
 const app = document.getElementById("app")!;
 let renderToken = 0; // drops results of superseded renders (fast tab / user switching)

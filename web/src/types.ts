@@ -251,6 +251,14 @@ export interface TransactionBody {
 /** A config lint finding (System Health only; subject is a display name, never an id). */
 export interface ConfigCheck { severity: string; code: string; subject: string; detail: string }
 
+/** A row bronze refused (GET /quarantine). `raw_record`: JSON array of its cells as uploaded, without column names. */
+export interface QuarantineRow {
+  user_id: string; file_hash: string; source_file: string; source_row_number: number; raw_record: string;
+  /** First failing check, and every failing check in words. DELETED_BY_USER is not a data problem. */
+  reason_code: string; reason_detail: string;
+  run_id: string; ingested_at: string;
+}
+
 /** A purchase whose MCC is not on its merchant rule's list. */
 export interface MccPurchase { txn_id: string; txn_date: string; amount_paise: number; merchant: string }
 

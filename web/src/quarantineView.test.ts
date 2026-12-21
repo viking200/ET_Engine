@@ -1,0 +1,158 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiError, api } from "./api";
+import { all, type El, h, press, tags, text } from "./fakeEl";
+import {
+  createPager, fileProblem, fileProblemView, QUARANTINE_PAGE, type QuarantineList, quarantineDetail, quarantineList, rawLine, reasonText,
+} from "./quarantineView";
+import type { QuarantineRow } from "./types";
+
+const aRow = (o: Partial<QuarantineRow> = {}): QuarantineRow => ({
+  user_id: "u1", file_hash: "h1", source_file: "upload-0123456789abcdef.csv", source_row_number: 3,
+  raw_record: JSON.stringify(["C1", "2150-01-01", "450.00", "PURCHASE", "Cafe, Pune"]),
+  reason_code: "BAD_DATE", reason_detail: "txn_date '2150-01-01' is outside 1970-01-01..2099-12-31",
+  run_id: "r1", ingested_at: "2026-12-21T10:00:00", ...o,
+});
+
+const list = (o: Partial<QuarantineList> = {}): El =>
+  quarantineList<El>(h, { rows: [aRow()], more: false, less: false, onMore: vi.fn(), onLess: vi.fn(), onInspect: vi.fn(), ...o });
+const badges = (n: El): El[] => all(n, (x) => String(x.attrs.class ?? "").split(" ").includes("badge"));
+
+/** The next request answers with this. Returns the spy, for the URL asked. */
+function answer(status: number, body: unknown) {
+  const spy = vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify(body), { status }));
+  vi.stubGlobal("fetch", spy);
+  return spy;
+}
+afterEach(() => { vi.unstubAllGlobals(); });
+
+describe("quarantine list", () => {
+  it("empty: says so, with no list and no buttons", () => {
+    const view = list({ rows: [] });
+    expect(text(view)).toMatch(/^Nothing in quarantine/);
+    expect(tags(view, "li")).toEqual([]);
+    expect(tags(view, "button")).toEqual([]);
+  });
+
+  it("each row has its reason badge, source file and row number, and the row as uploaded", () => {
+    const view = list({ rows: [aRow(), aRow({ source_row_number: 4, reason_code: "BAD_AMOUNT" }), aRow({ source_row_number: 9, reason_code: "BAD_TEXT" })] });
+    expect(badges(view).map(text)).toEqual(["BAD_DATE", "BAD_AMOUNT", "BAD_TEXT"]);
+    const [first, second] = tags(view, "li").map(text);
+    expect(first).toContain("upload-0123456789abcdef.csv · Row 3");
+    expect(first).toContain('C1,2150-01-01,450.00,PURCHASE,"Cafe, Pune"');
+    expect(second).toContain("Row 4");
+  });
+
+  it("is read only: the only buttons are Details, Show more and Show less", () => {
+    const labels = tags(list({ more: true, less: true }), "button").map(text);
+    expect(labels).toEqual(["Details", "Show less", "Show more"]);
+  });
+
+  it("a row the user deleted, or a reason this app does not know, still reads plainly", () => {
+    const view = list({ rows: [aRow({ reason_code: "DELETED_BY_USER" }), aRow({ reason_code: "NEW_REASON" })] });
+    expect(badges(view).map((b) => b.attrs.class)).toEqual(["badge open", "badge warn"]);
+    expect(tags(view, "strong").map(text)).toEqual(["Deleted by you earlier", "Row could not be read"]);
+  });
+
+  it("Details opens that row; Show more and Show less are offered only when they do something", () => {
+    const onInspect = vi.fn(), row = aRow();
+    const view = list({ rows: [row], onInspect });
+    press(view, "Details");
+    expect(onInspect).toHaveBeenCalledWith(row);
+    expect(() => press(view, "Show more")).toThrow();
+    expect(() => press(view, "Show less")).toThrow();
+  });
+});
+
+describe("quarantine row details", () => {
+  it("shows why, where and what, without internal ids", () => {
+    const shown = text(quarantineDetail<El>(h, aRow()));
+    expect(shown).toContain("is outside 1970-01-01..2099-12-31");
+    expect(shown).toContain("upload-0123456789abcdef.csv");
+    expect(shown).not.toMatch(/h1|r1|u1/);
+  });
+
+  it("stays short however long the row is, so the dialog needs no scrolling", () => {
+    const long = "x".repeat(100_000);
+    const shown = text(quarantineDetail<El>(h, aRow({ raw_record: JSON.stringify([long]), reason_detail: long })));
+    expect(shown.length).toBeLessThan(900);
+  });
+
+  it("makes NUL bytes visible, survives an unreadable record and shows amounts in rupees", () => {
+    expect(rawLine(JSON.stringify(["C1", "a\u0000b"]))).toBe("C1,a␀b");
+    expect(rawLine("not json")).toBe("not json");
+    expect(reasonText("amount is above the limit of 1000000000000 paise per transaction")).toBe("amount is above the limit of ₹10,00,00,00,000.00 per transaction");
+  });
+});
+
+describe("quarantine pages", () => {
+  const server = (n: number) => vi.fn(async (offset: number, limit: number) => Array.from({ length: n }, (_, i) => i).slice(offset, offset + limit));
+
+  it("asks for one row more than it shows, and only fetches what it does not have", async () => {
+    const load = server(60), pager = createPager(load, 25);
+    await pager.start();
+    expect(pager.view()).toMatchObject({ more: true, less: false });
+    expect(pager.view().rows).toHaveLength(25);
+    await pager.showMore();
+    await pager.showMore();
+    expect(pager.view()).toMatchObject({ more: false, less: true });
+    expect(pager.view().rows).toEqual(Array.from({ length: 60 }, (_, i) => i));
+    expect(load.mock.calls).toEqual([[0, 26], [26, 25], [51, 25]]);
+    pager.showLess();
+    expect(pager.view()).toMatchObject({ more: true, less: false });
+    await pager.showMore();
+    expect(load).toHaveBeenCalledTimes(3);
+  });
+
+  it("exactly one page has nothing more to show", async () => {
+    const pager = createPager(server(QUARANTINE_PAGE));
+    await pager.start();
+    expect(pager.view()).toMatchObject({ more: false, less: false });
+  });
+
+  it("a failed request leaves the list as it was", async () => {
+    const load = server(60), pager = createPager(load, 25);
+    await pager.start();
+    load.mockRejectedValueOnce(new ApiError(0, "offline", null));
+    await expect(pager.showMore()).rejects.toThrow("offline");
+    expect(pager.view().rows).toHaveLength(25);
+  });
+
+  it("reads the active profile's rows only", async () => {
+    const spy = answer(200, { data: [aRow()] });
+    expect((await api.quarantine("my user", { limit: 26, offset: 0 })).data).toEqual([aRow()]);
+    expect(spy.mock.calls[0]![0]).toMatch(/\/users\/my%20user\/quarantine\?limit=26&offset=0$/);
+  });
+});
+
+describe("upload refused as a whole (HTTP 422)", () => {
+  const upload = () => api.uploadCsv("u1", new File(["x"], "jan-import.csv"), undefined, true).catch((e: unknown) => e);
+
+  it("says why inline and opens Quarantine", async () => {
+    answer(422, { detail: "jan-import.csv: more than 1000 rows; split it into smaller files" });
+    const why = fileProblem(await upload(), "jan-import.csv");
+    expect(why).toBe("More than 1000 rows; split it into smaller files");
+    const onOpen = vi.fn(), view = fileProblemView<El>(h, "jan.csv", why!, onOpen);
+    expect(view.attrs.role).toBe("alert");
+    expect(text(view)).toContain("“jan.csv” was not imported");
+    expect(text(view)).toContain(why);
+    expect(text(view)).toContain("Nothing from this file was saved.");
+    expect(onOpen).not.toHaveBeenCalled();
+    press(view, "Open Quarantine");
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["refund problems (a list)", 422, ["row 2: the original purchase is already fully refunded"]],
+    ["an invalid request (a list)", 422, [{ loc: ["body", "file"], msg: "Field required" }]],
+    ["a database constraint", 422, "database constraint rejected the change: CHECK failed"],
+    ["a file over the size limit", 413, "file larger than 5242880 bytes"],
+    ["a missing profile", 404, "user 'u1' not found"],
+  ])("leaves %s to the usual message", async (_, status, detail) => {
+    answer(status, { detail });
+    expect(fileProblem(await upload(), "jan-import.csv")).toBeNull();
+  });
+
+  it("ignores errors that are not from the server", () => {
+    expect(fileProblem(new Error("boom"), "jan-import.csv")).toBeNull();
+  });
+});

@@ -1,6 +1,6 @@
 import type {
   CapUsage, Card, ConfigCheck, CycleStatusRow, CycleSummary, DeletePayload, DeleteResult, DqResult, EmiPlan, EmiRow, Envelope,
-  KnownMerchant, LedgerRow, Mapping, MccChange, MccMismatch,
+  KnownMerchant, LedgerRow, Mapping, MccChange, MccMismatch, QuarantineRow,
   RunPayload, Rule, SilverTxn, TransactionBody, User,
 } from "./types";
 
@@ -187,6 +187,8 @@ export const api = {
   catchUp: (id: string) => request<RunPayload & { ran: boolean }>("POST", `${u(id)}/pipeline/catch-up`),
   merchants: (id: string) => request<KnownMerchant[]>("GET", `${u(id)}/merchants`),
   dqResults: (id: string) => request<Envelope<DqResult>>("GET", `${u(id)}/gold/dq-results`),
+  quarantine: (id: string, page: { limit: number; offset: number }) =>
+    request<Envelope<QuarantineRow>>("GET", `${u(id)}/quarantine${q(page)}`),
   configChecks: (id: string) => request<ConfigCheck[]>("GET", `${u(id)}/config-checks`),
   mccMismatches: (id: string) => request<MccMismatch[]>("GET", `${u(id)}/mcc-mismatches`),
   /** Only ever sent from a click: nothing else changes a rule. */
