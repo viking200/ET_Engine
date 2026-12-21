@@ -63,6 +63,17 @@ class PipelineResult:
         return EXIT_CODES[self.status]
 
 
+def connect(db_path: str) -> duckdb.DuckDBPyConnection:
+    """Open the store: the one way in for the API and the CLI.
+
+    DICT_FSST is off because deleting rows it compressed is very slow in DuckDB 2.0.1 (keyed tables, i.e. the
+    silver/gold cleanup before every rebuild: 41 s instead of 3 s at 100k rows). The price is a larger file. Data an
+    older file holds in that format stays readable and is rewritten without it as it is rebuilt."""
+    con = duckdb.connect(db_path)
+    con.execute("SET disabled_compression_methods='dict_fsst'")
+    return con
+
+
 def run_pipeline(con: duckdb.DuckDBPyConnection, user_id: str, input_dir: str | Path, *,
                  config_dir: str | Path | None = None, display_name: str | None = None,
                  as_of: date | None = None,
@@ -191,7 +202,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
     Path(args.db).parent.mkdir(parents=True, exist_ok=True)
-    con = duckdb.connect(args.db)
+    con = connect(args.db)
     try:
         init_schema(con, args.sql_dir)
         result = run_pipeline(con, args.user_id, args.input_dir, config_dir=args.config_dir,
