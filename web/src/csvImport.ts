@@ -527,7 +527,7 @@ export function stableRef(text: string): string {
   return h.toString(16).padStart(16, "0");
 }
 
-const csvCell = (v: string) => (/[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+export const csvCell = (v: string) => (/[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
 
 /** Engine-format CSV for the rows that are ready (skipped rows left out). Deterministic: the same statement
  *  always produces the same bytes, so a re-import is de-duplicated by the pipeline. Rows without a reference

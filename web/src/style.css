@@ -468,6 +468,11 @@ html.theme-revealing, html.theme-revealing *, html.theme-revealing *::before, ht
 .show-all[open] .when-open { display: inline; }
 .how-to-fix strong { color: var(--text); }
 
+/* Quarantine: one line of the row in the list, a few in the dialog */
+.q-raw { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .9em; }
+.q-foot { margin-top: .5rem; }
+.q-detail { display: grid; gap: .6rem; overflow-wrap: anywhere; } .q-detail p { margin: 0; }
+
 /* Safe areas (viewport-fit=cover): every inset is 0 on screens without a notch or system bars. */
 .toasts { right: calc(1rem + env(safe-area-inset-right, 0px)); bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
   max-width: min(420px, calc(100vw - 2rem - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));

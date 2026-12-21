@@ -23,12 +23,12 @@ Files: `gold.py` (+44/-34), `tests/test_rewards_and_caps.py`. No schema, API, re
   Checkpoint, WAL and memory were ruled out. The pipeline pays the same cost in `silver._clear_tier` before every rebuild.
   - Root cause: DuckDB 2.0.1 deletes rows of keyed tables very slowly (foreign-key check and index upkeep) when their
     text columns are compressed with `DICT_FSST`. Cleanup took 41 s at 100k rows and 211 s at 1M; 2.6 s and 16 s without it.
-  - Fix (branch `perf/disable-dict-fsst`): `pipeline.connect`, used by the API and the CLI, runs
+  - Fix (merged, `perf/disable-dict-fsst`): `pipeline.connect`, used by the API and the CLI, runs
     `SET disabled_compression_methods='dict_fsst'`. A 100k rebuild through the CLI: 65 s -> 24 s, identical output.
   - Trade-off: larger files. Silver, Gold and config tables at 100k rows: ~45 MB -> ~81 MB; the whole database file:
     69-102 MB -> 129-188 MB, depending on rebuilds (it levels off).
-  - An existing database is still slow on its first rebuild (63 s), then fast (24 s). `scripts/bench_scale.py` opens DuckDB
-    itself without the setting, so its wipe stage still shows the old cost.
+  - An existing database is still slow on its first rebuild (63 s), then fast (24 s).
+  - `scripts/bench_scale.py` opens DuckDB through `pipeline.connect` too: its wipe stage at 100k rows now takes 2.9 s.
 
 ## DE hardening — PR F: batched inserts (merged, `perf/batched-inserts`)
 Files: `control.py`, `bronze.py`, `silver.py`, `gold.py`, `scripts/bench_scale.py`. No schema, reward-rule, `CapBook` or
@@ -648,7 +648,7 @@ All routes are under `/users/{user_id}` (404 for unknown user):
 - `web/` has no PWA artefacts.
 
 ## Next task
-**Not chosen yet**: PR B to PR G are done; the `DICT_FSST` fix for slow cleanups (see PR G) is on `perf/disable-dict-fsst`.
+**Not chosen yet**: PR B to PR G and the `DICT_FSST` fix for slow cleanups (see PR G) are done.
 
 Still open from Stage 3A: user review of the Stage 3A cleanup (Phase 1 shell/rules + Phase 3 Transactions page, delete + time-aware EMI,
 Phase 4 Overview + settlement/credit) on desktop incl. a 375 px re-check of the credit notes; decide whether the open cycle should show a payment badge; decide whether rejected rows (System Health) should get a delete action. 3B still needs the user's explicit

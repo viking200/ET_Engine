@@ -59,6 +59,7 @@ from cc_engine.config_loader import import_config, init_schema, load_user_config
 from cc_engine.control import start_run  # noqa: E402
 from cc_engine.dq import run_dq  # noqa: E402
 from cc_engine.gold import build_gold  # noqa: E402
+from cc_engine.pipeline import connect  # noqa: E402
 from cc_engine.silver import build_silver, clear_derived  # noqa: E402
 
 USER = "BENCH"
@@ -273,7 +274,7 @@ def run_stage(stage: str, work: Path) -> None:
     if stage == "prepare":
         write_config(work / "config", p["cards"])
         result = write_exports(work / "in", p["rows"], p["cards"], p["seed"], p["rows_per_file"])
-        con = duckdb.connect(str(work / "bench.duckdb"))
+        con = connect(str(work / "bench.duckdb"))
         init_schema(con, REPO / "sql")
         register_user(con, USER, "Benchmark")
         import_config(con, load_user_config(USER, work / "config"))
@@ -281,7 +282,7 @@ def run_stage(stage: str, work: Path) -> None:
         con.close()
         (work / f"{stage}.json").write_text(json.dumps(result))
         return
-    con = TimedConnection(duckdb.connect(str(work / "bench.duckdb")), work / "progress.json")
+    con = TimedConnection(connect(str(work / "bench.duckdb")), work / "progress.json")
     run_id = json.loads((work / "prepare.json").read_text())["run_id"]
     base = peak_memory_mb(os.getpid())
     con._started = started = time.perf_counter()

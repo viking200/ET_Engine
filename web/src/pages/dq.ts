@@ -5,6 +5,7 @@ import { localDateTime, plainCheck, plainConfigCheck } from "../healthText";
 import { type DqWarning, LATEST_UPDATE_LABEL, MCC_CHECK, SETUP_CHECKS_LABEL, canDismiss, dqWarnings, latestUpdate, runBadge, setupChecks, setupHeading } from "../healthWarnings";
 import { dismissalControls, findingRow } from "../healthView";
 import { applyFix, dismissReceipt, fixOffers, receiptsFor, receiptView, undoMccFix, withoutExamples } from "../mccFix";
+import { QUARANTINE_ROUTE } from "../quarantineView";
 import type { Ctx } from "../state";
 import type { ConfigCheck, MccMismatch } from "../types";
 import { badge, busy, confirmDialog, disclosure, empty, h, toast } from "../ui";
@@ -55,8 +56,10 @@ export async function renderDq(ctx: Ctx): Promise<HTMLElement> {
       controls.log);
   };
 
-  const title = h("div", null, h("h1", null, "System Health"),
-    h("p", { class: "muted" }, "Checks on your data from the last time your figures were updated."));
+  const title = h("div", { class: "row between wrap" },
+    h("div", null, h("h1", null, "System Health"),
+      h("p", { class: "muted" }, "Checks on your data from the last time your figures were updated.")),
+    h("button", { type: "button", class: "btn sm", onclick: () => ctx.go(QUARANTINE_ROUTE) }, "Open Quarantine"));
   if (!env.run) return h("div", { class: "stack" }, title, receipts, h("section", { class: "panel" }, empty("Nothing to check yet. Add a transaction and the checks run by themselves.")), setupPanel());
 
   const failed = env.data.filter((d) => !d.passed);

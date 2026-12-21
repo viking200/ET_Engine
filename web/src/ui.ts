@@ -167,7 +167,7 @@ export function openModal(title: string, build: (close: () => void) => HTMLEleme
   const dlg = h("dialog", { class: "dlg wide" });
   const close = () => { dlg.close(); dlg.remove(); };
   dlg.append(h("div", { class: "row between" }, h("h3", null, title), h("button", { class: "btn ghost", "aria-label": "Close", onclick: close }, "×")), build(close));
-  dlg.addEventListener("cancel", () => dlg.remove());
+  dlg.addEventListener("cancel", close);  // Esc: closing it first gives the focus back to what opened it
   document.body.append(dlg);
   dlg.showModal();
 }

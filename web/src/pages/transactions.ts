@@ -18,6 +18,7 @@ import {
   AMOUNT_PLACEHOLDER, amountPlaceholder, autofillRefund, dropPrefills, linkedFields, lockFields, NO_FIELDS, overrideNotes, type RefundFields, refundableHint, refundAmountError,
   refundLock, remainingRefundable,
 } from "../refund";
+import { fileProblem, fileProblemView, QUARANTINE_ROUTE } from "../quarantineView";
 import type { Ctx } from "../state";
 import { type LedgerEntry, ledgerByTxn, mccBadge, slipFor, slipView, type TxnRow, wireReadMore } from "../txnDetail";
 import type { Card, CycleSummary, KnownMerchant, RunPayload, SilverTxn, TransactionBody, TxnType } from "../types";
@@ -629,8 +630,10 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
 
     const summary = h("p", { class: "import-summary" });
     const importNow = h("button", { type: "button", class: "btn primary" }, "Import");
+    const refused = h("div");  // why the server refused the file, until the file or a row of it changes
     const refreshSummary = () => {
       if (!state) return;
+      refused.replaceChildren();
       const ready = state.rows.filter((r) => !r.skip && !r.issues.length).length;
       const flagged = state.rows.filter((r) => !r.skip && r.issues.length).length;
       const skipped = state.rows.filter((r) => r.skip).length;
@@ -651,7 +654,12 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
           ? state.original
           : new File([toEngineCsv(state.rows)], state.name.replace(/\.csv$/i, "") + "-import.csv", { type: "text/csv" });
         const name = state.name;
-        await save(ctx, done(`“${name}”`, "imported"), () => api.uploadCsv(uid, upload, undefined, true));
+        refused.replaceChildren();
+        try { await save(ctx, done(`“${name}”`, "imported"), () => api.uploadCsv(uid, upload, undefined, true)); } catch (e) {
+          const why = fileProblem(e, upload.name);
+          if (why === null) throw e;
+          refused.replaceChildren(fileProblemView<HTMLElement>(h, name, why, () => ctx.go(QUARANTINE_ROUTE)));
+        }
       });
     });
 
@@ -676,6 +684,7 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
             { head: "Type", cell: (r) => (r.txn_type ? IMPORT_TYPE_LABELS[r.txn_type] : "—") },
             { head: "Amount", cls: "num", cell: (r) => formatPaise(r.amount_paise) },
           ], ready)) : null,
+          refused,
           h("div", { class: "row end" }, importNow)));
       refreshSummary();
     }
