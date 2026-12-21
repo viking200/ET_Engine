@@ -62,8 +62,8 @@ from .models import (
     blank_to_none, split_mccs,
 )
 from .pipeline import (
-    DEFAULT_DB, DEFAULT_SQL_DIR, PROJECT_ROOT, DeleteRefused, PipelineError, PipelineResult, delete_transaction,
-    run_pipeline,
+    DEFAULT_DB, DEFAULT_SQL_DIR, PROJECT_ROOT, DeleteRefused, PipelineError, PipelineResult, connect,
+    delete_transaction, run_pipeline,
 )
 from .silver import clear_derived
 
@@ -186,7 +186,7 @@ class Store:
             if self._con is None:
                 if self.db_path != ":memory:":
                     Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
-                self._con = duckdb.connect(self.db_path)
+                self._con = connect(self.db_path)
                 init_schema(self._con, self.sql_dir, purge_files=self.purge_inbox)
             try:
                 yield self._con
