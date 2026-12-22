@@ -529,6 +529,17 @@ export function stableRef(text: string): string {
 
 export const csvCell = (v: string) => (/[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
 
+/** The reference of the purchase a refund row reverses, as it is written ("" for other rows and unlinked refunds). */
+const originalRef = (r: ImportRow, refOf: ReadonlyMap<number, string>): string =>
+  r.txn_type !== "REFUND" ? "" : r.ref_line !== null ? refOf.get(r.ref_line) ?? "" : r.ref_txn_id;
+
+/** The rows `toEngineCsv` writes, in its order: the server's "row N" of that file is `uploadedRows(rows)[N - 1]`. */
+export function uploadedRows(rows: readonly ImportRow[]): ImportRow[] {
+  const refOf = exportRefs(rows);
+  // a refund whose purchase is not in this upload is left out (validation flags it), unless added as unlinked
+  return rows.filter((r) => exportable(r) && (r.txn_type !== "REFUND" || !!originalRef(r, refOf) || r.unlinked));
+}
+
 /** Engine-format CSV for the rows that are ready (skipped rows left out). Deterministic: the same statement
  *  always produces the same bytes, so a re-import is de-duplicated by the pipeline. Rows without a reference
  *  get `csv-<hash of the row and its occurrence>` so they can later be picked as a refund's original purchase;
@@ -536,14 +547,12 @@ export const csvCell = (v: string) => (/[",\r\n]/.test(v) ? `"${v.replace(/"/g, 
  *  "Add anyways" is written with no original and `is_unlinked_refund` = true. Rows with issues (NEEDS FIX, e.g. a
  *  refund over its purchase's remaining refundable) are never written. */
 export function toEngineCsv(rows: ImportRow[]): string {
-  const ready = rows.filter(exportable);
   const refOf = exportRefs(rows);
   const lines = [ENGINE_COLUMNS.join(",")];
-  for (const r of ready) {
+  for (const r of uploadedRows(rows)) {
     const refund = r.txn_type === "REFUND";
-    const original = !refund ? "" : r.ref_line !== null ? refOf.get(r.ref_line) ?? "" : r.ref_txn_id;
+    const original = originalRef(r, refOf);
     const unlinked = refund && !original && r.unlinked;
-    if (refund && !original && !unlinked) continue;  // its purchase is not in this upload (validation flags it)
     const emi = r.is_emi_converted && r.txn_type === "PURCHASE";
     const byCol: Record<(typeof ENGINE_COLUMNS)[number], string> = {
       card_id: r.card_id, txn_date: r.txn_date, amount: paiseToInput(r.amount_paise!), txn_type: r.txn_type,

@@ -220,7 +220,8 @@ function userMenu(user: User, all: User[], onRenamed: (u: User) => void): HTMLEl
     if (e.key === "Escape" && isOpen()) { setOpen(false); trigger.focus(); }
   });
   const item = (label: string, onclick: () => void, cls = "") =>
-    h("button", { class: `menu-item ${cls}`, role: "menuitem", onclick: () => { setOpen(false); onclick(); } }, label);
+    // the menu closes first and the focus goes to its trigger, so a dialog this opens hands the focus back there
+    h("button", { class: `menu-item ${cls}`, role: "menuitem", onclick: () => { setOpen(false); trigger.focus(); onclick(); } }, label);
 
   const others = all.filter((u) => u.user_id !== user.user_id);
   list.append(
@@ -292,7 +293,7 @@ function openPanel(build: (close: () => void) => HTMLElement): void {
   const dlg = h("dialog", { class: "dlg confirm-dlg" });
   const close = () => { if (dlg.open) dlg.close(); dlg.remove(); };
   dlg.append(build(close));
-  dlg.addEventListener("cancel", () => dlg.remove());
+  dlg.addEventListener("cancel", close);  // Esc: closing it first gives the focus back (as openModal)
   document.body.append(dlg);
   dlg.showModal();
   dlg.querySelector<HTMLElement>("input, .confirm-actions .btn")?.focus();

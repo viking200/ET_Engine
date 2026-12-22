@@ -52,9 +52,9 @@ describe("MCC fix offers", () => {
     expect(receiptsFor("u-same")).toEqual([]);
   });
 
-  it("cuts a long list of offers behind Show all", () => {
+  it("cuts a long list of offers behind Show more / Show less", () => {
     const view = fixOffers(h, Array.from({ length: 11 }, (_, i) => offer({ mcc_code: String(5000 + i) })), () => undefined);
-    expect(text(tags(view, "summary")[0]!)).toContain("Show all 11 mismatches");
+    expect(tags(tags(view, "summary")[0]!, "span").map(text)).toEqual(["Show 3 more mismatches", "Show less"]);
     expect(tags(view, "button")).toHaveLength(11);
   });
 
@@ -109,7 +109,7 @@ describe("MCC fix receipt", () => {
     expect(mccDiff(null, "5999")).toEqual([{ code: "5999", added: true }]);
   });
 
-  it("lists up to the limit and puts the rest behind Show all X", () => {
+  it("lists up to the limit and puts the rest behind Show N more", () => {
     const short = receiptView(h, receipt({ purchases: purchases(LIST_LIMIT) }), noop);
     expect(tags(short, "details")).toHaveLength(0);
     expect(tags(short, "li")).toHaveLength(LIST_LIMIT);
@@ -117,7 +117,7 @@ describe("MCC fix receipt", () => {
     const [first, rest] = tags(long, "ul");
     expect([tags(first!, "li").length, tags(rest!, "li").length]).toEqual([LIST_LIMIT, 23 - LIST_LIMIT]);
     const more = tags(long, "details")[0]!;
-    expect(text(tags(more, "summary")[0]!)).toContain("Show all 23 purchases");
+    expect(text(tags(more, "summary")[0]!)).toContain(`Show ${23 - LIST_LIMIT} more purchases`);
     expect(more.attrs.open).toBeUndefined();
     expect(all(more, (x) => x === rest)).toHaveLength(1);
   });

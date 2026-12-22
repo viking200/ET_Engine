@@ -3,7 +3,7 @@ import { api, safeText } from "../api";
 import { type Dismissals, dismissAllConfirmed, visibleItems } from "../dismissals";
 import { localDateTime, plainCheck, plainConfigCheck } from "../healthText";
 import { type DqWarning, LATEST_UPDATE_LABEL, MCC_CHECK, SETUP_CHECKS_LABEL, canDismiss, dqWarnings, latestUpdate, runBadge, setupChecks, setupHeading } from "../healthWarnings";
-import { dismissalControls, findingRow } from "../healthView";
+import { dismissalControls, findingRow, QUARANTINE_CHECK, quarantineOffer } from "../healthView";
 import { applyFix, dismissReceipt, fixOffers, receiptsFor, receiptView, undoMccFix, withoutExamples } from "../mccFix";
 import { QUARANTINE_ROUTE } from "../quarantineView";
 import type { Ctx } from "../state";
@@ -69,7 +69,8 @@ export async function renderDq(ctx: Ctx): Promise<HTMLElement> {
   const row = (w: DqWarning): HTMLElement => {
     const d = w.check, offered = d.check_name === MCC_CHECK && mismatches.length > 0;  // the offers say what the examples say
     return findingRow<HTMLElement>(h, plainCheck(offered ? { ...d, detail: withoutExamples(d.detail) } : d), d.severity, {
-      offers: offered ? fixOffers<HTMLElement>(h, mismatches, fix) : null,
+      offers: offered ? fixOffers<HTMLElement>(h, mismatches, fix)
+        : d.check_name === QUARANTINE_CHECK ? quarantineOffer<HTMLElement>(h, `#/${QUARANTINE_ROUTE}`) : null,
       onDismiss: canDismiss(d.severity) ? dismissOne(latestUpdate, w) : undefined,
     });
   };
