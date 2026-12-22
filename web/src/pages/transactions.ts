@@ -9,8 +9,9 @@ import {
   batchOf, batchPurchasesFor, type BatchPurchase, buildRows, canAddUnlinked, cardsRewritten, claimsBefore, type ColRole, detectMapping,
   editorColumns, type ImportRow, IMPORT_TYPE_LABELS, type ImportType, linkValue, type Mapping, parseCsv, parseStatementDate,
   pickLink, pinnedColumns, type RecordedPurchases, recordedKey, refKey, ROLE_LABELS, SAMPLE_CSV, setSkip, setUnlinked,
-  toEngineCsv, validateAll, withRole,
+  toEngineCsv, uploadedRows, validateAll, withRole,
 } from "../csvImport";
+import { loadError, loadInto, uploadProblems, uploadProblemsView } from "../errorView";
 import { entryOptions, RULE_ONLY } from "../combo";
 import { mccHelp, mccSuggestions, txnMcc } from "../mcc";
 import { formatPaise, ParseError, paiseToInput, parseRupeesToPaise, parseWholeNumber } from "../money";
@@ -21,10 +22,10 @@ import {
 import { fileProblem, fileProblemView, QUARANTINE_ROUTE } from "../quarantineView";
 import type { Ctx } from "../state";
 import { type LedgerEntry, ledgerByTxn, mccBadge, slipFor, slipView, type TxnRow, wireReadMore } from "../txnDetail";
-import type { Card, CycleSummary, KnownMerchant, RunPayload, SilverTxn, TransactionBody, TxnType } from "../types";
+import type { Card, CycleSummary, EmiRow, KnownMerchant, RunPayload, SilverTxn, TransactionBody, TxnType } from "../types";
 import {
   badge, busy, checked, type ComboOption, combobox, confirmDialog, disclosure, empty, field, h, kebab, select, table, textInput,
-  todayIso, toast, toastError, toastRun, val,
+  todayIso, toast, toastRun, val,
 } from "../ui";
 
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
@@ -132,21 +133,25 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
   const cardName = (id: string) => cards.find((c) => c.card_id === id)?.display_name ?? id;
   const defaultCard = (cards.find((c) => c.is_active) ?? cards[0]!).card_id;
 
-  // purchases per card, for refund pickers (cached for this render; every write re-renders the page)
-  const purchaseCache = new Map<string, Promise<SilverTxn[]>>();
-  const purchasesFor = (card: string) => {
+  // purchases per card, for refund pickers (cached for this render; every write re-renders the page). null: they could
+  // not be loaded. That is not cached, so the next look tries again, and never read as "no purchases".
+  const purchaseCache = new Map<string, Promise<SilverTxn[] | null>>();
+  const purchasesFor = (card: string): Promise<SilverTxn[] | null> => {
     if (!purchaseCache.has(card))
       purchaseCache.set(card, api.transactions(uid, { card_id: card, txn_type: "PURCHASE", limit: 50 })
-        .then((env) => env.data.filter((t) => t.source_txn_ref)).catch(() => []));
+        .then((env) => env.data.filter((t) => t.source_txn_ref)).catch(() => { purchaseCache.delete(card); return null; }));
     return purchaseCache.get(card)!;
   };
+  const NOT_LOADED = "Purchases could not be loaded. Change the date or card to try again.";
   /** Fills a <select> with the card's recent purchases made on or before the refund date (a refund can only
    *  reverse an earlier purchase); value = the purchase's reference. Fully refunded purchases are shown, disabled.
    *  Returns the purchases offered. */
   const fillPurchases = async (sel: HTMLSelectElement, card: string, refundDate: string, keep = sel.value): Promise<SilverTxn[]> => {
     sel.replaceChildren(h("option", { value: "" }, "Loading…"));
     sel.disabled = true;
-    const all = await purchasesFor(card);
+    const loaded = await purchasesFor(card);
+    if (!loaded) { put(sel, h("option", { value: "" }, NOT_LOADED)); return []; }
+    const all = loaded;
     const list = refundDate ? all.filter((t) => t.txn_date <= refundDate) : all;
     const open = list.filter((t) => remainingRefundable(t) > 0);
     put(sel, h("option", { value: "" }, open.length ? "Choose the original purchase"
@@ -322,6 +327,7 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
     const all = await purchasesFor(card);
     if (seq !== loadSeq || type.value !== "REFUND") return;  // superseded, or no longer a refund
     refOffered = list;
+    if (!all) { refAvail = null; applyLock(); return; }  // not loaded: the picker says so; nothing is locked as "none"
     const open = (t: SilverTxn) => remainingRefundable(t) > 0;
     refAvail = { onDate: list.filter(open).length, onCard: all.filter(open).length };
     applyLock();
@@ -456,7 +462,7 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
     let recorded: RecordedPurchases = new Map();
     const loadRecorded = async () => {
       const lists = await Promise.all(cards.map((c) => purchasesFor(c.card_id)));
-      recorded = new Map(lists.flat().map((t) => [refKey(t.card_id, t.source_txn_ref!), { date: t.txn_date, refundable: remainingRefundable(t) }]));
+      recorded = new Map(lists.flatMap((l) => l ?? []).map((t) => [refKey(t.card_id, t.source_txn_ref!), { date: t.txn_date, refundable: remainingRefundable(t) }]));
     };
 
     const reference = disclosure("Supported columns and a sample",
@@ -545,8 +551,9 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
     const fillImportPicker = async (sel: HTMLSelectElement, r: ImportRow): Promise<void> => {
       sel.replaceChildren(h("option", { value: "" }, "Loading…"));
       sel.disabled = true;
-      const onCard = await purchasesFor(r.card_id);
+      const loaded = await purchasesFor(r.card_id);
       if (!state || !sel.isConnected) return;
+      const onCard = loaded ?? [];
       const batch = batchOf(state.rows, recorded);
       const claims = claimsBefore(batch, r.line);  // what earlier refund rows of this file already take
       const left = (t: SilverTxn) => Math.max(remainingRefundable(t) - (claims.get(recordedKey(t.card_id, t.source_txn_ref!)) ?? 0), 0);
@@ -556,6 +563,7 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
       const anyOnCard = onCard.length > 0 || state.rows.some((p) => p.txn_type === "PURCHASE" && !p.skip && p.card_id === r.card_id);
       const current = linkValue(r, batch);
       put(sel, h("option", { value: "" }, open ? "Choose the original purchase"
+        : !loaded && !inFile.length ? NOT_LOADED
         : listed.length || inFile.length ? "Every purchase up to this date is fully refunded"
           : anyOnCard ? "No purchases on or before this date" : "No purchases on this card yet"),
         inFile.length ? h("optgroup", { label: "In this file" },
@@ -655,10 +663,13 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
           : new File([toEngineCsv(state.rows)], state.name.replace(/\.csv$/i, "") + "-import.csv", { type: "text/csv" });
         const name = state.name;
         refused.replaceChildren();
+        const sent = upload === state.original ? state.rows : uploadedRows(state.rows);  // the server's "row N" is sent[N - 1]
         try { await save(ctx, done(`“${name}”`, "imported"), () => api.uploadCsv(uid, upload, undefined, true)); } catch (e) {
           const why = fileProblem(e, upload.name);
-          if (why === null) throw e;
-          refused.replaceChildren(fileProblemView<HTMLElement>(h, name, why, () => ctx.go(QUARANTINE_ROUTE)));
+          const problems = why === null ? uploadProblems(e, (n) => sent[n - 1]?.line) : null;
+          if (why !== null) refused.replaceChildren(fileProblemView<HTMLElement>(h, name, why, () => ctx.go(QUARANTINE_ROUTE)));
+          else if (problems) refused.replaceChildren(uploadProblemsView<HTMLElement>(h, name, problems));
+          else throw e;
         }
       });
     });
@@ -738,14 +749,14 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
   }
 
   /** EMI schedule of one purchase, loaded when the user asks for it. */
-  async function emiDetail(t: SilverTxn, host: HTMLElement): Promise<void> {
-    host.replaceChildren(h("p", { class: "muted" }, "Loading schedule…"));
-    try {
-      const rows = (await api.emiSchedules(uid, { txn_id: t.txn_id })).data;
+  function emiDetail(t: SilverTxn, host: HTMLElement): Promise<void> {
+    // a failure is said here, with Retry, rather than in a toast
+    return loadInto<HTMLElement, EmiRow[]>(h, (n) => host.replaceChildren(n), "The schedule",
+      async () => (await api.emiSchedules(uid, { txn_id: t.txn_id })).data, (rows) => {
       const posted = rows.filter((r) => r.is_posted);
       const next = rows.find((r) => !r.is_posted);
       const left = posted.length ? posted[posted.length - 1]!.remaining_principal_paise : (rows[0]?.principal_paise ?? 0);
-      put(host,
+      return h("div", null,
         h("p", { class: "emi-summary" },
           h("strong", null, `${posted.length} of ${rows.length} instalments posted`),
           ` · ${formatPaise(left)} principal left`,
@@ -757,10 +768,7 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
           r.is_posted ? badge("Posted", "ok") : badge(`Upcoming · ${shortDate(r.posts_on)}`, "open")))),
         rows.some((r) => r.fee_component_paise > 0)
           ? h("p", { class: "muted" }, `Instalment 1 includes the ${formatPaise(rows[0]!.processing_fee_paise)} processing fee.`) : null);
-    } catch (e) {
-      host.replaceChildren(h("p", { class: "warn-text" }, "The schedule could not be loaded."));
-      throw e;
-    }
+    });
   }
 
   // Reward-ledger entries per transaction, read once with the history (display only; a failure just leaves them out).
@@ -893,8 +901,13 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
   for (const el of [fType, fCat, fFrom, fTo]) el.addEventListener("change", onFilter);
   sortSel.addEventListener("change", () => { shown = PAGE; renderHistory(); });
   clearBtn.addEventListener("click", () => { for (const el of [fType, fCat, fMerchant, fFrom, fTo]) el.value = ""; onFilter(); });
-  filterSel.addEventListener("change", () => { void loadHistory().catch(toastError); });
-  void loadHistory().catch(() => put(historyHost, h("p", { class: "muted" }, "Transactions could not be loaded.")));
+  // a failed load replaces the list (never the previous card's rows under the new choice), with the reason and Retry
+  const reloadHistory = (): void => {
+    put(historyHost, h("p", { class: "muted" }, "Loading…"));
+    void loadHistory().catch((e: unknown) => put(historyHost, loadError<HTMLElement>(h, "Transactions", e, reloadHistory)));
+  };
+  filterSel.addEventListener("change", reloadHistory);
+  reloadHistory();
   root.append(
     h("div", { class: "row between wrap page-head" },
       h("h1", null, "Transactions"),

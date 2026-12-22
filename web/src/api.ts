@@ -39,6 +39,20 @@ export class ApiError extends Error {
   }
 }
 
+/** How long a request may take before the app stops waiting: a read is retried safely; a write (an import runs the
+ *  whole rebuild) gets longer, and may still have gone through when this fires. */
+export const READ_TIMEOUT_MS = 30_000, WRITE_TIMEOUT_MS = 180_000;
+
+/** No answer in time. The request may still be running on the server: `write` says whether it could change data. */
+export class TimeoutError extends ApiError {
+  constructor(public write: boolean) { super(0, "no answer in time", null); }
+}
+
+/** Lines one message shows at most; the rest are counted. */
+export const MAX_ERROR_LINES = 6;
+const capLines = (lines: string[]): string[] =>
+  lines.length > MAX_ERROR_LINES ? [...lines.slice(0, MAX_ERROR_LINES - 1), `…and ${lines.length - MAX_ERROR_LINES + 1} more.`] : lines;
+
 /** Anything that names a host, URL, file path or server internals. */
 const INTERNAL = /https?:\/\/|localhost|\b\d{1,3}(\.\d{1,3}){3}\b|duckdb|uvicorn|traceback|<html|database (unavailable|constraint)|\b(binder|catalog|constraint|io|conversion|parser|invalid input) ?(error|exception)\b|\b[a-z]:\\|(^|[\s'"(])\/([\w.-]+\/)+|\.(py|db)\b/i;
 const GENERIC = "Something went wrong on our side. Please try again.";
@@ -73,17 +87,24 @@ function detailLines(detail: unknown): string[] {
 export function describeError(e: unknown): { title: string; lines: string[] } {
   if (e instanceof ConfigurationError) return { title: "CardLedger is not configured", lines: [e.message] };
   if (!(e instanceof ApiError)) return { title: "Unexpected error", lines: [safeText(e instanceof Error ? e.message : String(e))] };
-  const lines = detailLines(e.detail).map(safeText);
+  if (e instanceof TimeoutError) return e.write
+    ? { title: "No answer from CardLedger yet", lines: ["Your change may still have been saved. Reload the page and check before trying it again."] }
+    : { title: "CardLedger is taking too long to answer", lines: ["Check your connection, then retry."] };
+  const lines = capLines(detailLines(e.detail).map(safeText));
   switch (e.status) {
     case 0: return { title: "Cannot reach CardLedger", lines: ["Check your connection, then retry."] };
     case 404: return { title: "Not found", lines };
     case 409: return { title: "Conflict — nothing was changed", lines };
     case 413: return { title: "File too large", lines };
     case 422: return { title: "Validation failed — please fix and retry", lines };
+    case 502: case 504: return { title: "CardLedger did not answer", lines: ["Wait a moment, then retry."] };
     case 503: return { title: "CardLedger is busy", lines: ["Wait a moment and retry."] };
     case 500: {
+      // a run that failed answers 500 with the run itself (its status); anything else is the server's own failure
       const b = e.body as Partial<RunPayload> | undefined;
-      return { title: "Your figures could not be updated", lines: b?.error ? [safeText(b.error)] : lines };
+      if (b && typeof b === "object" && "status" in b)
+        return { title: "Your figures could not be updated", lines: [...(b.error ? [safeText(b.error)] : []), "Try your last change again. If it keeps failing, open System Health."] };
+      return { title: "Something went wrong on our side", lines: ["Try again in a moment. If it keeps happening, reload the page."] };
     }
     default: return { title: `Request failed (HTTP ${e.status})`, lines };
   }
@@ -97,13 +118,20 @@ async function request<T>(method: string, path: string, body?: unknown, form?: F
     (init.headers as Record<string, string>)["Content-Type"] = "application/json";
   }
   if (BASE === null) throw new ConfigurationError();
-  let res: Response;
+  const write = method !== "GET";
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), write ? WRITE_TIMEOUT_MS : READ_TIMEOUT_MS);
+  init.signal = stop.signal;
+  let res: Response, text: string;
   try {
     res = await fetch(`${BASE}${path}`, init);
+    text = await res.text();  // the body can stall too
   } catch (err) {
+    if (stop.signal.aborted) throw new TimeoutError(write);
     throw new ApiError(0, err instanceof Error ? err.message : "network error", null);
+  } finally {
+    clearTimeout(timer);
   }
-  const text = await res.text();
   let data: unknown = null;
   if (text) {
     try { data = JSON.parse(text); } catch { data = text; }

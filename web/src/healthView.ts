@@ -21,6 +21,13 @@ export function findingRow<N>(h: MakeEl<N>, p: PlainCheck, severity: string,
     o.offers ?? null);
 }
 
+/** The check whose rows the Quarantine view lists. */
+export const QUARANTINE_CHECK = "BRONZE_QUARANTINE";
+
+/** Under that warning: a quiet link to the rows themselves. The page header's "Open Quarantine" stays the one button. */
+export const quarantineOffer = <N>(h: MakeEl<N>, href: string): N =>
+  h("p", { class: "how-to-fix" }, h("a", { href, class: "text-link" }, "See the rows in Quarantine"));
+
 export interface Described { heading: string; text: string }
 
 /** The two controls every section has, built by this one function: Dismiss all (only with 2+ active warnings; the

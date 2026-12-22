@@ -230,7 +230,8 @@ export function kebab(label: string, actions: MenuAction[]): HTMLElement {
   const list = h("div", { class: "kebab-list", role: "menu", hidden: true },
     actions.map((a) => h("button", {
       type: "button", role: "menuitem", class: `menu-item${a.danger ? " danger" : ""}`,
-      onclick: () => { closeKebab(); void Promise.resolve(a.run()).catch(toastError); },
+      // the ⋮ button takes the focus back first, so a dialog the action opens returns it there, not to a hidden item
+      onclick: () => { closeKebab(); btn.focus(); void Promise.resolve(a.run()).catch(toastError); },
     }, a.label)));
   const btn = h("button", { type: "button", class: "btn ghost kebab-btn", "aria-label": label, "aria-haspopup": "menu", "aria-expanded": "false" }, "⋮");
   btn.addEventListener("click", () => {

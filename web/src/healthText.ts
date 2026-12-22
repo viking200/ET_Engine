@@ -81,7 +81,7 @@ const CHECKS: Record<string, { title: string; problems: Record<string, Problem> 
     title: "Unreadable import rows",
     problems: {
       quarantined_rows: (n) => [`${count(n, "row")} from your last import could not be read and ${is(n, "was", "were")} left out.`,
-        "Correct the date, amount or type in your file and import it again. Rows already added are not duplicated."],
+        "Correct those rows in your file and import it again; Quarantine lists which rows and why. Rows already added are not duplicated."],
     },
   },
   SILVER_REJECTS: {

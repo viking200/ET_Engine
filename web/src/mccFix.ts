@@ -10,7 +10,7 @@ import type { MccChange, MccMismatch, MccPurchase, RunPayload } from "./types";
 export type MakeEl<N> = (tag: keyof HTMLElementTagNameMap, attrs: Record<string, unknown> | null,
   ...kids: (N | string | null | (N | string | null)[])[]) => N;
 
-/** Items listed before "Show all". */
+/** Items listed before "Show more". */
 export const LIST_LIMIT = 8;
 
 /** The updated list code by code, marking those the previous one did not have. */
@@ -23,14 +23,14 @@ export function mccDiff(previous: string | null, updated: string | null): { code
 export const withoutExamples = (detail: string): string =>
   detail.split(";").filter((part) => !/^\s*mcc_mismatch=/.test(part)).join(";");
 
-/** A list of at most LIST_LIMIT items, the rest behind "Show all N <noun>" (a native disclosure). */
-function cappedList<N>(h: MakeEl<N>, cls: string, items: N[], noun: string): N[] {
+/** A list of at most `limit` items, the rest behind "Show N more <noun>" / "Show less" (a native disclosure). */
+export function cappedList<N>(h: MakeEl<N>, cls: string, items: N[], noun: string, limit = LIST_LIMIT): N[] {
   const list = (part: N[]) => h("ul", { class: cls }, part);
-  if (items.length <= LIST_LIMIT) return [list(items)];
-  return [list(items.slice(0, LIST_LIMIT)), h("details", { class: "disclosure show-all" },
-    h("summary", null, h("span", { class: "when-closed" }, `Show all ${items.length} ${noun}`),
-      h("span", { class: "when-open" }, "Show fewer")),
-    list(items.slice(LIST_LIMIT)))];
+  if (items.length <= limit) return [list(items)];
+  return [list(items.slice(0, limit)), h("details", { class: "disclosure show-all" },
+    h("summary", null, h("span", { class: "when-closed" }, `Show ${items.length - limit} more ${noun}`),
+      h("span", { class: "when-open" }, "Show less")),
+    list(items.slice(limit)))];
 }
 
 /** Under the warning: one offer per rule and code, each with its own button. */
@@ -58,7 +58,8 @@ export function receiptView<N>(h: MakeEl<N>, r: MccReceipt, on: {
     h("button", { type: "button", class: cls, onclick: (e: Event) => run(r, e.currentTarget as HTMLButtonElement) }, label);
   return h("section", { class: "panel compact mcc-receipt" },
     h("div", { class: "row between wrap" }, h("h2", null, `MCC ${r.added.join(", ")} added to a rule`),
-      action("Dismiss", "btn sm ghost", on.dismiss)),
+      // for this visit only: not the remembered "Dismiss" of a warning, so it is not called that
+      action("Hide receipt", "btn sm ghost", on.dismiss)),
     h("dl", { class: "facts" }, fact("Card", [r.card_name]), fact("Rule", [r.rule_name]), fact("Merchant", [r.merchant]),
       fact("Purchases affected", [String(r.purchases.length)])),
     h("dl", { class: "facts" }, fact("Previous MCCs", [r.previous ?? "None"]), fact("Updated MCCs", updated)),

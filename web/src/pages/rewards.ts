@@ -1,8 +1,9 @@
 import { api } from "../api";
+import { loadInto } from "../errorView";
 import { formatBps, formatPaise } from "../money";
 import { attribution, capStatusLabel, cardName, filterCaps, LEDGER_NOTE, ledgerMeta, remainingText, windowPeriod, windowType, windowValue, type CapFilter } from "../rewardsView";
 import type { Ctx } from "../state";
-import type { CapUsage, LedgerRow } from "../types";
+import type { CapUsage, Envelope, LedgerRow } from "../types";
 import { badge, empty, h, select, table } from "../ui";
 
 function capBar(c: CapUsage): HTMLElement {
@@ -53,10 +54,9 @@ export async function renderRewards(ctx: Ctx): Promise<HTMLElement> {
 
   // --- ledger with filters
   const host = h("div");
-  const load = async () => {
-    host.replaceChildren(h("p", { class: "muted" }, "Loading…"));
-    const env = await api.rewardLedger(uid, filter);
-    host.replaceChildren(env.data.length ? table<LedgerRow>([
+  // a filter change that fails says why, with Retry, instead of leaving "Loading…" behind
+  const load = () => loadInto<HTMLElement, Envelope<LedgerRow>>(h, (n) => host.replaceChildren(n), "The reward ledger",
+    () => api.rewardLedger(uid, { ...filter }), (env) => env.data.length ? table<LedgerRow>([
       { head: "Transaction", cls: "txn-cell", cell: (r) => h("div", null, h("strong", null, attribution(r)), h("div", { class: "muted" }, ledgerMeta(cards, r))) },
       { head: "Type", cell: (r) => badge(r.entry_type) },
       { head: "Eligible", cls: "num", cell: (r) => formatPaise(r.eligible_spend_paise) },
@@ -66,7 +66,6 @@ export async function renderRewards(ctx: Ctx): Promise<HTMLElement> {
       { head: "Cap status", cell: (r) => badge(capStatusLabel(r.cap_status), r.cap_status.toLowerCase().replace(/_/g, "-")) },
       { head: "Settlement", cell: (r) => r.settlement_status.toLowerCase() },
     ], env.data) : h("p", { class: "muted" }, "No ledger entries match."));
-  };
   const on = (key: keyof typeof filter) => (e: Event) => { filter[key] = (e.target as HTMLSelectElement).value; void load(); };
   const fCard = select("card", cardOptions, "");
   const fType = select("type", [["", "All entries"], ["ACCRUAL", "Accruals"], ["CLAWBACK", "Clawbacks"]], "");
