@@ -4,7 +4,36 @@
 **Phase 1, Phase 2, Stage 3A and Stage 3B complete and passing (2026-12-16).**
 **DE hardening in progress: PR B to PR G are merged to `main` (`311e385`, 2026-12-21). Next: not chosen yet.**
 Baseline on `main`: **515 pytest** (509 + 6 from PR G), **595/595 vitest**, `npm --prefix web run build` green.
-Sections below headed "uncommitted" were written before their commit; all of that work is now on `main`.
+Sections below headed "uncommitted" were written before their commit; all of that work is now on `main`, except the Budget
+Plotter section directly below.
+
+## Budget & Savings Plotter — read-only advice (2026-12-23, uncommitted, `feat/budget-advisor-plan`)
+Full suites: **594/594 pytest** (515 + 79), **669/669 vitest** (635 + 34), web build green. No schema, pipeline, CapBook,
+reward-rule or `connect()` change; `sql/`, Bronze/Silver/Gold code, CSV import and transaction entry are untouched.
+- `budget_advisor.py`: `plan_budget` is pure (rows + `as_of` in, plan out); `get_budget_plan` only SELECTs from silver and
+  the latest run. `GET /users/{id}/budget-plan` (`target_min`, `target_max`, `months` 3|6, `priority_overrides`,
+  `category_overrides`, `exclude_months`): the choices shape one answer and are stored nowhere. A test compares every row of
+  every table before and after the call. Every refusal is a plain sentence (422).
+- **`category_overrides` stay request-only on purpose:** reward rules match on `silver.category`, so saving a category
+  would change rewards.
+- Spend is per calendar month: refunds take their purchase's category in the refund's month; EMIs count per instalment by
+  `posts_on` and, like fees, have no priority; repayments are ignored. A refunded EMI cancels that plan's later instalments
+  and the rest is a credit in the refund's month.
+- Window = latest 3 or 6 complete months, anchored on the full-window median. Caps, savings and the floor need 4 complete
+  months. A high month is noted only at >= 1.4x the median AND above `target_max` AND (once calibrated) the floor above the
+  median; a low one at <= 0.4x. Nothing is left out unless the user does it.
+- Choices the spec left open: the floor is the 30th percentile (nearest rank) of the month-to-month changes, because one
+  odd month spoils two of the three changes that 4 months give; confidence is High from 7 complete months with a full
+  window; `savings.kind` has a fourth value, `WITHIN_TARGET`; the recommended tiers are the `RECOMMENDED_TIERS` table.
+- Web: `budgetText.ts` (all wording), `budgetView.ts` (pure views + draft), `pages/budget.ts`. The draft is kept per
+  profile until a reload; an answer that was overtaken is dropped.
+- **Deviation from the earlier "nav = Overview / Transactions / Rewards / Setup only" decision (Web shell, below):** one
+  line in the `TABS` array of `web/src/main.ts` (declared at line 31 before this change) adds Budget Plotter as a fifth tab.
+  At 375 px the tab bar now scrolls sideways to reach Setup.
+- Checked in headless Edge on scratch data (22 checks): copy per state, quick tier changes, Retry, Esc and focus return,
+  the dialog without scrolling on desktop and at 375x667.
+- **Next:** review and commit. The live profile has no complete month yet, so it shows the no-history state until
+  1 January 2027 or an import of older statements.
 
 ## DE hardening — PR G: CapBook running totals (merged, `perf/capbook-lookup`)
 Files: `gold.py` (+44/-34), `tests/test_rewards_and_caps.py`. No schema, API, reward-rule or rounding change. Full suite:
