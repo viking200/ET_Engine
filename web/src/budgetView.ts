@@ -3,8 +3,8 @@
 // the server; wording is in budgetText.ts.
 import {
   APPLY_SUGGESTED, AS_RECORDED, capLabel, categoryLabel, confidenceText, culpritsText, currentMonthText, floorText, headline,
-  HOW_IT_WORKS, merchantLabel, MERCHANTS_NOTE, merchantSpend, noteText, OPEN_HEALTH, PAUSED, raiseLabel, REBUILD_FAILED_FIX,
-  savingsText, stateBanner, TIER_LABEL, TIER_OPTIONS, uncoveredText,
+  HOW_IT_WORKS, merchantLabel, MERCHANTS_NOTE, merchantSpend, noteText, OPEN_HEALTH, PAUSED, PRIORITY_ORDER, raiseLabel,
+  REBUILD_FAILED_FIX, savingsText, stateBanner, TIER_LABEL, TIER_OPTIONS, uncoveredText,
 } from "./budgetText";
 import { cycleLabel } from "./cycleView";
 import type { MakeEl } from "./mccFix";
@@ -127,7 +127,7 @@ function categoriesPanel<N>(h: MakeEl<N>, p: BudgetPlan, d: Draft, on: BudgetAct
   return h("section", { class: "panel" },
     h("div", { class: "row between wrap" }, h("h2", null, "Categories and priorities"),
       pending ? button(h, APPLY_SUGGESTED, "apply", on.applySuggested) : null),
-    h("p", { class: "muted" }, "Nothing is locked or cut until you choose a priority."),
+    h("p", { class: "muted" }, PRIORITY_ORDER),
     shortList(h, "categories", p.categories.map((c) => categoryRow(h, p, c, on)), d.open.categories, on),
     committed.length ? h("dl", { class: "facts budget-committed" }, committed.map(([label, paise]) => fact(h, `${label} (already committed)`, `${formatPaise(paise)} in a typical month`))) : null);
 }

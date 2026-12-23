@@ -21,8 +21,9 @@ export const AS_RECORDED = "As recorded";
 
 export const TIER_LABEL: Record<BudgetTier, string> = { HIGH: "High", MEDIUM: "Medium", LOW: "Low" };
 export const TIER_OPTIONS: [BudgetTier | "", string][] = [
-  ["", "No priority"], ["HIGH", "High: locked"], ["MEDIUM", "Medium: review first"], ["LOW", "Low: cut first"],
+  ["", "No priority"], ["HIGH", TIER_LABEL.HIGH], ["MEDIUM", TIER_LABEL.MEDIUM], ["LOW", TIER_LABEL.LOW],
 ];
+export const PRIORITY_ORDER = "Priority order: High – Protected from reductions · Medium – Requires user review · Low – Trim first";
 
 /** How spend is counted, for the "How this is worked out" disclosure. */
 export const HOW_IT_WORKS = [
