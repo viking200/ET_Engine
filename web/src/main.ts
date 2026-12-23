@@ -11,6 +11,7 @@ import {
 } from "./profiles";
 import "./style.css";
 import { ApiError, api, describeError, isPublicDemo } from "./api";
+import { renderBudget } from "./pages/budget";
 import { renderDq } from "./pages/dq";
 import { renderOverview } from "./pages/overview";
 import { renderQuarantine } from "./pages/quarantine";
@@ -27,11 +28,12 @@ type Page = (c: Ctx) => Promise<HTMLElement>;
 /** The home view: where the CardLedger mark goes. */
 const HOME = "overview";
 
-/** The four primary tabs shown in the main nav. */
+/** The primary tabs shown in the main nav. Budget Plotter is the fifth, added to the original four (HANDOFF_STATE.md). */
 const TABS: [string, string, Page][] = [
   ["overview", "Overview", renderOverview],
   ["transactions", "Transactions", renderTransactions],
   ["rewards", "Rewards", renderRewards],
+  ["budget", "Budget Plotter", renderBudget],
   ["setup", "Setup", renderSetup],
 ];
 /** Pages reachable by route but not in the main nav (System Health opens from the footer, Quarantine from there). */

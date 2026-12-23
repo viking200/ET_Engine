@@ -1,5 +1,5 @@
 import type {
-  CapUsage, Card, ConfigCheck, CycleStatusRow, CycleSummary, DeletePayload, DeleteResult, DqResult, EmiPlan, EmiRow, Envelope,
+  BudgetPlan, BudgetQuery, CapUsage, Card, ConfigCheck, CycleStatusRow, CycleSummary, DeletePayload, DeleteResult, DqResult, EmiPlan, EmiRow, Envelope,
   KnownMerchant, LedgerRow, Mapping, MccChange, MccMismatch, QuarantineRow,
   RunPayload, Rule, SilverTxn, TransactionBody, User,
 } from "./types";
@@ -217,6 +217,12 @@ export const api = {
   dqResults: (id: string) => request<Envelope<DqResult>>("GET", `${u(id)}/gold/dq-results`),
   quarantine: (id: string, page: { limit: number; offset: number }) =>
     request<Envelope<QuarantineRow>>("GET", `${u(id)}/quarantine${q(page)}`),
+  /** Read only: the choices in `b` shape this one answer and are stored nowhere. */
+  budgetPlan: (id: string, b: BudgetQuery) => {
+    const json = (o: Record<string, string>) => (Object.keys(o).length ? JSON.stringify(o) : undefined);
+    return request<BudgetPlan>("GET", `${u(id)}/budget-plan${q({ target_min: b.target_min, target_max: b.target_max, months: b.months,
+      priority_overrides: json(b.priority_overrides), category_overrides: json(b.category_overrides), exclude_months: b.exclude_months.join(",") })}`);
+  },
   configChecks: (id: string) => request<ConfigCheck[]>("GET", `${u(id)}/config-checks`),
   mccMismatches: (id: string) => request<MccMismatch[]>("GET", `${u(id)}/mcc-mismatches`),
   /** Only ever sent from a click: nothing else changes a rule. */

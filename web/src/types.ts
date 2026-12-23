@@ -259,6 +259,56 @@ export interface QuarantineRow {
   run_id: string; ingested_at: string;
 }
 
+// --- Budget Plotter (GET /budget-plan): advice only, every figure computed by the server -------------------------
+export type BudgetTier = "HIGH" | "MEDIUM" | "LOW";
+export type BudgetState = "NO_HISTORY" | "PARTIAL_WINDOW" | "READY" | "REBUILD_FAILED";
+
+/** What a plan is asked for. None of it is stored: it shapes this one answer. */
+export interface BudgetQuery {
+  target_min?: number; target_max?: number; months: 3 | 6;
+  priority_overrides: Record<string, BudgetTier>;
+  /** merchant -> category, for the plan only (reward rules match on the recorded category). */
+  category_overrides: Record<string, string>;
+  exclude_months: string[];
+}
+
+export interface BudgetCategory {
+  category: string;
+  /** null until the user picks one or applies the suggestions. */
+  tier: BudgetTier | null; suggested_tier: BudgetTier | null;
+  median_paise: number | null; lowest_paise: number | null;
+  /** The most a cap could take off a typical month without going below the lowest month in the window. */
+  cap_room_paise: number | null; suggested_cap_paise: number | null; current_paise: number;
+  months: { month: string; spent_paise: number }[];
+}
+export interface BudgetMerchant { merchant: string; category: string; moved: boolean; spent_paise: number; current_paise: number }
+export interface BudgetTarget { min_paise: number; max_paise: number }
+export interface BudgetNote { code: "LOW_OUTLIER" | "HIGH_SPIKE"; month: string; spent_paise: number }
+
+export interface BudgetPlan {
+  run: { status: string; finished_at: string | null } | null; dq_failed: boolean;
+  data_state: BudgetState; as_of: string;
+  window: { months_requested: number; complete_months: number; used: string[]; excluded: string[] };
+  /** The months in use and the ones left out, oldest first. */
+  months: { month: string; spent_paise: number; emi_paise: number; fees_paise: number; included: boolean }[];
+  current_month: { month: string; spent_paise: number | null; emi_paise: number | null; fees_paise: number | null };
+  target: BudgetTarget | null;
+  confidence: { level: "LOW" | "MEDIUM" | "HIGH" };
+  floor: { state: "NOT_ENOUGH_HISTORY" | "CALIBRATED"; paise: number | null; months_needed: number };
+  totals: { median_paise: number | null; months_over_target: number | null; max_month: { month: string; spent_paise: number } | null };
+  committed: { emi_paise: number | null; fees_paise: number | null };
+  categories: BudgetCategory[]; merchants: BudgetMerchant[];
+  recommended: { category: string; tier: BudgetTier }[];
+  notes: BudgetNote[];
+  gap: {
+    total_paise: number | null; covered_paise: number | null; remaining_uncovered_gap_paise: number | null;
+    /** The target that would leave nothing uncovered (null when nothing is). */
+    target_to_close_paise: number | null; culprits: { category: string; median_paise: number }[];
+  };
+  /** `amount_paise` is null while paused or when there is nothing to estimate, never 0. */
+  savings: { kind: "PAUSED" | "OVER_BUDGET" | "AVOIDED_OVERRUN" | "WITHIN_TARGET"; amount_paise: number | null };
+}
+
 /** A purchase whose MCC is not on its merchant rule's list. */
 export interface MccPurchase { txn_id: string; txn_date: string; amount_paise: number; merchant: string }
 

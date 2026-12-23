@@ -52,6 +52,7 @@ from .bronze import (
     ALL_COLUMNS, BronzeFileError, _read_csv, compute_row_hash, file_sha256, parse_record, read_tombstones,
     rollback_ingestion,
 )
+from .budget_advisor import BudgetInputError, get_budget_plan, parse_request
 from .config_loader import (
     ConfigError, ProfileNameTaken, ProfileNotFound, _insert_entities, delete_profile, init_schema, lint_config,
     read_config, register_user, rename_user,
@@ -1040,6 +1041,28 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 (flat route table)
         with store.session() as con:
             return _filtered_read(con, user_id, "bronze_quarantine", "ingested_at DESC, file_hash, source_row_number",
                                   {"reason_code": reason_code}, limit, offset)
+
+    # -- advice --
+    @app.get("/users/{user_id}/budget-plan")
+    def budget_plan(store: StoreDep, user_id: UserPath, target_min: str | None = None, target_max: str | None = None,
+                    months: str | None = None, priority_overrides: str | None = None,
+                    category_overrides: str | None = None, exclude_months: str | None = None) -> dict[str, Any]:
+        """Monthly spend against a target, with suggested caps (see budget_advisor.py). Read only: the choices sent
+        here shape this answer and are not stored. Amounts are paise; the overrides are JSON objects ({category:
+        HIGH|MEDIUM|LOW}, {merchant: category}); ``exclude_months`` is a comma list of YYYY-MM. All are taken as text so
+        that a bad one is refused in a plain sentence."""
+        try:
+            request = parse_request(target_min=target_min, target_max=target_max, months=months,
+                                    priority_overrides=priority_overrides, category_overrides=category_overrides,
+                                    exclude_months=exclude_months)
+        except BudgetInputError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        with store.session() as con:
+            _require_user(con, user_id)
+            env = _envelope(con, user_id, [])
+            run = env["run"] and {k: env["run"][k] for k in ("status", "finished_at")}
+            return {"run": run, "dq_failed": env["dq_failed"],
+                    **get_budget_plan(con, user_id, as_of=date.today(), **request)}
 
     # -- payments / clearing --
     @app.post("/users/{user_id}/cards/{card_id}/payments")
