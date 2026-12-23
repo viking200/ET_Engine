@@ -201,8 +201,20 @@ describe("controls", () => {
 
   it("exactly three priorities, and none chosen to begin with", () => {
     const first = tags(view(plan("READY", 5)), "select")[0]!;
-    expect(tags(first, "option").map(text)).toEqual(["No priority", "High: locked", "Medium: review first", "Low: cut first"]);
+    expect(tags(first, "option").map(text)).toEqual(["No priority", "High", "Medium", "Low"]);
     expect(tags(first, "option").filter((o) => o.attrs.selected).map(text)).toEqual(["No priority"]);
+  });
+
+  it("says what the priorities mean under the heading, not in the options", () => {
+    expect(text(view(plan("READY", 5)))).toContain(
+      "Categories and prioritiesApply suggested tiersPriority order: High – Protected from reductions · Medium – Requires user review · Low – Trim first");
+  });
+
+  it("how it is worked out starts collapsed", () => {
+    const [how, ...others] = tags(view(over()), "details");
+    expect(others).toEqual([]);
+    expect(text(tags(how!, "summary")[0]!)).toBe("How this is worked out");
+    expect(how!.attrs.open).toBeUndefined();
   });
 
   it("a merchant shows its recorded category, and the plan's own once moved", () => {
