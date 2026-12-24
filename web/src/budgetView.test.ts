@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, READ_TIMEOUT_MS, TimeoutError } from "./api";
 import {
-  categoryLabel, confidenceText, headline, merchantLabel, noteText, savingsText, stateBanner, targetText,
+  categoryLabel, confidenceText, FUTURE_ROWS_NOTE, headline, merchantLabel, noteText, savingsText, stateBanner, TARGET_NEEDS_FROM,
+  TARGET_UPSIDE_DOWN, TARGET_ZERO, targetText,
 } from "./budgetText";
 import {
   type BudgetActions, BUDGET_LIST, budgetQuery, budgetView, categoryDetail, createLatest, DETAIL_MERCHANTS, DETAIL_MONTHS, type Draft,
-  newDraft, parseTarget, withCategory, withMonth, withRaisedTarget, withSuggested, withTier,
+  newDraft, parseTarget, TargetHint, withCategory, withMonth, withRaisedTarget, withSuggested, withTier,
 } from "./budgetView";
 import { all, type El, h, press, tags, text } from "./fakeEl";
 import { ParseError } from "./money";
@@ -271,9 +272,63 @@ describe("the draft", () => {
   it("reads the target boxes", () => {
     expect(parseTarget(" ", "")).toBeNull();
     expect(parseTarget("40,000", "₹45,000.50")).toEqual({ min_paise: 4_000_000, max_paise: 4_500_050 });
-    expect(parseTarget("", "45000")).toEqual({ min_paise: 4_500_000, max_paise: 4_500_000 });
-    for (const [a, b] of [["50000", "40000"], ["0", "40000"], ["", "0"], ["abc", ""]] as const) expect(() => parseTarget(a, b)).toThrow(ParseError);
-    expect(withRaisedTarget({ ...newDraft(), target: RANGE }, 4_800_050)).toMatchObject({ min: "40000", max: "48000.50", target: { min_paise: 4_000_000, max_paise: 4_800_050 } });
+    for (const [a, b] of [["50000", "40000"], ["0", "40000"], ["40000", "0"], ["abc", ""], ["", "abc"]] as const) expect(() => parseTarget(a, b)).toThrow(ParseError);
+  });
+});
+
+describe("a single target, or a range", () => {
+  const ONE = { min_paise: 4_000_000, max_paise: null };
+  const refusal = (from: string, to: string): unknown => {
+    try { parseTarget(from, to); } catch (e) { return e; }
+    return null;
+  };
+
+  it("“from” alone is one amount: no upper end is made up or sent", async () => {
+    expect(parseTarget("40000", "  ")).toEqual(ONE);
+    expect(parseTarget("40000", "40,000.00")).toEqual(ONE);
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => { urls.push(url); return new Response("{}"); }));
+    await api.budgetPlan("u1", budgetQuery({ ...newDraft(), target: ONE }));
+    expect(urls[0]).toMatch(/\/budget-plan\?target_min=4000000&months=3$/);
+  });
+
+  it("“to” below “from” is an error, with no swapping", () => {
+    const why = refusal("45000", "40000");
+    expect(why).toBeInstanceOf(ParseError);
+    expect(why).not.toBeInstanceOf(TargetHint);
+    expect((why as Error).message).toBe(TARGET_UPSIDE_DOWN);
+    expect((refusal("0", "") as Error).message).toBe(TARGET_ZERO);
+  });
+
+  it("“to” on its own is a hint asking for the starting target", () => {
+    for (const to of ["45000", "0"]) {
+      const why = refusal("  ", to);
+      expect(why).toBeInstanceOf(TargetHint);
+      expect((why as Error).message).toBe(TARGET_NEEDS_FROM);
+    }
+    expect(TARGET_NEEDS_FROM).toBe("Enter a starting target in “Monthly target from ₹” first.");
+  });
+
+  it("reads as one amount wherever it is shown, never as a range", () => {
+    expect(targetText(ONE)).toBe("monthly target of ₹40,000.00");
+    expect(noteText({ code: "HIGH_SPIKE", month: "2026-10", spent_paise: 9_000_000 }, ONE)).toBe("Oct 2026 (₹90,000.00) is noticeably above your monthly target of ₹40,000.00.");
+    const p = { ...over(), target: ONE };
+    expect(headline(p)).toBe("A typical month is ₹5,000.00 over your monthly target of ₹40,000.00.");
+    expect(text(view(p))).not.toContain(".00–");
+  });
+
+  it("raising a single target replaces it and leaves “to” blank; raising a range moves its upper end", () => {
+    expect(withRaisedTarget({ ...newDraft(), target: ONE, min: "40000" }, 4_800_050))
+      .toMatchObject({ min: "48000.50", max: "", target: { min_paise: 4_800_050, max_paise: null } });
+    expect(withRaisedTarget({ ...newDraft(), target: RANGE }, 4_800_050))
+      .toMatchObject({ min: "40000", max: "48000.50", target: { min_paise: 4_000_000, max_paise: 4_800_050 } });
+  });
+
+  it("the page marks “to” optional, and a hint does not mark the boxes as wrong (source text)", () => {
+    expect(pageSrc).toContain('field("to ₹ (optional)", max)');
+    expect(pageSrc).toContain("showProblem(e.message, e instanceof TargetHint)");
+    expect(pageSrc).toContain('problem.className = hint ? "muted" : "field-error";');
+    expect(pageSrc).toContain('if (wrong && !hint) el.setAttribute("aria-invalid", "true")');
   });
 });
 
@@ -322,6 +377,11 @@ describe("asking for a plan", () => {
 describe("the page and its tab (source text: there is no DOM here)", () => {
   it("is a tab of its own", () => {
     expect(mainSrc).toContain('["budget", "Budget Plotter", renderBudget]');
+  });
+
+  it("says under the title that future-dated rows wait for their date", () => {
+    expect(FUTURE_ROWS_NOTE).toBe("Future-dated transactions are excluded until their date.");
+    expect(pageSrc).toContain('h("p", { class: "muted" }, CALENDAR_NOTE),\n      h("p", { class: "muted" }, FUTURE_ROWS_NOTE)),');
   });
 
   it("only ever reads the plan, retries in place, and is not a form", () => {

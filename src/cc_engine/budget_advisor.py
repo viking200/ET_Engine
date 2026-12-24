@@ -14,6 +14,9 @@ What counts as spend, per CALENDAR month (statements use billing cycles, so the 
   * FEE       card fees and EMI processing fees, on the untiered fees line.
   * PAYMENT   ignored: repaying a card is not spending.
 
+The target is one amount (``target_min``), optionally a range up to ``target_max``. Spend is held against the ceiling:
+the upper end of a range, else the amount itself. No upper end is made up for a single amount.
+
 Windows and guards:
   * Only complete months count: from the first month with activity to the month before ``as_of``. Months without any
     activity in between count as zero. The month in progress is reported apart (``current_month``).
@@ -26,6 +29,11 @@ Windows and guards:
   * The floor is this user's own ordinary month-to-month change, taken over every complete month (left out of the window
     or not), and exists only from 4 complete months on. There is
     no default amount to fall back to.
+
+``dataset`` is what the web app compares a saved draft with (drafts live in the browser only): the months that have a
+transaction, the latest of them, and the category each merchant is recorded under now. It has nothing to do with how many
+complete months there are, and no choice in the request changes it. ``recorded_categories`` goes with it: the categories
+that have stored spending in the months on screen, whatever the request sorts its merchants into.
 
 Money is ``int`` paise throughout: medians and percentiles are taken here, because DuckDB's return DOUBLE.
 """
@@ -43,7 +51,7 @@ from typing import Any
 import duckdb
 
 from .parsing import normalize_text
-from .silver import OTHER_CATEGORY, cycle_key, cycle_key_add
+from .silver import OTHER_CATEGORY, UNKNOWN_MERCHANT, cycle_key, cycle_key_add
 
 TIERS = ("HIGH", "MEDIUM", "LOW")  # locked | review first, never cut by itself | the lever for suggested caps
 WINDOWS = (3, 6)
@@ -57,6 +65,7 @@ FLOOR_PERCENTILE = 30
 CULPRITS = 3
 MAX_NAME_LEN = 120        # same bound as cfg match keys (models.MatchKey)
 MAX_OVERRIDES = 1000
+MAX_MERCHANTS = 1000      # merchants named in ``dataset``, the latest used: statements can put a reference in every name
 MAX_TARGET_PAISE = 10**13
 
 # Recommended starting priorities: (category, tier, other spellings). Data only: a suggestion the user may apply or not.
@@ -139,6 +148,7 @@ class _Entry:
     category: str
     merchant: str
     paise: int
+    recorded: str = ""  # CATEGORY lines only: the stored category, before this request's merchant sorting
 
 
 def _emi_entries(plan: list[Instalment], refunds: list[SpendTxn], as_of: date) -> Iterable[_Entry]:
@@ -182,7 +192,7 @@ def _entries(txns: Collection[SpendTxn], instalments: Iterable[Instalment], as_o
                     emi_refunds[source.txn_id].append(t)
                 continue  # the purchase itself is spent instalment by instalment
             out.append(_Entry(month, "CATEGORY", category_overrides.get(source.merchant, source.category), source.merchant,
-                              t.amount_paise if t.txn_type == "PURCHASE" else -t.amount_paise))
+                              t.amount_paise if t.txn_type == "PURCHASE" else -t.amount_paise, source.category))
     for txn_id, plan in plans.items():
         out.extend(_emi_entries(plan, emi_refunds[txn_id], as_of))
     return out
@@ -204,16 +214,35 @@ def _floor(totals: list[int]) -> dict[str, Any]:
 
 
 def _notes(used: list[str], total: Mapping[str, int], median: int, floor: int | None,
-           target_max: int | None) -> list[dict[str, Any]]:
+           ceiling: int | None) -> list[dict[str, Any]]:
     notes = []
     for m in used:
         spent = total[m]
         if median > 0 and 10 * spent <= LOW_TENTHS * median:
             notes.append({"code": "LOW_OUTLIER", "month": m, "spent_paise": spent})
-        elif (target_max is not None and spent > target_max and 10 * spent >= SPIKE_TENTHS * median
+        elif (ceiling is not None and spent > ceiling and 10 * spent >= SPIKE_TENTHS * median
               and (floor is None or spent - median >= floor)):
             notes.append({"code": "HIGH_SPIKE", "month": m, "spent_paise": spent})
     return notes
+
+
+def _dataset(txns: Iterable[SpendTxn], as_of: date) -> dict[str, Any]:
+    """The state of the data itself (see the module docstring), the same for every request and order of import. A month
+    counts for its transactions: an instalment falling due, or a repayment, is not a new statement. A merchant is where
+    its latest purchase is: a refund carries the category of the purchase it reverses, which may be an old one. Purchases
+    without a merchant share one placeholder, which is nowhere in particular; EMI purchases are in no category here."""
+    months: set[str] = set()
+    merchants: dict[str, str] = {}
+    for t in sorted(txns, key=lambda t: (t.txn_date, t.txn_id)):
+        if t.txn_date > as_of or t.txn_type == "PAYMENT":
+            continue
+        months.add(cycle_key(t.txn_date))
+        if t.txn_type == "PURCHASE" and not t.is_emi and t.merchant != UNKNOWN_MERCHANT:
+            merchants.pop(t.merchant, None)  # put back at the end: the latest used last
+            merchants[t.merchant] = t.category
+    periods = sorted(months)
+    return {"transaction_months": periods, "latest_period_id": periods[-1] if periods else None,
+            "merchant_categories": dict(list(merchants.items())[-MAX_MERCHANTS:])}
 
 
 def plan_budget(txns: Collection[SpendTxn], instalments: Collection[Instalment], *, as_of: date, months: int = 3,
@@ -225,7 +254,9 @@ def plan_budget(txns: Collection[SpendTxn], instalments: Collection[Instalment],
 
     ``priority_overrides`` {category: tier} is all the planner knows of priorities: without an entry ``tier`` is None and
     only ``suggested_tier`` is filled in, so nothing is locked or cut until the user says so. ``rebuild_failed``: the rows
-    cannot be trusted (silver may be empty after a failed run), so no figure is given at all."""
+    cannot be trusted (silver may be empty after a failed run), so no figure is given at all. ``target_min`` is the
+    target; ``target_max`` makes it a range and is None for a single amount."""
+    ceiling = target_min if target_max is None else target_max
     tiers, moved = dict(priority_overrides or {}), dict(category_overrides or {})
     now = cycle_key(as_of)
     entries = [] if rebuild_failed else _entries(txns, instalments, as_of, moved)
@@ -262,7 +293,7 @@ def plan_budget(txns: Collection[SpendTxn], instalments: Collection[Instalment],
     typical = {c: median_paise([by_category[c][m] for m in used]) if used else None for c in names}
     lowest = {c: max(min(by_category[c][m] for m in used), 0) if used else None for c in names}
     room = {c: max(typical[c] - lowest[c], 0) if ready else None for c in names}
-    gap = max(median - target_max, 0) if ready and target_max is not None else None
+    gap = max(median - ceiling, 0) if ready and ceiling is not None else None
     cuts = share_out(gap, {c: room[c] for c in names if tiers.get(c) == "LOW"}) if gap else {}
     categories = [{
         "category": c, "tier": tiers.get(c), "suggested_tier": _SUGGESTED.get(c), "median_paise": typical[c],
@@ -273,7 +304,7 @@ def plan_budget(txns: Collection[SpendTxn], instalments: Collection[Instalment],
 
     covered = sum(cuts.values()) if gap is not None else None
     uncovered = gap - covered if gap is not None else None
-    over_worst = total[top] - target_max if gap is not None else 0
+    over_worst = total[top] - ceiling if gap is not None else 0
     savings: dict[str, Any] = {"kind": "PAUSED", "amount_paise": None}
     if gap:
         savings = {"kind": "OVER_BUDGET", "amount_paise": covered or None}
@@ -284,30 +315,32 @@ def plan_budget(txns: Collection[SpendTxn], instalments: Collection[Instalment],
     return {
         "data_state": state,
         "as_of": as_of.isoformat(),
+        "dataset": None if rebuild_failed else _dataset(txns, as_of),
         "window": {"months_requested": months, "complete_months": len(complete), "used": used, "excluded": left_out},
         "months": [{"month": m, "spent_paise": total[m], "emi_paise": lines["EMI"][m], "fees_paise": lines["FEES"][m],
                     "included": m in used} for m in sorted({*used, *left_out})],
         "current_month": {"month": now, "spent_paise": None if rebuild_failed else total[now],
                           "emi_paise": None if rebuild_failed else lines["EMI"][now],
                           "fees_paise": None if rebuild_failed else lines["FEES"][now]},
-        "target": None if target_max is None else {"min_paise": target_min, "max_paise": target_max},
+        "target": None if ceiling is None else {"min_paise": target_min, "max_paise": target_max},
         "confidence": {"level": "LOW" if not ready else "HIGH" if len(complete) >= HIGH_CONFIDENCE_MONTHS
                        and len(used) == months else "MEDIUM"},
         "floor": floor,
         "totals": {"median_paise": median,
-                   "months_over_target": sum(total[m] > target_max for m in used) if used and target_max is not None else None,
+                   "months_over_target": sum(total[m] > ceiling for m in used) if used and ceiling is not None else None,
                    "max_month": {"month": top, "spent_paise": total[top]} if top else None},
         "committed": {"emi_paise": median_paise([lines["EMI"][m] for m in used]) if used else None,
                       "fees_paise": median_paise([lines["FEES"][m] for m in used]) if used else None},
         "categories": categories,
+        "recorded_categories": sorted({e.recorded for e in entries if e.line == "CATEGORY" and e.month in {*used, now}}),
         "merchants": [{"merchant": m, "category": category_of[m], "moved": m in moved,
                        "spent_paise": sum(by_merchant[m][k] for k in used), "current_paise": by_merchant[m][now]}
                       for m in sorted(by_merchant, key=lambda m: (-sum(by_merchant[m][k] for k in used), -by_merchant[m][now], m))
                       if any(k in by_merchant[m] for k in (*used, now))],
         "recommended": [{"category": c, "tier": t} for c, t, _ in RECOMMENDED_TIERS],
-        "notes": _notes(used, total, median, floor["paise"], target_max) if used else [],
+        "notes": _notes(used, total, median, floor["paise"], ceiling) if used else [],
         "gap": {"total_paise": gap, "covered_paise": covered, "remaining_uncovered_gap_paise": uncovered,
-                "target_to_close_paise": target_max + uncovered if uncovered else None,
+                "target_to_close_paise": ceiling + uncovered if uncovered else None,
                 "culprits": [{"category": c["category"], "median_paise": c["median_paise"]} for c in categories
                              if c["tier"] != "HIGH" and c["median_paise"] > 0][:CULPRITS] if gap else []},
         "savings": savings,
@@ -364,10 +397,11 @@ def _names(text: str | None, what: str) -> dict[str, str]:
 def parse_request(*, target_min: str | None = None, target_max: str | None = None, months: str | None = None,
                   priority_overrides: str | None = None, category_overrides: str | None = None,
                   exclude_months: str | None = None) -> dict[str, Any]:
-    """The query text as keyword arguments for ``plan_budget``. A single target counts as both ends of the range."""
+    """The query text as keyword arguments for ``plan_budget``. ``target_max`` is optional and needs ``target_min``."""
     low, high = _target(target_min), _target(target_max)
-    low, high = low if low is not None else high, high if high is not None else low
-    if low is not None and low > high:
+    if low is None and high is not None:
+        raise BudgetInputError("Enter a starting monthly target first.")
+    if high is not None and low > high:
         raise BudgetInputError("The lower end of the monthly target is above the upper end.")
     window = (months or "").strip() or str(WINDOWS[0])
     if window not in map(str, WINDOWS):

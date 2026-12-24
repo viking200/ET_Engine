@@ -1,10 +1,12 @@
 // Budget Plotter: the draft a user builds up, what is asked of the server for it, and the views of its answer. Pure:
 // elements are made through the `h` passed in, so all of this renders in tests without a DOM. Every amount comes from
 // the server; wording is in budgetText.ts.
+import { type Baseline, type DraftReview, moves, type Question, questions } from "./budgetBaseline";
 import {
-  APPLY_SUGGESTED, AS_RECORDED, capLabel, categoryLabel, confidenceText, culpritsText, currentMonthText, floorText, headline,
-  HOW_IT_WORKS, merchantLabel, MERCHANTS_NOTE, merchantSpend, noteText, OPEN_HEALTH, PAUSED, PRIORITY_ORDER, raiseLabel,
-  REBUILD_FAILED_FIX, savingsText, stateBanner, TIER_LABEL, TIER_OPTIONS, uncoveredText,
+  APPLY_SUGGESTED, AS_RECORDED, ASSIGN_TIER, capLabel, categoryLabel, confidenceText, CONFIRM_NEEDED, confirmLabel, culpritsText,
+  currentMonthText, floorText, headline, HOW_IT_WORKS, KEEP_DRAFT, merchantLabel, MERCHANTS_NOTE, merchantSpend, notConfirmed, noteText,
+  OPEN_HEALTH, PAUSED, PRIORITY_ORDER, questionText, raiseLabel, REBUILD_FAILED_FIX, reviewText, savingsText, stateBanner,
+  TARGET_NEEDS_FROM, TARGET_UPSIDE_DOWN, TARGET_ZERO, TIER_LABEL, TIER_OPTIONS, uncoveredText, waitingText,
 } from "./budgetText";
 import { cycleLabel } from "./cycleView";
 import type { MakeEl } from "./mccFix";
@@ -16,7 +18,7 @@ export const BUDGET_LIST = 6;
 /** The detail dialog fits one screen: at most this many months and merchants. */
 export const DETAIL_MONTHS = 6, DETAIL_MERCHANTS = 5;
 
-// --- the draft: this visit only, never sent anywhere but in the plan request ------------------------------------
+// --- the draft: sent nowhere but in the plan request; stored only on Save draft (budgetDraft.ts) ----------------
 export type BudgetList = "categories" | "merchants";
 export interface Draft {
   /** The target boxes as typed. */
@@ -27,6 +29,8 @@ export interface Draft {
   moved: Record<string, string>;
   excluded: string[];
   open: Record<BudgetList, boolean>;
+  /** What the priorities were last looked at with (budgetBaseline.ts); missing until a plan has been on screen. */
+  baseline?: Baseline;
 }
 export const newDraft = (): Draft => ({ min: "", max: "", target: null, months: 3, tiers: {}, moved: {}, excluded: [], open: { categories: false, merchants: false } });
 
@@ -40,30 +44,51 @@ export const withSuggested = (d: Draft, categories: readonly BudgetCategory[]): 
   ...d, tiers: { ...Object.fromEntries(categories.flatMap((c) => (c.suggested_tier ? [[c.category, c.suggested_tier] as const] : []))), ...d.tiers },
 });
 
+/** The user's pick for a category in the plan. When that answers a question about it (budgetBaseline.ts), the name its
+ *  merchants had before goes too, once nothing is left under it and nothing else waits on it. */
+export function withAnswer(d: Draft, p: BudgetPlan, category: string, tier: BudgetTier | ""): Draft {
+  const next = withTier(d, category, tier);
+  if (!questions(d, p).has(category)) return next;
+  const waiting = tier ? [...questions(next, p).values()].flatMap((q) => q.from.map((o) => o.category)) : [];
+  const done = moves(d, p).filter((m) => m.whole && m.into.includes(category) && !waiting.includes(m.from));
+  // below the short list it was shown only because it waited: with the list open it stays where it was clicked
+  const below = p.categories.findIndex((c) => c.category === category) >= BUDGET_LIST;
+  return done.reduce((out, m) => withTier(out, m.from, ""), below ? { ...next, open: { ...next.open, categories: true } } : next);
+}
+
 export const withCategory = (d: Draft, merchant: string, category: string): Draft =>
   ({ ...d, moved: category ? { ...d.moved, [merchant]: category } : without(d.moved, merchant) });
 
 export const withMonth = (d: Draft, month: string, include: boolean): Draft =>
   ({ ...d, excluded: include ? d.excluded.filter((m) => m !== month) : [...new Set([...d.excluded, month])].sort() });
 
-/** The upper end of the target raised to `paise`; the lower end stays where the user put it. */
+/** A target in its one stored form: an upper end equal to the start is just that amount. */
+export const budgetTarget = (min_paise: number, max_paise: number | null): BudgetTarget =>
+  ({ min_paise, max_paise: max_paise === min_paise ? null : max_paise });
+
+/** The target raised to `paise`: a range moves its upper end; a single amount is replaced, and "to" stays blank. */
 export const withRaisedTarget = (d: Draft, paise: number): Draft => {
-  const target = { min_paise: d.target?.min_paise ?? paise, max_paise: paise };
-  return { ...d, target, min: paiseToInput(target.min_paise), max: paiseToInput(paise) };
+  const target = d.target && d.target.max_paise !== null ? budgetTarget(d.target.min_paise, paise) : budgetTarget(paise, null);
+  return { ...d, target, min: paiseToInput(target.min_paise), max: target.max_paise === null ? "" : paiseToInput(target.max_paise) };
 };
 
-/** The two target boxes -> a range. One box alone is a single amount; both empty is no target. */
-export function parseTarget(min: string, max: string): BudgetTarget | null {
-  const [low, high] = [min, max].map((s) => (s.trim() ? parseRupeesToPaise(s) : null)) as [number | null, number | null];
-  if (low === null && high === null) return null;
-  const target = { min_paise: (low ?? high)!, max_paise: (high ?? low)! };
-  if (target.min_paise === 0 || target.max_paise === 0) throw new ParseError("The target must be more than ₹0");
-  if (target.min_paise > target.max_paise) throw new ParseError("The first amount is above the second. Enter the lower end of your target first.");
-  return target;
+/** "to" was filled in before there is a target to start from: something to ask for, not a mistake in what was typed. */
+export class TargetHint extends ParseError {}
+
+/** The two target boxes. "from" is the target; "to" is optional and makes it a range. Both empty is no target. */
+export function parseTarget(from: string, to: string): BudgetTarget | null {
+  const [low, high] = [from, to].map((s) => (s.trim() ? parseRupeesToPaise(s) : null)) as [number | null, number | null];
+  if (low === null) {
+    if (high === null) return null;
+    throw new TargetHint(TARGET_NEEDS_FROM);
+  }
+  if (low === 0 || high === 0) throw new ParseError(TARGET_ZERO);
+  if (high !== null && high < low) throw new ParseError(TARGET_UPSIDE_DOWN);
+  return budgetTarget(low, high);
 }
 
 export const budgetQuery = (d: Draft): BudgetQuery => ({
-  target_min: d.target?.min_paise, target_max: d.target?.max_paise, months: d.months,
+  target_min: d.target?.min_paise, target_max: d.target?.max_paise ?? undefined, months: d.months,
   priority_overrides: d.tiers, category_overrides: d.moved, exclude_months: d.excluded,
 });
 
@@ -93,42 +118,53 @@ export interface BudgetActions {
 const button = <N>(h: MakeEl<N>, label: string, key: string, onclick: () => void, o: { cls?: string; aria?: string; expanded?: boolean } = {}): N =>
   h("button", { type: "button", class: `btn sm${o.cls ? ` ${o.cls}` : ""}`, dataset: { key }, "aria-label": o.aria, "aria-expanded": o.expanded === undefined ? undefined : String(o.expanded), onclick }, label);
 
-const choice = <N>(h: MakeEl<N>, key: string, aria: string, options: readonly (readonly [string, string])[], value: string, onPick: (v: string) => void): N =>
-  h("select", { class: "filter-select", dataset: { key }, "aria-label": aria, onchange: (e: Event) => onPick((e.currentTarget as HTMLSelectElement).value) },
+const choice = <N>(h: MakeEl<N>, key: string, aria: string, options: readonly (readonly [string, string])[], value: string, onPick: (v: string) => void, describedBy?: string): N =>
+  h("select", { class: "filter-select", dataset: { key }, "aria-label": aria, "aria-describedby": describedBy, onchange: (e: Event) => onPick((e.currentTarget as HTMLSelectElement).value) },
     options.map(([v, label]) => h("option", { value: v, selected: v === value }, label)));
 
-/** The first few rows, and one button that shows the rest or puts them away. */
-function shortList<N>(h: MakeEl<N>, name: BudgetList, rows: N[], open: boolean, on: BudgetActions): N[] {
-  return [h("ul", { class: "items" }, open ? rows : rows.slice(0, BUDGET_LIST)),
-    ...(rows.length > BUDGET_LIST ? [h("div", { class: "row end" },
+/** The first few rows (and any that must be seen), and one button that shows the rest or puts them away. */
+function shortList<N>(h: MakeEl<N>, name: BudgetList, rows: N[], open: boolean, on: BudgetActions, mustSee: (i: number) => boolean = () => false): N[] {
+  const short = rows.filter((_, i) => i < BUDGET_LIST || mustSee(i));
+  return [h("ul", { class: "items" }, open ? rows : short),
+    ...(rows.length > short.length ? [h("div", { class: "row end" },
       button(h, open ? "Show less" : "Show more", `toggle:${name}`, () => on.toggle(name), { cls: "ghost", expanded: open }))] : [])];
 }
 
 const fact = <N>(h: MakeEl<N>, label: string, value: string): N => h("div", { class: "fact" }, h("dt", null, label), h("dd", null, value));
 
-function categoryRow<N>(h: MakeEl<N>, p: BudgetPlan, c: BudgetCategory, on: BudgetActions): N {
-  const label = categoryLabel(c.category);
+/** The answer "No priority" to a question: the blank choice there means that it is not answered yet. */
+const NO_TIER = "NONE";
+/** A renamed category shows its old priority, not applied; a part of a split has none to show and must be given one. */
+const questionOptions = ({ tier }: Question): [string, string][] => (tier
+  ? [["", notConfirmed(tier)], ...TIER_OPTIONS.slice(1), [NO_TIER, TIER_OPTIONS[0]![1]]] : [["", ASSIGN_TIER], ...TIER_OPTIONS.slice(1)]);
+
+function categoryRow<N>(h: MakeEl<N>, p: BudgetPlan, c: BudgetCategory, i: number, q: Question | undefined, on: BudgetActions): N {
+  const label = categoryLabel(c.category), old = q?.tier, why = q ? `budget-why-${i}` : undefined;
   const facts = c.median_paise !== null ? `Typical month ${formatPaise(c.median_paise)} · lowest ${formatPaise(c.lowest_paise)}`
     : c.current_paise ? `${formatPaise(c.current_paise)} so far this month` : "No spending yet";
-  return h("li", { class: "item budget-row" },
+  return h("li", { class: `item budget-row${q ? " undecided" : ""}` },
     h("div", { class: "item-main" },
-      h("strong", null, label),
+      h("strong", null, label), q ? h("span", { class: "badge warn" }, old ? CONFIRM_NEEDED : ASSIGN_TIER) : null,
+      q ? h("div", { class: "budget-why", id: why }, questionText(q)) : null,
       h("div", { class: "muted" }, facts),
       c.suggested_cap_paise !== null ? h("div", { class: "budget-cap" }, `Suggested cap ${formatPaise(c.suggested_cap_paise)} a month`) : null,
-      !c.tier && c.suggested_tier ? h("div", { class: "muted" }, `Suggested: ${TIER_LABEL[c.suggested_tier]}`) : null),
-    choice(h, `tier:${c.category}`, `Priority of ${label}`, TIER_OPTIONS, c.tier ?? "", (v) => on.tier(c.category, v as BudgetTier | "")),
+      !c.tier && !old && c.suggested_tier ? h("div", { class: "muted" }, `Suggested: ${TIER_LABEL[c.suggested_tier]}`) : null),
+    choice(h, `tier:${c.category}`, `Priority of ${label}`, q ? questionOptions(q) : TIER_OPTIONS, c.tier ?? "",
+      (v) => on.tier(c.category, v === NO_TIER ? "" : v as BudgetTier | ""), why),
+    old ? button(h, confirmLabel(old), `confirm:${c.category}`, () => on.tier(c.category, old), { aria: `${confirmLabel(old)} for ${label}` }) : null,
     p.window.used.length ? button(h, "Details", `details:${c.category}`, () => on.details(c), { cls: "ghost", aria: `Details of ${label}` }) : null);
 }
 
-function categoriesPanel<N>(h: MakeEl<N>, p: BudgetPlan, d: Draft, on: BudgetActions): N | null {
+function categoriesPanel<N>(h: MakeEl<N>, p: BudgetPlan, d: Draft, asked: Map<string, Question>, on: BudgetActions): N | null {
   if (!p.categories.length && !p.committed.emi_paise && !p.committed.fees_paise) return null;
-  const pending = p.categories.some((c) => c.suggested_tier && !c.tier);
+  const pending = p.categories.some((c) => c.suggested_tier && !c.tier && !asked.has(c.category));
   const committed = ([["EMI instalments", p.committed.emi_paise], ["Card fees", p.committed.fees_paise]] as const).filter(([, paise]) => paise);
   return h("section", { class: "panel" },
     h("div", { class: "row between wrap" }, h("h2", null, "Categories and priorities"),
       pending ? button(h, APPLY_SUGGESTED, "apply", on.applySuggested) : null),
     h("p", { class: "muted" }, PRIORITY_ORDER),
-    shortList(h, "categories", p.categories.map((c) => categoryRow(h, p, c, on)), d.open.categories, on),
+    shortList(h, "categories", p.categories.map((c, i) => categoryRow(h, p, c, i, asked.get(c.category), on)), d.open.categories, on,
+      (i) => asked.has(p.categories[i]!.category)),
     committed.length ? h("dl", { class: "facts budget-committed" }, committed.map(([label, paise]) => fact(h, `${label} (already committed)`, `${formatPaise(paise)} in a typical month`))) : null);
 }
 
@@ -172,11 +208,13 @@ function uncovered<N>(h: MakeEl<N>, p: BudgetPlan, on: BudgetActions): N | null 
       raise ? button(h, raiseLabel(raise), "raise", () => on.raise(raise)) : null));
 }
 
-function summaryPanel<N>(h: MakeEl<N>, p: BudgetPlan, on: BudgetActions): N {
+function summaryPanel<N>(h: MakeEl<N>, p: BudgetPlan, asked: Map<string, Question>, on: BudgetActions): N {
   const banner = stateBanner(p), confidence = confidenceText(p), over = !!p.gap.total_paise;
   const top = p.totals.max_month, lines = [culpritsText(p), savingsText(p)];
+  const waiting = p.categories.map((c) => c.category).filter((c) => asked.has(c));
   return h("section", { class: "panel" },
     banner ? h("p", { class: "note budget-banner", role: "status" }, banner) : null,
+    waiting.length ? h("p", { class: "note budget-banner" }, waitingText(waiting)) : null,
     headline(p) ? h("h2", { class: over ? "budget-over" : "" }, headline(p)) : null,
     lines.map((line) => (line ? h("p", null, line) : null)),
     uncovered(h, p, on),
@@ -195,8 +233,13 @@ export function budgetView<N>(h: MakeEl<N>, p: BudgetPlan, d: Draft, on: BudgetA
   if (p.data_state === "REBUILD_FAILED") return h("div", { class: "banner error", role: "alert" },
     h("strong", null, stateBanner(p)), h("p", null, h("strong", null, "How to fix: "), REBUILD_FAILED_FIX),
     button(h, OPEN_HEALTH, "health", on.health));
-  return h("div", { class: "stack" }, summaryPanel(h, p, on), monthsPanel(h, p, on), categoriesPanel(h, p, d, on), merchantsPanel(h, p, d, on));
+  const asked = questions(d, p);
+  return h("div", { class: "stack" }, summaryPanel(h, p, asked, on), monthsPanel(h, p, on), categoriesPanel(h, p, d, asked, on), merchantsPanel(h, p, d, on));
 }
+
+/** The reminder that the saved draft was based on older data. It asks for nothing: every control works as before. */
+export const reviewNote = <N>(h: MakeEl<N>, r: DraftReview, keep: () => void): N => h("div", { class: "note" },
+  h("p", null, reviewText(r)), h("div", { class: "row wrap" }, h("button", { type: "button", class: "btn sm", onclick: keep }, KEEP_DRAFT)));
 
 /** One category, for the dialog: a fixed number of short lines, so that it never needs to scroll. */
 export function categoryDetail<N>(h: MakeEl<N>, c: BudgetCategory, merchants: readonly BudgetMerchant[]): N {

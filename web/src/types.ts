@@ -282,12 +282,24 @@ export interface BudgetCategory {
   months: { month: string; spent_paise: number }[];
 }
 export interface BudgetMerchant { merchant: string; category: string; moved: boolean; spent_paise: number; current_paise: number }
-export interface BudgetTarget { min_paise: number; max_paise: number }
+/** One monthly amount (`max_paise` null), or a range from `min_paise` up to `max_paise`. */
+export interface BudgetTarget { min_paise: number; max_paise: number | null }
 export interface BudgetNote { code: "LOW_OUTLIER" | "HIGH_SPIKE"; month: string; spent_paise: number }
+/** What a saved draft is compared with (budgetBaseline.ts). It describes the data alone: nothing in a request changes it. */
+export interface BudgetDataset {
+  /** Every month with a transaction, each once and oldest first, whatever order the statements were imported in. */
+  transaction_months: string[];
+  /** The last of them; null before the first transaction. */
+  latest_period_id: string | null;
+  /** merchant -> the category of its latest purchase. */
+  merchant_categories: Record<string, string>;
+}
 
 export interface BudgetPlan {
   run: { status: string; finished_at: string | null } | null; dq_failed: boolean;
   data_state: BudgetState; as_of: string;
+  /** Null after a failed update, and missing from an API older than this page: then nothing is compared. */
+  dataset?: BudgetDataset | null;
   window: { months_requested: number; complete_months: number; used: string[]; excluded: string[] };
   /** The months in use and the ones left out, oldest first. */
   months: { month: string; spent_paise: number; emi_paise: number; fees_paise: number; included: boolean }[];
@@ -298,6 +310,8 @@ export interface BudgetPlan {
   totals: { median_paise: number | null; months_over_target: number | null; max_month: { month: string; spent_paise: number } | null };
   committed: { emi_paise: number | null; fees_paise: number | null };
   categories: BudgetCategory[]; merchants: BudgetMerchant[];
+  /** Categories with stored spending in the months on screen, whatever this request's merchant sorting shows. */
+  recorded_categories?: string[];
   recommended: { category: string; tier: BudgetTier }[];
   notes: BudgetNote[];
   gap: {

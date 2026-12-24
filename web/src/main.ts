@@ -1,3 +1,4 @@
+import { removeSavedDraft } from "./budgetDraft";
 import { showDqBanner } from "./dqBanner";
 import { plainCheck, SEVERITY_LABEL } from "./healthText";
 import { activeWarningCount, forgetDismissals } from "./healthWarnings";
@@ -107,7 +108,7 @@ async function verifyUsers(): Promise<User[]> {
   // Names are refreshed from the server above; collapse same-name entries (the active profile wins).
   const clean = dedupeProfiles(keep, active);
   users.save(clean);
-  gone.forEach(forgetDismissals);  // a profile the database no longer has keeps nothing here
+  for (const id of gone) { forgetDismissals(id); removeSavedDraft(id); }  // a profile the database no longer has keeps nothing here
   if (active && !clean.some((u) => u.user_id === active)) localStorage.removeItem("cc.activeUser");
   return clean;
 }
