@@ -4,10 +4,125 @@
 **Phase 1, Phase 2, Stage 3A and Stage 3B complete and passing (2026-12-16).**
 **DE hardening in progress: PR B to PR G are merged to `main` (`311e385`, 2026-12-21). Next: not chosen yet.**
 Baseline on `main`: **515 pytest** (509 + 6 from PR G), **595/595 vitest**, `npm --prefix web run build` green.
-Sections below headed "uncommitted" were written before their commit; all of that work is now on `main`, except the Budget
-Plotter section directly below.
+Sections below headed "uncommitted" were written before their commit; all of that work is now on `main`, except the
+Overview section and the five Budget Plotter sections directly below.
 
-## Budget & Savings Plotter — read-only advice (2026-12-23, uncommitted, `feat/budget-advisor-plan`)
+## Overview Phase 3.2: "Notify me" (2026-12-26, uncommitted, `feat/budget-draft-persistence` on `84ca3c1`)
+**941/941 vitest** (892 + 49), typecheck and web build green, `tests/test_budget_advisor.py` 105/105. Full pytest not
+re-run: no Python, SQL, API or pipeline change. Layout checked in headless Edge at 375px against a scratch database.
+- `web/src/overviewAlerts.ts` + `overviewAlertText.ts` + `overviewNotifyView.ts`, wired in `pages/overview.ts`. Three
+  independent switches, all off: payment due dates (main), high utilization / limit breach, unpaid carry-forward.
+- Due dates: a statement with a balance is reminded once from 7 days before (`DUE_SOON_DAYS`), and once more when
+  overdue (one alert per card for all overdue statements). Utilization: at 80% (`HIGH_UTILIZATION_BPS`) and over the
+  limit, once per card, cycle, level and limit. Carry-forward: past-due balance, once per calendar month and again when
+  another statement goes past due. It goes by due date, not by cycle rows: a quiet month has no row.
+- With due dates and carry-forward both on, a newly overdue statement notifies twice (once for each).
+- `notify.ts` now also holds `deliver` (fallback status) and `readFlag` / `writeFlag` / `setFlag`, used by both screens.
+  Overview's sent keys are in their own scope, `cc.notified.v1.overview.<userId>`; choices in
+  `cc.overviewNotify.v1.<kind>.<userId>`; profile deletion drops both.
+- Nothing is sent while the latest run is FAILED. Checked only when Overview loads.
+- **Next:** manual QA of 3.1 and 3.2, then commit.
+
+## Budget Plotter Phase 3.1: "Notify me" (2026-12-25, uncommitted, `feat/budget-draft-persistence` on `84ca3c1`)
+**892/892 vitest** (844 + 48), `tests/test_budget_advisor.py` **105/105** (1 new; full pytest suite not re-run, no
+Python source changed), typecheck and web build green. No API, SQL or pipeline change.
+- `web/src/notify.ts`: shared, knows nothing of budgets. Permission is asked for only by `askPermission` (from a click);
+  `notifyOnce(scope, {key,title,body}, env)` records the key in `cc.notified.v1.<scope>` and returns a status, never throws.
+- `web/src/budgetAlerts.ts` + `budgetNotifyView.ts`: off by default, needs a saved draft with a target. Holds the server's
+  net spend against the saved target (upper end of a range): month in progress (MTD) and latest complete month (Final).
+  One alert per month, kind and target. Opt-in in `cc.budgetNotify.v1.<userId>`; Delete draft turns it off; a deleted
+  profile loses both keys.
+- Limits: checked only when Budget Plotter loads (no background delivery). Chrome on Android refuses `new Notification`
+  from a page, so it gets the in-app note; `sw.js` was not touched. A refund counts in the month the money came back.
+- **Next:** manual QA, then commit.
+
+## Budget Plotter drafts, Phase 2 polish: sorted categories, spelling changes, future-date line (2026-12-25, uncommitted, `feat/budget-draft-persistence`)
+**619/619 pytest** (617 + 2), **844/844 vitest** (822 + 22), typecheck and web build green. No SQL, pipeline, reward or
+date-cutoff change.
+- Fixed: a merchant sorted into an unused category, then Save or Keep, noted that category as existing, and a later real
+  move into it was not asked about. The plan now has `recorded_categories` (stored categories with spending in the months
+  on screen, whatever the request's `category_overrides`), and `budgetBaseline.inUse` uses it instead of the rows on screen.
+- Spelling changes: names alike once case, spaces, punctuation and a final "s" are ignored (`budgetBaseline.plain`; short
+  names keep the "s") are one category: "Category formatting changed (A -> B). Prior tier was X - confirm if you want to
+  keep it.", stored names as they are, the tier suggested and not applied, also while rows are left under the old spelling.
+  Merchants that went to another category keep the old wording. "&" / "and" and "-ies" plurals count as different names.
+- `FUTURE_ROWS_NOTE` under the page title: "Future-dated transactions are excluded until their date." One line at 375 px.
+- Checked in headless Edge on scratch data (16 checks), desktop and 375 px; 13 deliberate mistakes are each caught.
+- **Next:** manual QA, then commit all the Budget Plotter work together. Phase 3 not started.
+
+## Budget Plotter drafts, Phase 2: review reminder, renamed and split categories (2026-12-24, uncommitted, `feat/budget-draft-persistence`)
+**617/617 pytest** (610 + 7), **822/822 vitest** (762 + 60), typecheck and web build green. No SQL, pipeline or reward
+change. The Phase 1 tests pass as they were (one Python test, the failed rebuild, gained an assertion).
+- API, additive: the plan has `dataset` (`budget_advisor._dataset`): `transaction_months` (sorted, each once; purchases,
+  refunds and fees up to today), `latest_period_id`, and `merchant_categories` (merchant -> category of its latest purchase,
+  the 1,000 merchants used last). Null after a failed update. Nothing in the request changes it.
+- Stored draft: optional `baseline` `{latestPeriodId, categories, merchants: category -> names}`, the merchants only of
+  categories with a priority, so those names are now in `localStorage`. `schemaVersion` stays 1 (not released); a draft
+  without a baseline still loads and counts from `savedPeriodId`.
+- Reminder (`budgetBaseline.draftReview`): due when `latest_period_id` is past the baseline's, nothing else. January
+  imported after February changes nothing; `data_state` (cold start) plays no part. "Keep draft as it is" moves the baseline
+  on, and so does Save draft, whose gating is unchanged.
+- Renames and splits (`budgetBaseline.questions`): nothing in the app records them, so they are read off the merchants that
+  were under a category with a priority at the last Save or Keep. Old name gone and one heir: a rename, the old priority
+  suggested, not applied, "Confirmation needed". Several heirs: a split, every part "Assign tier", nothing suggested. An
+  old name still in use keeps its priority and only the new part is asked about. Several into one: a suggestion only if
+  their priorities agree. A category with the user's own priority is never asked about.
+- Until answered, a marked category counts as having no priority (said above the figures) and the old one stays in the
+  draft, also through a save. Marked rows are never behind Show more, and "Apply suggested tiers" skips them.
+- **Limit:** a priority saved before its category had any transactions, or whose merchants were renamed as well, has nothing
+  to be recognised by. It stays in the draft but nothing is asked. The next Save or Keep closes the first case.
+- Checked in headless Edge on scratch data (35 checks: months imported out of order, real category changes), desktop and
+  375 px, light and dark; 47 deliberate mistakes in the new code are each caught by a test.
+- **Next:** see the polish section above. Phase 3, not started: browser notifications and month-to-date / final alerts.
+
+## Budget Plotter: button gating, blank-form note, copy (2026-12-24, uncommitted, `feat/budget-draft-persistence`)
+**759/759 vitest** (731 + 28), typecheck and web build green. Web only; the target input contract is unchanged, and no
+Python file was touched in this step (610/610 pytest is from the section below).
+- `buttonStates` (`budgetDraft.ts`): Delete needs something stored (an unreadable draft counts, so it can be cleared).
+  Save needs a loaded plan, a readable target or a priority, and a difference from the saved draft (or from the
+  defaults). Plot needs a readable target. Merchant moves, left-out months and the 3/6 window never make Save dirty.
+- Buttons follow every keystroke in the target boxes, not only `change`: a disabled button would swallow the click.
+- With no target in the boxes, with or without priorities, one note says why Plot is off: "Enter a monthly target to
+  plot a budget. A target or a category priority can be saved as a draft." New wording also for the saved-draft line
+  and both toasts. After Save or Delete the focus goes to the target panel, as the pressed button is then disabled.
+- The "Draft saved" toast names only what was saved: target and priorities, priorities only ("no target set"), or target
+  only (`draftSavedNote`).
+- Checked in headless Edge on scratch data (34 checks), desktop and 375 px, including that Plot with both boxes empty
+  is disabled and a click on it sends no request.
+- Toast jitter fixed, for every toast in the app: **762/762 vitest**, 18 frame-by-frame browser checks, 34 flow checks.
+  Causes: the host flashed a scrollbar during the enter shift and was as wide as its widest child. Now one width
+  (420 px, or the screen less 2rem), no scrolling host, transform-only motion, always opaque (`style.css`,
+  `toastStyle.test.ts`). On a 375 px phone the save notice is 3 lines from the first frame.
+- **Next:** see Phase 2 above.
+
+## Budget Plotter: optional upper end of the target (2026-12-24, uncommitted, `feat/budget-draft-persistence`)
+**610/610 pytest** (594 + 16), **731/731 vitest** (722 + 9), typecheck and web build green.
+- "Monthly target from ₹" is the target; "to ₹ (optional)" makes it a range. A single amount has no upper end anywhere:
+  `target.max_paise` is `null` in the plan response and in the saved draft, and `target_max` is not sent.
+- The math holds spend against the **ceiling**: `target_max` if given, else `target_min`. Gap, months over target, the
+  high-spike note, avoided overrun and `target_to_close_paise` all use it (older text below saying `target_max` means
+  this). No formula uses the width of a range.
+- Page: "to" below "from" is an inline error (no swap); "to" alone is a muted hint and nothing is plotted or saved. Raise
+  target replaces a single amount (leaving "to" blank) and moves only the upper end of a range.
+- API: `target_max` without `target_min` is now a 422 ("Enter a starting monthly target first."); before, a lone amount
+  became both ends. Web and API may be deployed in either order.
+- Draft schema stays `schemaVersion` 1, widened in place because it has not been released. A draft saved with equal ends
+  reads back as a single amount.
+- Checked in headless Edge on scratch data (13 checks), desktop and 375 px.
+- **Next:** review, then commit this together with the Save / Delete work below (they share files).
+
+## Budget Plotter drafts, Phase 1: Save / Delete (2026-12-24, uncommitted, `feat/budget-draft-persistence`)
+**594/594 pytest**, **722/722 vitest** (671 + 51), web build green. Web only: no API, schema or Python change.
+- `web/src/budgetDraft.ts`: one opt-in draft per profile in `localStorage` (`cc.budgetDraft.<userId>`):
+  `{schemaVersion: 1, targetAmount: {min_paise, max_paise | null} | null, overridesByCategory: category -> priority,
+  savedPeriodId: YYYY-MM from the plan, updatedAt}`. Merchant moves, left-out months and the 3/6 window are not saved.
+- Only `schemaVersion` 1 is restored. Damaged, older or newer payloads are ignored with a one-line note and stay until
+  Save replaces them or Delete removes them. A future version 2 needs its own migration from 1.
+- Delete draft removes the stored one, resets the plotter and shows a toast. Deleting a profile removes its draft too.
+- Checked in headless Edge on scratch data (17 checks), desktop and 375 px.
+- Not in this phase: staleness banners and category rename/split migration (Phase 2, above), notifications.
+
+## Budget & Savings Plotter — read-only advice (2026-12-23, merged, `feat/budget-advisor-plan`)
 Full suites: **594/594 pytest** (515 + 79), **669/669 vitest** (635 + 34), web build green. No schema, pipeline, CapBook,
 reward-rule or `connect()` change; `sql/`, Bronze/Silver/Gold code, CSV import and transaction entry are untouched.
 - `budget_advisor.py`: `plan_budget` is pure (rows + `as_of` in, plan out); `get_budget_plan` only SELECTs from silver and

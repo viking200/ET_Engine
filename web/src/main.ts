@@ -1,3 +1,5 @@
+import { forgetBudgetAlerts } from "./budgetAlerts";
+import { removeSavedDraft } from "./budgetDraft";
 import { showDqBanner } from "./dqBanner";
 import { plainCheck, SEVERITY_LABEL } from "./healthText";
 import { activeWarningCount, forgetDismissals } from "./healthWarnings";
@@ -5,6 +7,7 @@ import { BRAND_FIRST, BRAND_SECOND, CARD_MOTIF_SVG, ENTRY_FEATURES, ENTRY_TAGLIN
 import { createIntroGate, introStart } from "./entryIntro";
 import { createDirtyTracker, createHomeClick, discardCopy } from "./homeGuard";
 import { menuLeft } from "./menuPosition";
+import { forgetOverviewAlerts } from "./overviewAlerts";
 import { deletePanel, deleteProfile, forgetPanel, forgetProfile } from "./profileActions";
 import {
   dedupeProfiles, duplicateWarning, findProfileByName, renameConflict, renameTakenMessage, takenProfile,
@@ -107,7 +110,8 @@ async function verifyUsers(): Promise<User[]> {
   // Names are refreshed from the server above; collapse same-name entries (the active profile wins).
   const clean = dedupeProfiles(keep, active);
   users.save(clean);
-  gone.forEach(forgetDismissals);  // a profile the database no longer has keeps nothing here
+  // a profile the database no longer has keeps nothing here
+  for (const id of gone) { forgetDismissals(id); removeSavedDraft(id); forgetBudgetAlerts(id); forgetOverviewAlerts(id); }
   if (active && !clean.some((u) => u.user_id === active)) localStorage.removeItem("cc.activeUser");
   return clean;
 }
@@ -391,6 +395,13 @@ async function shell(user: User): Promise<void> {
       const on = b.dataset.tab === route;
       b.classList.toggle("active", on);
       if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+    }
+    // where the bar swipes, bring the active tab onto it; only the bar moves, never the page
+    const tab = tabsEl.querySelector<HTMLElement>("a.active");
+    if (tab) {
+      const side = (tabsEl.firstElementChild as HTMLElement).offsetLeft; // the bar's side padding
+      const least = tab.offsetLeft + tab.offsetWidth + side - tabsEl.clientWidth, most = tab.offsetLeft - side;
+      tabsEl.scrollLeft = Math.min(Math.max(tabsEl.scrollLeft, least), most);
     }
     healthLink.classList.toggle("active", route === HEALTH);
     if (route === HOME) brandLink.setAttribute("aria-current", "page"); else brandLink.removeAttribute("aria-current");

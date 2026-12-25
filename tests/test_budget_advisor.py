@@ -230,6 +230,24 @@ def test_emis_count_per_instalment_on_their_own_line():
     assert p["categories"] == [] and p["merchants"] == []  # no tier can be set on them
 
 
+def test_refunds_leave_net_spend_in_the_month_in_progress_and_the_latest_complete_month():
+    """The two figures "Notify me" holds against a saved target: a refund or reversal can bring either back to it."""
+    bought = [spend(month_key(1), 50_000, txn_id="N"), spend("2026-12", 46_000, txn_id="D", day=3)]
+
+    def figures(txns):
+        p = plan(txns)
+        return p["months"][-1]["spent_paise"], p["current_month"]["spent_paise"]
+
+    assert figures(bought) == (5_000_000, 4_600_000)
+    back = [spend(month_key(1), 5_000, kind="REFUND", txn_id="R1", ref_txn_id="N", day=20),
+            spend("2026-12", 1_000, kind="REFUND", txn_id="R2", ref_txn_id="D", day=4)]
+    assert figures(bought + back) == (4_500_000, 4_500_000)
+    # money that comes back in December for a November purchase comes off December; one dated ahead waits for its date
+    late = spend("2026-12", 5_000, kind="REFUND", txn_id="R3", ref_txn_id="N", day=5)
+    ahead = spend("2026-12", 5_000, kind="REFUND", txn_id="R4", ref_txn_id="D", day=20)
+    assert figures([*bought, late, ahead]) == (5_000_000, 4_100_000)
+
+
 def test_a_refunded_emi_cancels_what_was_still_to_come_and_credits_the_rest():
     full = spend("2026-10", 24_000, "OTHER", "CREDIT", "REFUND", day=5, txn_id="R1", ref_txn_id="E1")
     p = plan([EMI_BUY, full], EMI_PLAN, months=6)
@@ -322,6 +340,97 @@ def test_within_target_savings_are_an_avoided_overrun_or_nothing():
     assert plan(txns)["savings"] == {"kind": "PAUSED", "amount_paise": None}  # no target
 
 
+# --- a single target, or a range ------------------------------------------------------------------------------------
+@pytest.mark.parametrize("amount", [2_000_000, 3_949_999, 4_200_000, 4_500_000, 9_000_000])
+def test_a_single_target_is_the_ceiling_exactly_like_the_upper_end_of_a_range(amount):
+    args = dict(months=6, priority_overrides=ALL_TIERS)
+    single = plan(BASKET, target_min=amount, **args)
+    spread = plan(BASKET, target_min=amount - 500_000, target_max=amount, **args)
+    assert single.pop("target") == {"min_paise": amount, "max_paise": None}  # no upper end is made up
+    assert spread.pop("target") == {"min_paise": amount - 500_000, "max_paise": amount}
+    assert single == spread and single["gap"]["total_paise"] == max(4_100_000 - amount, 0)
+
+
+@pytest.mark.parametrize("target,spike", [(4_500_000, True), (5_599_999, True), (5_600_000, False), (6_000_000, False)])
+def test_the_spike_note_and_months_over_are_held_to_a_single_target(target, spike):
+    p = plan(history(40_000, 40_000, 40_000, 56_000), target_min=target)
+    assert notes(p) == ([("HIGH_SPIKE", month_key(1), 5_600_000)] if spike else [])
+    assert p["totals"]["months_over_target"] == (1 if spike else 0)  # on the target is not over it
+
+
+def test_raising_a_single_target_to_what_closes_the_gap_closes_it():
+    args = dict(months=6, priority_overrides=ALL_TIERS)
+    p = plan(BASKET, target_min=2_000_000, **args)
+    assert p["gap"]["target_to_close_paise"] == 2_000_000 + p["gap"]["remaining_uncovered_gap_paise"]
+    raised = plan(BASKET, target_min=p["gap"]["target_to_close_paise"], **args)
+    assert raised["gap"]["remaining_uncovered_gap_paise"] == 0 and raised["target"]["max_paise"] is None
+
+
+# --- what the web app compares a saved draft with ----------------------------------------------------------------------
+def test_transaction_months_come_sorted_and_once_whatever_order_they_were_imported_in():
+    txns = [spend(m, 100, day=d) for m in ("2026-08", "2026-10", "2026-12") for d in (3, 9)]
+    for order in (txns, txns[::-1], txns[2:4] + txns[4:] + txns[:2]):
+        data = plan(order)["dataset"]
+        assert data["transaction_months"] == ["2026-08", "2026-10", "2026-12"]  # the empty months are not made up
+        assert data["latest_period_id"] == "2026-12"
+    assert plan([])["dataset"] == {"transaction_months": [], "latest_period_id": None, "merchant_categories": {}}
+
+
+def test_only_a_transaction_makes_a_month():
+    later = spend("2026-12", 100, day=16)  # after AS_OF
+    alone = plan([EMI_BUY, spend("2026-09", 500, kind="PAYMENT"), later], EMI_PLAN)
+    assert alone["dataset"]["transaction_months"] == ["2026-08"]  # though instalments were counted up to December
+    assert alone["current_month"]["emi_paise"] == 400_000
+    assert alone["dataset"]["merchant_categories"] == {}  # the EMI line has no category
+    more = plan([EMI_BUY, spend("2026-10", 5, kind="FEE"), spend("2026-11", 5, kind="REFUND")], EMI_PLAN)
+    assert more["dataset"]["transaction_months"] == ["2026-08", "2026-10", "2026-11"]
+
+
+def test_the_dataset_depends_on_the_data_alone():
+    base = plan(BASKET)["dataset"]
+    assert base["merchant_categories"]["DINING SHOP"] == "DINING"
+    for request in ({"months": 6}, {"exclude_months": [month_key(1)]}, {"target_min": 100}, {"priority_overrides": ALL_TIERS},
+                    {"category_overrides": {"DINING SHOP": "TRAVEL"}}):
+        assert plan(BASKET, **request)["dataset"] == base, request
+    # no complete month yet, so no history to plan from; the data has a latest month all the same
+    early = plan([spend("2026-12", 700)])
+    assert (early["data_state"], early["dataset"]["latest_period_id"]) == ("NO_HISTORY", "2026-12")
+
+
+def test_every_merchant_is_listed_under_its_latest_category_not_only_those_in_the_window(monkeypatch):
+    txns = [spend(month_key(8), 1, "FOOD", "CAFE"), spend(month_key(7), 1, "RENT", "HOME"), spend(month_key(6), 1, "DINING", "CAFE"),
+            *history(1, 1, 1, merchant="SHOP", category="SHOPPING"), *history(1, 1, merchant="UNKNOWN", category="TRAVEL")]
+    p = plan(txns)
+    assert {m["merchant"] for m in p["merchants"]} == {"SHOP", "UNKNOWN"}  # the placeholder is no merchant to go by, though
+    assert p["dataset"]["merchant_categories"] == {"HOME": "RENT", "CAFE": "DINING", "SHOP": "SHOPPING"}
+    monkeypatch.setattr("cc_engine.budget_advisor.MAX_MERCHANTS", 2)
+    assert plan(txns)["dataset"]["merchant_categories"] == {"CAFE": "DINING", "SHOP": "SHOPPING"}  # the latest used
+
+
+def test_a_refund_does_not_put_a_merchant_back_under_the_old_name_of_its_category():
+    old = spend(month_key(3), 900, "FOOD", "CAFE", txn_id="P1")
+    new = spend(month_key(2), 900, "DINING", "CAFE", txn_id="P2")
+    linked = spend(month_key(1), 900, "FOOD", "CAFE", "REFUND", txn_id="R1", ref_txn_id="P1")
+    loose = spend(month_key(1), 100, "OTHER", "CAFE", "REFUND", txn_id="R2", day=20)
+    for order in ([old, new, linked, loose], [loose, linked, new, old]):
+        assert plan(order)["dataset"]["merchant_categories"] == {"CAFE": "DINING"}
+
+
+def test_recorded_categories_are_the_stored_ones_whatever_this_request_sorts():
+    stored = ["DINING", "FUEL", "RENT", "SHOPPING"]
+    p = plan(BASKET, months=6, category_overrides={"DINING SHOP": "TRANSPORT", "FUEL SHOP": "TRANSPORT"})
+    assert {c["category"] for c in p["categories"]} == {"RENT", "SHOPPING", "TRANSPORT"}  # as sorted, on screen
+    assert p["recorded_categories"] == plan(BASKET, months=6)["recorded_categories"] == stored
+
+
+def test_recorded_categories_cover_the_months_on_screen_only():
+    txns = [spend(month_key(8), 1, "TRAVEL", "AIR"), *history(1, 1, 1), spend("2026-12", 1, "FUEL", "PUMP"),
+            spend("2026-12", 1, "HEALTH", "CLINIC", day=16)]  # after AS_OF
+    assert plan(txns)["recorded_categories"] == ["DINING", "FUEL"]  # TRAVEL is older than the window
+    assert plan([EMI_BUY], EMI_PLAN)["recorded_categories"] == []  # instalments have no category
+    assert plan([])["recorded_categories"] == []  # the names suggested to start with are not stored ones
+
+
 def test_the_planner_is_pure():
     txns, tiers, moved = list(BASKET), dict(ALL_TIERS), {"FUEL SHOP": "TRANSPORT"}
     args = dict(target_max=2_000_000, priority_overrides=tiers, category_overrides=moved)
@@ -335,10 +444,17 @@ def test_the_planner_is_pure():
 def test_request_defaults_and_normalization():
     assert parse_request() == {"target_min": None, "target_max": None, "months": 3, "priority_overrides": {},
                                "category_overrides": {}, "exclude_months": ()}
-    got = parse_request(target_max="4500000", months="6", priority_overrides='{" dining ": "low"}',
+    got = parse_request(target_min="4500000", months="6", priority_overrides='{" dining ": "low"}',
                         category_overrides='{"corner  cafe": "Food & dining"}', exclude_months="2026-03, 2026-05,")
-    assert got == {"target_min": 4_500_000, "target_max": 4_500_000, "months": 6, "priority_overrides": {"DINING": "LOW"},
+    assert got == {"target_min": 4_500_000, "target_max": None, "months": 6, "priority_overrides": {"DINING": "LOW"},
                    "category_overrides": {"CORNER CAFE": "FOOD & DINING"}, "exclude_months": ("2026-03", "2026-05")}
+
+
+@pytest.mark.parametrize("upper,expected", [(None, None), ("", None), ("  ", None), ("4000000", 4_000_000),
+                                            ("4500000", 4_500_000)])
+def test_the_upper_end_of_a_target_is_optional(upper, expected):
+    got = parse_request(target_min="4000000", target_max=upper)
+    assert (got["target_min"], got["target_max"]) == (4_000_000, expected)
 
 
 BAD_REQUESTS = [
@@ -348,6 +464,7 @@ BAD_REQUESTS = [
     {"priority_overrides": '{"DINING": "TOP"}'}, {"priority_overrides": '{"DINING": 1}'}, {"priority_overrides": "[" * 50_000},
     {"category_overrides": '{"CAFE": ""}'}, {"category_overrides": '{" ": "DINING"}'}, {"category_overrides": '{"CAFE": "' + "x" * 121 + '"}'},
     {"category_overrides": json.dumps({f"M{i}": "X" for i in range(1001)})},
+    {"target_max": "4500000"},  # an upper end with no target to start from
 ]
 
 
@@ -398,6 +515,7 @@ def test_a_failed_rebuild_is_not_mistaken_for_no_history(db, tmp_path, status):
     assert p["data_state"] == "REBUILD_FAILED" and p["current_month"]["spent_paise"] is None
     assert (p["categories"], p["merchants"], p["months"], p["notes"]) == ([], [], [], [])
     assert p["savings"] == {"kind": "PAUSED", "amount_paise": None} and p["gap"]["total_paise"] is None
+    assert p["dataset"] is None and p["recorded_categories"] == []  # unknown, which is not the same as empty
     finish_run(db, start_run(db, TEST_USER))  # the next good run ends it
     assert get_budget_plan(db, TEST_USER, as_of=date(2026, 4, 10))["data_state"] == "NO_HISTORY"
 
@@ -467,11 +585,62 @@ def test_the_route_changes_no_table_whatever_is_asked(client, tmp_path):
 def test_the_route_answers_with_the_plan_and_no_ids(client):
     assert client.get(f"{U}/budget-plan").json()["data_state"] == "NO_HISTORY"
     fill(client)
-    body = client.get(f"{U}/budget-plan", params={"target_max": "4000000", "months": "3"}).json()
+    body = client.get(f"{U}/budget-plan", params={"target_min": "4000000", "months": "3"}).json()
     assert (body["data_state"], body["run"]["status"], body["dq_failed"], body["as_of"]) == ("READY", "SUCCESS", False, "2026-12-15")
-    assert set(body["run"]) == {"status", "finished_at"} and body["target"] == {"min_paise": 4_000_000, "max_paise": 4_000_000}
+    assert set(body["run"]) == {"status", "finished_at"} and body["target"] == {"min_paise": 4_000_000, "max_paise": None}
+    assert body["gap"]["total_paise"] > 0 and body["totals"]["months_over_target"] == 3
+    r = client.get(f"{U}/budget-plan", params={"target_max": "4000000"})
+    assert (r.status_code, r.json()["detail"]) == (422, "Enter a starting monthly target first.")
     assert not re.search(r"txn_|run_id|row_hash|user_id|C1", json.dumps(body))
     assert no_floats(body)
+
+
+def upload(client, name: str, *rows: str) -> None:
+    head = "card_id,txn_date,amount,txn_type,merchant,txn_ref,category"
+    r = client.post(f"{U}/ingest/csv", files={"file": (name, "\n".join([head, *rows]), "text/csv")}, data={"as_of": "2027-03-05"})
+    assert r.status_code == 200 and r.json()["status"] == "SUCCESS", r.text
+
+
+def test_january_imported_after_february_leaves_the_latest_period_alone(client, monkeypatch):
+    class Later(date):
+        @classmethod
+        def today(cls):
+            return cls(2027, 3, 5)
+
+    monkeypatch.setattr(api_module, "date", Later)
+    seen = []
+    # the statements call the category Food until January, and Dining from February on
+    for month, category in (("2026-12", "Food"), ("2027-02", "Dining"), ("2027-01", "Food"), ("2026-11", "Food")):
+        upload(client, f"{month}.csv", f"C1,{month}-10,500,PURCHASE,Corner Cafe,{month},{category}")
+        data = client.get(f"{U}/budget-plan").json()["dataset"]
+        seen.append((data["latest_period_id"], data["transaction_months"], data["merchant_categories"]["CORNER CAFE"]))
+    assert seen == [("2026-12", ["2026-12"], "FOOD"), ("2027-02", ["2026-12", "2027-02"], "DINING"),
+                    ("2027-02", ["2026-12", "2027-01", "2027-02"], "DINING"),
+                    ("2027-02", ["2026-11", "2026-12", "2027-01", "2027-02"], "DINING")]
+
+
+def test_a_renamed_or_split_category_shows_by_where_its_merchants_are(client):
+    """The web app goes by this: the same merchants under other categories. A priority sent for a name that is gone is no
+    error, and the server applies it to nothing else."""
+    def sort_into(**categories: str) -> None:
+        for merchant, category in categories.items():
+            body = {"map_id": merchant, "match_kind": "PREFIX", "merchant_pattern": merchant, "canonical_merchant": merchant,
+                    "category": category, "priority": 10}
+            known = client.get(f"{U}/merchant-map/{merchant}").status_code == 200
+            r = client.put(f"{U}/merchant-map/{merchant}", json=body) if known else client.post(f"{U}/merchant-map", json=body)
+            assert r.status_code in (200, 201), r.text
+
+    def seen() -> tuple[dict[str, str], dict[str, str | None]]:
+        body = client.get(f"{U}/budget-plan", params={"priority_overrides": '{"DINING": "LOW"}'}).json()
+        return body["dataset"]["merchant_categories"], {c["category"]: c["tier"] for c in body["categories"]}
+
+    sort_into(CAFE="DINING", PIZZA="DINING")
+    upload(client, "s.csv", *(f"C1,{month_key(b)}-10,500,PURCHASE,{m},{m}{b}," for b in (1, 2) for m in ("Cafe", "Pizza")))
+    assert seen() == ({"CAFE": "DINING", "PIZZA": "DINING"}, {"DINING": "LOW"})
+    sort_into(CAFE="RESTAURANTS", PIZZA="RESTAURANTS")
+    assert seen() == ({"CAFE": "RESTAURANTS", "PIZZA": "RESTAURANTS"}, {"RESTAURANTS": None})
+    sort_into(CAFE="COFFEE")
+    assert seen() == ({"CAFE": "COFFEE", "PIZZA": "RESTAURANTS"}, {"COFFEE": None, "RESTAURANTS": None})
 
 
 @pytest.mark.parametrize("bad", BAD_REQUESTS[:15], ids=lambda b: next(iter(b)) + "=" + next(iter(b.values()))[:14])

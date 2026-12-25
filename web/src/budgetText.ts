@@ -1,12 +1,79 @@
 // All wording of the Budget Plotter. Pure (no DOM). The server sends codes, month keys and integer paise; nothing of
 // those is shown as it is: this turns them into sentences. No figure is computed here.
+import type { Fallback, Reading } from "./budgetAlerts";
+import type { DraftReview, Question } from "./budgetBaseline";
+import type { StoredDraft } from "./budgetDraft";
 import { cycleLabel } from "./cycleView";
 import { formatPaise } from "./money";
 import type { BudgetMerchant, BudgetNote, BudgetPlan, BudgetTarget, BudgetTier } from "./types";
 
 export const BUDGET_TITLE = "Budget Plotter";
-export const ADVICE_NOTE = "Advice only: nothing here changes your transactions, statements or rewards. Your choices last until you reload the page.";
+export const ADVICE_NOTE = "Advice only: nothing here changes your transactions, statements or rewards. Your choices last until you reload the page; Save draft keeps your target and priorities in this browser.";
 export const CALENDAR_NOTE = "Months here are calendar months, so they may not match your cards' billing cycles.";
+/** The server plans as of its today. Short enough for one line on a phone. */
+export const FUTURE_ROWS_NOTE = "Future-dated transactions are excluded until their date.";
+
+export const SAVE_DRAFT = "Save draft";
+export const DELETE_DRAFT = "Delete draft";
+export const PLOT_BUDGET = "Plot budget";
+export const TARGET_NOTE = "Enter a monthly target to plot a budget. A target or a category priority can be saved as a draft.";
+export const DRAFT_SAVED = "Draft saved";
+/** The Save draft notice names only what that draft holds. A draft holds a target, a priority or both. */
+export function draftSavedNote(hasTarget: boolean, hasPriorities: boolean): string {
+  const saved = !hasTarget ? "category priorities locally (no target set)"
+    : hasPriorities ? "target and category priorities locally" : "target locally";
+  return `Saved ${saved}. Window selection, excluded months, and sorting remain session-only.`;
+}
+export const DRAFT_NOT_SAVED = "Draft not saved";
+export const DRAFT_DELETED = "Draft deleted";
+export const DRAFT_DELETED_NOTE = "Removed the saved draft and reset the plotter to defaults.";
+export const DRAFT_NOT_DELETED = "Draft not deleted";
+export const STORAGE_BLOCKED_NOTE = "This browser is blocking storage or has none left.";
+
+// --- Notify me (budgetAlerts.ts) ---------------------------------------------------------------------------------------
+export const NOTIFY_LABEL = "Notify me";
+export const NOTIFY_IN_APP_LABEL = "Notify me (in-app)";
+/** Beside the switch. Each fits one line on a phone. */
+export const NOTIFY_NEEDS_DRAFT = "Save a draft first.";
+export const NOTIFY_NEEDS_TARGET = "Save a target first.";
+export const NOTIFY_OFF = "For your saved target.";
+export const NOTIFY_ON = "Browser alerts on.";
+export const NOTIFY_STATE: Record<Fallback, string> = {
+  default: "Not allowed yet.", denied: "Browser blocked them.", unsupported: "Not supported here.", unrecorded: "Storage is full.",
+};
+export const NOTIFY_FALLBACK: Record<Fallback, string> = {
+  default: "Browser permission was not granted, so alerts show here. Turn Notify me off and on to be asked again.",
+  denied: "Notifications are blocked for this site, so alerts show here. You can allow them in your browser’s site settings.",
+  unsupported: "This browser cannot show notifications from this page, so alerts show here.",
+  unrecorded: "This browser has no room to remember what it sent, so alerts show here.",
+};
+export const NOTIFY_WHEN = "Checked when you open Budget Plotter.";
+export const NOTIFY_NOT_SAVED = "Notify me not saved";
+
+export const alertTitle = ({ kind, month }: Reading): string =>
+  (kind === "mtd" ? `Budget: month to date (${cycleLabel(month)})` : `Budget: Final ${cycleLabel(month)}`);
+
+/** One month against the saved target (`ranged`: the limit is the upper end of a range). The month in progress is
+ *  always "so far": it has not finished over anything. */
+export function alertLine({ kind, month, spent_paise, over }: Reading, limit_paise: number, ranged: boolean): string {
+  const spent = formatPaise(spent_paise), label = cycleLabel(month);
+  const limit = `${formatPaise(limit_paise)}${ranged ? " (top of your range)" : ""}`;
+  if (kind === "mtd") {
+    return over ? `Month-to-date spend is over your target: ${spent} so far in ${label}, against ${limit}.`
+      : `Month to date (MTD): ${spent} so far in ${label}, not over your target of ${limit}.`;
+  }
+  return over ? `Final ${label} spend finished over your target: ${spent}, against ${limit}.`
+    : `Final ${label}: ${spent}, not over your target of ${limit}.`;
+}
+
+/** The line under the target boxes: whether something is saved. Null when nothing is. */
+export function draftStatusText(status: StoredDraft["status"]): string | null {
+  switch (status) {
+    case "none": return null;
+    case "saved": return "Draft saved locally in this browser. Update your target or priorities and save again to overwrite.";
+    case "unreadable": return "The draft saved in this browser could not be read, so it was not restored. Save draft to replace it, or delete it.";
+  }
+}
 
 export const NO_HISTORY_BANNER = "No spending history yet — start with our recommended priority mapping, then adjust any category before plotting.";
 export const NO_HISTORY_CONFIDENCE = "Confidence: Low (no complete months yet) — savings estimates stay paused until you have import history.";
@@ -35,16 +102,58 @@ export const HOW_IT_WORKS = [
 ];
 
 const count = (n: number, one: string): string => `${n} ${n === 1 ? one : `${one}s`}`;
+/** "A", "A and B", "A, B and C". */
+const listed = (names: readonly string[]): string => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 
 /** "FOOD & DINING" -> "Food & Dining", "OTHER" -> "Other": stored category names are never shown as they are. */
 export const categoryLabel = (name: string): string =>
   name.replace(/[_\s]+/g, " ").trim().toLowerCase().replace(/(^|[\s&/(-])(\p{L})/gu, (_, before: string, letter: string) => before + letter.toUpperCase());
 
+export const KEEP_DRAFT = "Keep draft as it is";
+/** The reminder that the data has moved past what the saved draft was based on. An invitation, not a problem. */
+export function reviewText({ since, latest, newer }: DraftReview): string {
+  const [basis, months] = since === null ? ["was saved before you had any transactions here", "month"]
+    : [`was based on transactions up to ${cycleLabel(since)}`, "newer month"];
+  return `Optional review: this draft ${basis}, and you now have them up to ${cycleLabel(latest)} (${count(newer, months)}). Nothing is wrong with the draft or your data: check whether the target and priorities still suit you, or keep the draft as it is.`;
+}
+
+export const CONFIRM_NEEDED = "Confirmation needed";
+export const ASSIGN_TIER = "Assign tier";
+export const confirmLabel = (tier: BudgetTier): string => `Confirm ${TIER_LABEL[tier]}`;
+export const notConfirmed = (tier: BudgetTier): string => `${TIER_LABEL[tier]} (not confirmed)`;
+
+/** Why a category's priority has to be looked at again. Nothing records a rename or a split, so it says how it was seen. */
+export function questionText({ to, from, tier, known, reformatted }: Question): string {
+  // Written another way, the two can read alike as labels: this is the one place the stored names are shown as they are.
+  if (reformatted) {
+    return `Category formatting changed (${from.map((o) => o.category).join(", ")} -> ${to}). ${tier
+      ? `Prior tier was ${TIER_LABEL[tier]} - confirm if you want to keep it.`
+      : `Prior tiers were ${listed(from.map((o) => TIER_LABEL[o.tier]))} - assign one.`}`;
+  }
+  const one = from.length === 1, names = listed(from.map((o) => categoryLabel(o.category)));
+  const was = `${one ? "It was" : "They were"} set to ${TIER_LABEL[from[0]!.tier]}`;
+  if (tier && one && !known) return `Looks renamed from ${names}, going by its merchants. ${names} was set to ${TIER_LABEL[tier]}: confirm that for the new name, or pick another priority.`;
+  if (tier) return `${names} ${one ? "looks" : "look"} merged into this category, going by ${one ? "its" : "their"} merchants. ${was}: confirm that here, or pick another priority.`;
+  if (one) return `${names} looks split, and part of it is now here, going by its merchants. ${was}, which was not carried over: assign a tier for this part.`;
+  return `Merchants from ${listed(from.map((o) => `${categoryLabel(o.category)} (${TIER_LABEL[o.tier]})`))} are now here. No priority was carried over: assign a tier.`;
+}
+
+/** Above the figures while some categories wait for the user's word: they count as having no priority. */
+export function waitingText(categories: readonly string[]): string {
+  const names = categories.map(categoryLabel), more = names.length - 3;
+  return `${listed(more > 0 ? [...names.slice(0, 3), `${more} more`] : names)} ${names.length === 1 ? "has" : "have"} no priority in this plan yet, because categories changed since you set your priorities. Choose under “Categories and priorities” when you are ready; everything else works as usual.`;
+}
+
 /** The merchant as the user's own entries name it; entries without one share a stored placeholder. */
 export const merchantLabel = (name: string): string => (name === "UNKNOWN" ? "No merchant name" : name);
 
-export const targetText = (t: BudgetTarget): string =>
-  `monthly target of ${t.min_paise === t.max_paise ? "" : `${formatPaise(t.min_paise)}–`}${formatPaise(t.max_paise)}`;
+export const TARGET_NEEDS_FROM = "Enter a starting target in “Monthly target from ₹” first.";
+export const TARGET_ZERO = "The target must be more than ₹0";
+export const TARGET_UPSIDE_DOWN = "The “to” amount is below the starting target. Make it the same or more, or leave it blank.";
+
+/** One amount reads as one amount; only two different ends read as a range. */
+export const targetText = ({ min_paise: min, max_paise: max }: BudgetTarget): string =>
+  `monthly target of ${formatPaise(min)}${max === null || max === min ? "" : `–${formatPaise(max)}`}`;
 
 /** One month that stands out. It stays in the plan until the user leaves it out. */
 export function noteText(n: BudgetNote, target: BudgetTarget | null): string {

@@ -1,5 +1,8 @@
 import type { ToastNote } from "./actionToast";
+import { forgetBudgetAlerts } from "./budgetAlerts";
+import { removeSavedDraft } from "./budgetDraft";
 import { forgetDismissals } from "./healthWarnings";
+import { forgetOverviewAlerts } from "./overviewAlerts";
 import { profileKey } from "./profiles";
 import { createThemeFader } from "./themeFade";
 import { type Box, createThemeRevealer } from "./themeReveal";
@@ -29,6 +32,9 @@ export const users = {
     users.save(users.all().filter((x) => x.user_id !== id));
     if (users.activeId() === id) localStorage.removeItem(ACTIVE_KEY);
     forgetDismissals(id);  // what the profile had dismissed in System Health goes with it
+    removeSavedDraft(id);  // and its Budget Plotter draft
+    forgetBudgetAlerts(id);  // with its "Notify me" choice and what was sent
+    forgetOverviewAlerts(id);  // and Overview's
   },
   activeId: (): string | null => localStorage.getItem(ACTIVE_KEY),
   setActive(id: string): void { localStorage.setItem(ACTIVE_KEY, id); },

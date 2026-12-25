@@ -2,13 +2,13 @@
 // replaces whatever is up. Pure (the DOM work and the timers are injected); ui.ts supplies them.
 import type { ToastSpec } from "./actionToast";
 
-/** How long a replaced or dismissed banner takes to fade out (must match .toast in style.css). */
+/** How long a dismissed banner takes to slide out before it is removed (must match .toast in style.css). */
 export const BANNER_LEAVE_MS = 180;
 
 export interface BannerView<E> {
   /** Build and show the banner; its own dismiss button calls `dismiss` with the element returned here. */
   mount(spec: ToastSpec, dismiss: (el: E) => void): E;
-  /** Fade the element out and remove it. */
+  /** Take the element out of view and remove it. */
   retire(el: E): void;
 }
 export interface BannerTimers { set(fn: () => void, ms: number): unknown; clear(handle: unknown): void }

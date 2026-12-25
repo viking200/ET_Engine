@@ -60,6 +60,12 @@ code { background: var(--off-bg); padding: 1px 5px; border-radius: 4px; font-siz
 .tabs { display: flex; gap: .25rem; overflow-x: auto; padding: 0 1rem; background: var(--panel); border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 5; }
 .tabs a { padding: .65rem .9rem; color: var(--muted); text-decoration: none; border-bottom: 2px solid transparent; white-space: nowrap; }
 .tabs a.active { color: var(--accent); border-color: var(--accent); font-weight: 600; }
+/* phones: the tabs do not all fit, so the bar swipes, with no scrollbar drawn and each label at its full width */
+@media (max-width: 480px) {
+  .tabs { flex-wrap: nowrap; white-space: nowrap; scrollbar-width: none; }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tabs a { flex: 0 0 auto; }
+}
 .banner-host { max-width: 1280px; margin: 0 auto; padding: 0 1rem; }
 
 /* user profile menu (click to open; no hover behaviour) */
@@ -214,10 +220,14 @@ th, td { text-align: left; padding: .5rem .6rem; border-bottom: 1px solid var(--
 .result-host:not(:empty) { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 0 1rem 1rem; }
 
 /* The single foreground banner (banner.ts). The host is a popover (top layer), so the UA popover box is reset. A
-   replaced banner and its successor share one grid cell, so the swap is a cross-fade in place, never a stack. */
-.toasts { position: fixed; inset: auto; right: 1rem; bottom: 1rem; margin: 0; padding: 0; border: 0; background: none; color: var(--text); overflow: visible; display: grid; z-index: 50; width: fit-content; height: fit-content; max-width: min(420px, calc(100vw - 2rem)); pointer-events: none; }
-.toast { grid-area: 1 / 1; align-self: end; position: relative; pointer-events: auto; padding: .7rem 2rem .7rem .9rem; border-radius: var(--radius); border: 1px solid var(--border); background: var(--panel); box-shadow: 0 4px 14px rgba(0, 0, 0, .18); font-size: .9em; transition: opacity 180ms ease, transform 180ms ease; }
-.toast.leaving { opacity: 0; transform: translateY(-6px); pointer-events: none; }
+   replaced banner and its successor share one grid cell and the old one is hidden at once, never a stack. The host has
+   one fixed width and never scrolls, so a line of text cannot rewrap mid-motion; the banner stays opaque and only its
+   transform moves (in: a short rise; out: a slide off the right edge). */
+.toasts { position: fixed; inset: auto; right: 1rem; bottom: 1rem; margin: 0; padding: 0; border: 0; background: none; color: var(--text); overflow: visible; display: grid; z-index: 50; width: min(420px, calc(100vw - 2rem)); height: fit-content; pointer-events: none; }
+.toast { grid-area: 1 / 1; align-self: end; position: relative; pointer-events: auto; padding: .7rem 2rem .7rem .9rem; border-radius: var(--radius); border: 1px solid var(--border); background: var(--panel); box-shadow: 0 4px 14px rgba(0, 0, 0, .18); font-size: .9em; line-height: 1.45; max-height: calc(100dvh - 2rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); overflow-y: auto; animation: toast-in 180ms ease-out backwards; transition: transform 180ms ease-in; }
+.toast.leaving { transform: translateX(calc(100% + 2rem + env(safe-area-inset-right, 0px))); pointer-events: none; }
+.toast.leaving:not(:last-child) { visibility: hidden; }  /* replaced: its successor is already in its place */
+@keyframes toast-in { from { transform: translateY(8px); } }
 /* over a modal the banner moves to the top, so it never sits on the dialog's Save / Cancel row */
 dialog .toasts { top: calc(.75rem + env(safe-area-inset-top, 0px)); bottom: auto; }
 /* non-blocking notes under a form field */
@@ -406,7 +416,7 @@ button.menu-item, .combo-opt { transition: background-color var(--ease-ui); }
 .entry-intro-play .entry-hero { animation: none; }
 .entry-intro-play .entry-brand { animation: brand-settle 2100ms cubic-bezier(0.16, 1, 0.3, 1) both; will-change: transform, opacity; pointer-events: none; }
 .entry-intro-play .entry-tagline, .entry-intro-play .entry-grid { animation: entry-in 800ms cubic-bezier(0.16, 1, 0.3, 1) 1000ms backwards; }
-.panel, .toast, dialog.dlg[open] { animation: reveal 220ms ease-out backwards; }
+.panel, dialog.dlg[open] { animation: reveal 220ms ease-out backwards; }
 .disclosure[open] > .disclosure-body, .emi-detail, .menu-list, .kebab-list, .combo-list { animation: reveal 160ms ease-out backwards; }
 .bar .fill { animation: bar-fill 400ms cubic-bezier(0.22, 1, 0.36, 1) backwards; transition: transform 400ms cubic-bezier(0.22, 1, 0.36, 1); }
 
@@ -479,16 +489,21 @@ html.theme-revealing, html.theme-revealing *, html.theme-revealing *::before, ht
 .budget-page .budget-banner { margin: 0 0 .5rem; } .budget-over { color: var(--err); } .budget-cap { font-weight: 600; }
 .budget-page .budget-plot { align-self: end; } .budget-page .note .row { margin-top: .5rem; }
 .budget-row { flex-wrap: wrap; } .budget-row .item-main { flex: 1 1 12rem; } .budget-row .filter-select { flex: 0 1 13rem; min-width: 0; }
+/* a renamed or split category whose priority waits for the user: marked by its badge and note, not by colour alone */
+.budget-row.undecided { margin: .35rem 0; padding: .6rem .75rem; border: 1px solid var(--warn); border-left-width: 4px; border-radius: 8px; background: var(--warn-bg); }
+.budget-row.undecided .badge { margin-left: .5rem; background: var(--panel); border: 1px solid var(--warn); } .budget-why { margin: .15rem 0; font-size: .9em; }
 .budget-notes { margin: .25rem 0 .5rem; color: var(--warn-text); } .item.left-out { color: var(--muted); }
 .budget-committed { margin-top: .75rem; padding-top: .5rem; border-top: 1px solid var(--border); }
+/* Notify me (Budget Plotter, Overview): a switch and its few words stay on one line on a phone */
+.budget-notify-row .check, .notify-row .check { flex: none; white-space: nowrap; }
+.budget-notify-state, .notify-state { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: .85em; }
 .budget-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: .25rem 1.5rem; }
 .budget-detail h4 { margin: .6rem 0 .2rem; } .budget-detail ul { list-style: none; margin: 0; padding: 0; font-size: .9em; } .budget-detail p { margin: .2rem 0 0; font-size: .9em; }
 .budget-detail li { display: flex; justify-content: space-between; gap: .75rem; padding: .1rem 0; } .budget-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Safe areas (viewport-fit=cover): every inset is 0 on screens without a notch or system bars. */
 .toasts { right: calc(1rem + env(safe-area-inset-right, 0px)); bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
-  max-width: min(420px, calc(100vw - 2rem - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
-  max-height: calc(100dvh - 2rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); overflow-y: auto; }
+  width: min(420px, calc(100vw - 2rem - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px))); }
 /* the workspace header holds the top-right theme toggle; its insets match the entry screen's, so the toggle stays put */
 .top { min-height: calc(3.5rem + env(safe-area-inset-top, 0px)); padding-top: env(safe-area-inset-top, 0px);
   padding-left: calc(1rem + env(safe-area-inset-left, 0px)); padding-right: calc(1rem + env(safe-area-inset-right, 0px)); }
