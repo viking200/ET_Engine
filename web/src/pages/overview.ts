@@ -2,8 +2,9 @@ import { done } from "../actionToast";
 import { ApiError, api } from "../api";
 import { balanceView, canMarkCleared, CREDIT_NOTE, cycleFacts, cycleLabel, cycleStatusLabel, groupCycles, payOffAmount, shortDate } from "../cycleView";
 import { formatPaise } from "../money";
+import { firstState } from "../notify";
 import { MORE_ALERTS } from "../overviewAlertText";
-import { checkOverviewAlerts, setOverviewNotify, type Snapshot } from "../overviewAlerts";
+import { checkOverviewAlerts, type OverviewNotifyState, peekOverviewAlerts, setOverviewNotify, type Snapshot } from "../overviewAlerts";
 import { dueSwitch, extraSwitches, notSavedNote, overviewNote } from "../overviewNotifyView";
 import type { Ctx } from "../state";
 import type { Card, CycleSummary, EmiRow } from "../types";
@@ -21,7 +22,7 @@ export async function renderOverview(ctx: Ctx): Promise<HTMLElement> {
       h("button", { class: "btn primary", onclick: () => ctx.go("setup") }, "Add your first card"))));
     return root;
   }
-  const notify = notifySection(uid, { cards, rows: summary.data, today: todayIso(), run: summary.run, dq_failed: summary.dq_failed });
+  const notify = await notifySection(uid, { cards, rows: summary.data, today: todayIso(), run: summary.run, dq_failed: summary.dq_failed });
   if (!summary.data.length) {
     root.append(h("section", { class: "panel" }, empty("No statements yet. Add a transaction or import a CSV.",
       h("button", { class: "btn primary", onclick: () => ctx.go("transactions") }, "Add transactions"))), notify);
@@ -39,14 +40,14 @@ export async function renderOverview(ctx: Ctx): Promise<HTMLElement> {
 }
 
 /** "Notify me" (overviewAlerts.ts). Permission is asked for only when a switch is clicked. */
-function notifySection(uid: string, snapshot: Snapshot): HTMLElement {
+async function notifySection(uid: string, snapshot: Snapshot): Promise<HTMLElement> {
   const main = h("div", null), extras = h("div", null);
   const more = disclosure(MORE_ALERTS, extras) as HTMLDetailsElement;
   const problem = h("div", null), status = h("div", { role: "status" });
   const section = h("section", { class: "panel compact", "aria-label": "Payment notifications" }, main, more, problem, status);
   let showing = "";
-  const sync = (): void => {
-    const state = checkOverviewAlerts(uid, snapshot), now = JSON.stringify(state);
+  const draw = (state: OverviewNotifyState): void => {
+    const now = JSON.stringify(state);
     if (now === showing) return; // the same words are not read out again
     showing = now;
     const focused = section.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.kind : undefined;
@@ -56,13 +57,16 @@ function notifySection(uid: string, snapshot: Snapshot): HTMLElement {
     status.replaceChildren(...(note ? [note] : []));
     if (focused) section.querySelector<HTMLElement>(`input[data-kind="${focused}"]`)?.focus({ preventScroll: true });
   };
+  const sync = async (): Promise<void> => draw(await checkOverviewAlerts(uid, snapshot));
   const toggle: Parameters<typeof dueSwitch>[2] = (kind, wanted) => {
     showing = ""; // the box was clicked: draw it from what was kept, even when that is what was there before
     problem.replaceChildren();
     void setOverviewNotify(uid, kind, wanted, sync).then((kept) => { if (!kept) problem.replaceChildren(notSavedNote<HTMLElement>(h)); });
   };
-  sync();
+  const outcome = checkOverviewAlerts(uid, snapshot);
+  draw(await firstState(outcome, () => peekOverviewAlerts(uid, snapshot).state)); // the page waits for no other tab
   more.open = extras.querySelector("input:checked") !== null; // an extra that is on is not hidden
+  void outcome.then(draw);
   return section;
 }
 

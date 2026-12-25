@@ -1,5 +1,5 @@
 import { api } from "../api";
-import { checkBudgetAlerts, setBudgetNotify, writeOptIn } from "../budgetAlerts";
+import { checkBudgetAlerts, type Held, type NotifyState, peekBudgetAlerts, setBudgetNotify, writeOptIn } from "../budgetAlerts";
 import { draftReview, questions, rebased } from "../budgetBaseline";
 import { buttonStates, deleteDraft, draftSession, keepDraft, saveDraft } from "../budgetDraft";
 import { notifyNote, notifyToggle } from "../budgetNotifyView";
@@ -46,7 +46,7 @@ export async function renderBudget(ctx: Ctx): Promise<HTMLElement> {
   const load = (): void => {
     results.setAttribute("aria-busy", "true");
     const settled = () => results.removeAttribute("aria-busy");
-    void latest(() => api.budgetPlan(uid, budgetQuery(draft)), (p) => { plan = p; settled(); draw(); syncDraft(); syncNotify(); },
+    void latest(() => api.budgetPlan(uid, budgetQuery(draft)), (p) => { plan = p; settled(); draw(); syncDraft(); void syncNotify(); },
       (e) => { settled(); results.replaceChildren(loadError<HTMLElement>(h, "The budget plan", e, load)); });
   };
   const change = (wanted: Draft, reload = true): void => {
@@ -97,7 +97,7 @@ export async function renderBudget(ctx: Ctx): Promise<HTMLElement> {
     draft = rebased(draft, plan);
     saveDraft(session, draft, plan.current_month.month, { toast });
     syncDraft();
-    syncNotify(); // the saved target is what is watched
+    void syncNotify(); // the saved target is what is watched
     if (save.disabled) panel.focus({ preventScroll: true }); // nothing left to save: the focus must not be lost
   } }, SAVE_DRAFT);
   const remove = h("button", { type: "button", class: "btn", disabled: true, onclick: () => deleteDraft(session, { toast, reset: (fresh) => {
@@ -105,7 +105,7 @@ export async function renderBudget(ctx: Ctx): Promise<HTMLElement> {
     showProblem(null);
     change(fresh);
     writeOptIn(uid, false); // back to the defaults: a later draft does not turn it on by itself
-    syncNotify();
+    void syncNotify();
     panel.focus({ preventScroll: true }); // the button just pressed is now disabled
   } }) }, DELETE_DRAFT);
   /** Buttons and notes as the boxes, the priorities and the saved draft stand now. */
@@ -133,8 +133,10 @@ export async function renderBudget(ctx: Ctx): Promise<HTMLElement> {
   const notifySwitch = h("div", null);
   const notifyStatus = h("div", { role: "status" });
   let showing = "";
-  const syncNotify = (): void => {
-    const state = checkBudgetAlerts(uid, plan, session.stored()), now = JSON.stringify(state);
+  const held = (): Held => ({ plan, stored: session.stored() });
+  const syncNotify = async (): Promise<void> => drawNotify(await checkBudgetAlerts(uid, held));
+  const drawNotify = (state: NotifyState): void => {
+    const now = JSON.stringify(state);
     if (now === showing) return; // the same words are not read out again
     showing = now;
     const focused = notifySwitch.contains(document.activeElement);
@@ -174,7 +176,7 @@ export async function renderBudget(ctx: Ctx): Promise<HTMLElement> {
     problem, targetNote, draftNote, review);
 
   syncDraft();
-  syncNotify();
+  drawNotify(peekBudgetAlerts(uid, held()).state); // there is nothing to send before the plan arrives
   load();
   return h("div", { class: "stack budget-page" },
     h("div", null, h("h1", null, BUDGET_TITLE), h("p", { class: "muted" }, ADVICE_NOTE), h("p", { class: "muted" }, CALENDAR_NOTE),

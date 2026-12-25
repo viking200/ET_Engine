@@ -1,8 +1,8 @@
 // Browser notifications for opt-in alerts, whatever they are about. Permission is asked for by `askPermission` alone,
 // which belongs in a click handler; everything else only reads it. What was sent is kept on record per scope (a profile)
 // in this browser's storage, so a reload does not send it again: an alert goes out again only after it was seen to
-// clear. Nothing here throws: the caller is told what happened and shows the alert on the page when the browser would
-// not. Pure (no DOM).
+// clear. Tabs take turns at a record (`deliver`), so two open at once do not both send. Nothing here throws: the caller
+// is told what happened and shows the alert on the page when the browser would not. Pure (no DOM).
 import { browserStore, type KeyValueStore } from "./dismissals";
 
 export type NotifyPermission = "default" | "granted" | "denied" | "unsupported";
@@ -14,14 +14,22 @@ export interface Notifier {
   requestPermission(): Promise<unknown>;
 }
 
+/** The part of the browser's `navigator.locks` (Web Locks) that is used. */
+export interface Locks {
+  request(name: string, options: { signal: AbortSignal }, turn: () => Promise<void>): Promise<unknown>;
+}
+
 export interface NotifyEnv {
   /** Null where the browser has no notifications. */
   api: Notifier | null;
   store: KeyValueStore;
+  /** Null, or left out, where there are no Web Locks: an old browser, or a page neither on https nor on localhost. */
+  locks?: Locks | null;
 }
 
 export const browserNotifyEnv = (): NotifyEnv => ({
   api: (globalThis as { Notification?: Notifier }).Notification ?? null, store: browserStore,
+  locks: globalThis.navigator?.locks ?? null,
 });
 
 export const permissionState = (api: Notifier | null): NotifyPermission => api?.permission ?? "unsupported";
@@ -159,7 +167,8 @@ function save(store: KeyValueStore, scope: string, { run, alerts }: Ledger, hist
   return kept.length < alerts.length && write(kept);
 }
 
-/** Shows `message` unless it is on record: sent and not seen to clear since, or repeated as often as is allowed. */
+/** Shows `message` unless it is on record: sent and not seen to clear since, or repeated as often as is allowed. It reads
+ *  the record and writes it back, so a page only gets here in its turn (`deliver`). */
 export function notifyOnce(scope: string, message: Message, { api, store }: NotifyEnv, { run, day }: RunAt = { run: "", day: "" },
   history: IsHistory = noHistory): NotifyResult {
   const state = permissionState(api);
@@ -167,17 +176,22 @@ export function notifyOnce(scope: string, message: Message, { api, store }: Noti
   const ledger = load(store, scope), ids = idsOf(message), fresh = run >= ledger.run;
   const news = (a: Sent | undefined) => !a || (!a.live && fresh && (a.again ?? 0) < MAX_AGAIN && a.day !== day);
   if (!ids.some((id) => news(find(ledger, id)))) return { status: "duplicate" };
+  let about = message.key; // the newest statement this is news of
   for (const id of ids) {
     const a = find(ledger, id);
     if (!a) ledger.alerts.push({ ...id, live: true });
     else if (!a.live && fresh) Object.assign(a, { live: true, again: (a.again ?? 0) + 1, day });
+    else continue;
+    about = id.key;
   }
-  // a repeat, or the same alert against something else, needs its own tag: the browser would swap it in without a sound
-  const repeats = ledger.alerts.filter((a) => ids.some((id) => id.key === a.key)).reduce((n, a) => n + 1 + (a.again ?? 0), -ids.length);
+  // The tag is `about` and how often that has been news so far (again, or against something else), so no two sends share
+  // one. The browser swaps in a notification with the tag of one still showing without a sound, and `message.key` alone
+  // stays the same when an older statement turns up or comes back.
+  const times = ledger.alerts.filter((a) => a.key === about).reduce((n, a) => n + 1 + (a.again ?? 0), 0);
   const before = get(store, sentKey(scope));
   if (!save(store, scope, { run: fresh ? run : ledger.run, alerts: ledger.alerts }, history)) return { status: "unrecorded" };
   try {
-    new api!(message.title, { body: message.body, tag: `${scope}:${message.key}${repeats ? `:${repeats}` : ""}` });
+    new api!(message.title, { body: message.body, tag: `${scope}:${about}${times > 1 ? `:${times - 1}` : ""}` });
   } catch {
     put(store, sentKey(scope), before); // it was not shown after all
     return { status: "unsupported" };
@@ -187,6 +201,12 @@ export function notifyOnce(scope: string, message: Message, { api, store }: Noti
 
 /** Why alerts show on the page only. */
 export type Fallback = Exclude<NotifyPermission, "granted"> | "unrecorded";
+
+/** The same, as far as it is known before anything is sent. */
+export function fallbackFor(api: Notifier | null): Fallback | null {
+  const permission = permissionState(api);
+  return permission === "granted" ? null : permission;
+}
 
 function v1Keys(store: KeyValueStore, scope: string): string[] {
   const data = parse(get(store, v1SentKey(scope)));
@@ -222,10 +242,9 @@ function trim(scope: string, current: AlertId[], store: KeyValueStore, history: 
 }
 
 /** Records what the check saw and sends what is news. Says why the page has to show the alerts instead; null while the
- *  browser shows them. */
-export function deliver(scope: string, check: Check, env: NotifyEnv): Fallback | null {
-  const permission = permissionState(env.api);
-  let fallback: Fallback | null = permission === "granted" ? null : permission;
+ *  browser shows them. It reads, decides and writes in one go, and only `deliver` calls it. */
+function send(scope: string, check: Check, env: NotifyEnv): Fallback | null {
+  let fallback = fallbackFor(env.api);
   const history = historyOf(check, load(env.store, scope).run);
   // nothing goes out over a record that could not be brought up to date: what version 1 sent would go out again
   if (!observe(scope, check, env.store, history) && check.messages.length) return fallback ?? "unrecorded";
@@ -236,6 +255,60 @@ export function deliver(scope: string, check: Check, env: NotifyEnv): Fallback |
   trim(scope, check.messages.flatMap(idsOf), env.store, history);
   return fallback;
 }
+
+// --- one tab at a time ------------------------------------------------------------------------------------------------
+/** How long a turn that wrote is kept. Browsers copy `localStorage` from one tab's process to another's in their own
+ *  time, and a lock does not wait for that: measured in Edge and Chrome, a tab let in at once read the old record in 1%
+ *  of turns, and in up to 40% on a busy machine. From 2 ms on it was none. */
+export const LOCK_HOLD_MS = 100;
+/** How long a turn is waited for. A tab in the background may stretch LOCK_HOLD_MS to a second; whoever still has the
+ *  turn by now is stuck, and what it wrote has long arrived. */
+export const LOCK_WAIT_MS = 2_000;
+
+/** Waits for this tab's turn at `name`. What comes back ends it, told whether anything was written. Without Web Locks,
+ *  when they refuse, or past a stuck tab, it goes on all the same: two tabs sending the same alert then give it the same
+ *  tag, and the browser shows one. */
+function turnAt(name: string, locks: Locks | null | undefined): Promise<(wrote: boolean) => void> {
+  const unlocked = (): void => {};
+  if (!locks) return Promise.resolve(unlocked);
+  const wait = new AbortController(), timer = setTimeout(() => wait.abort(), LOCK_WAIT_MS);
+  return new Promise<(wrote: boolean) => void>((go) => {
+    locks.request(name, { signal: wait.signal }, () => new Promise<void>((free) => {
+      go((wrote) => { if (wrote) setTimeout(free, LOCK_HOLD_MS); else free(); });
+    })).catch(() => go(unlocked)); // once its turn has come, this changes nothing
+  }).finally(() => clearTimeout(timer));
+}
+
+/** What a screen shows about its alerts, and what there is to record and send: null while they are off. */
+export interface Look<S> {
+  state: S;
+  check: Check | null;
+}
+
+/** The one way a page sends alerts: one tab at a time per scope. `look` is asked in the turn, so neither the record nor
+ *  the switch nor the figures can change between reading them and writing. Gives the state, with why the page has to show
+ *  the alerts instead. A turn asks for no other, so no two can wait for each other, and it ends also when `look` throws. */
+export async function deliver<S extends { fallback: Fallback | null }>(scope: string, look: () => Look<S>, env: NotifyEnv): Promise<S> {
+  const now = look();
+  if (!now.check) return now.state; // off: no turn to wait for
+  const record = () => get(env.store, sentKey(scope));
+  const done = await turnAt(sentKey(scope), env.locks), before = record();
+  try {
+    const { state, check } = look(); // again: it may have been switched off meanwhile, here or in another tab
+    return check ? { ...state, fallback: send(scope, check, env) } : state;
+  } finally {
+    done(record() !== before);
+  }
+}
+
+/** How long a page holds its first drawing for the outcome of `deliver`, which takes a few milliseconds unless another
+ *  tab has the turn. */
+export const FIRST_DRAW_MS = 50;
+
+/** What a page draws first: the outcome, so it does not correct itself in front of the user (Chrome on Android has
+ *  permission and still shows nothing), or, while another tab has the turn, what is `known` without it. */
+export const firstState = <S>(outcome: Promise<S>, known: () => S): Promise<S> =>
+  Promise.race([outcome, new Promise<S>((go) => { setTimeout(() => go(known()), FIRST_DRAW_MS); })]);
 
 // --- whether the latest update lets an alert out ----------------------------------------------------------------------
 /** "data": a data check failed, so the figures show but may be wrong. "update": the update failed or never finished, so

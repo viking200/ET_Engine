@@ -1,8 +1,8 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { fakeNotifier, memoryStore } from "./fakeNotify";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fakeEnv, fakeNotifier, memoryStore, skipWaits } from "./fakeNotify";
 import {
-  askPermission, browserNotifyEnv, type Check, deliver, forgetSent, joinKey, MAX_AGAIN, MAX_SENT, notifyOnce, permissionState,
-  type Sent, sentKey, v1SentKey,
+  askPermission, browserNotifyEnv, type Check, deliver as deliverLook, forgetSent, joinKey, MAX_AGAIN, MAX_SENT, type NotifyEnv,
+  notifyOnce, permissionState, type Sent, sentKey, v1SentKey,
 } from "./notify";
 
 const refuse = () => { throw new Error("blocked"); };
@@ -10,7 +10,12 @@ const message = (key = "a") => ({ key, title: "Title", body: "Body" });
 const check = (o: Partial<Check> = {}): Check => ({ messages: [], cleared: [], run: "", day: "d1", fromV1: (key) => ({ key }), ...o });
 const record = (store: ReturnType<typeof memoryStore>) => JSON.parse(store.data.get(sentKey("u1"))!) as { alerts: Sent[] };
 
-afterEach(() => vi.unstubAllGlobals());
+/** One check, sent as a page does. */
+const deliver = async (scope: string, c: Check, env: NotifyEnv) =>
+  (await deliverLook(scope, () => ({ state: { fallback: null }, check: c }), env)).fallback;
+
+beforeEach(skipWaits);
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe("support and permission", () => {
   it.each(["default", "granted", "denied"] as const)("reads %s without asking", (permission) => {
@@ -111,136 +116,137 @@ describe("keys", () => {
 describe("the record", () => {
   const setup = () => {
     const fake = fakeNotifier(), store = memoryStore();
-    return { fake, store, env: { api: fake.api, store } };
+    return { fake, store, env: fakeEnv(fake.api, store) };
   };
 
-  it("goes over its limit rather than drop what is live, and drops what has cleared, oldest first", () => {
+  it("goes over its limit rather than drop what is live, and drops what has cleared, oldest first", async () => {
     const { store, env } = setup();
     const keys = Array.from({ length: MAX_SENT + 1 }, (_, i) => String(i));
     const kept = () => record(store).alerts.map((a) => a.key);
-    deliver("u1", check({ messages: keys.map((k) => message(k)) }), env);
+    await deliver("u1", check({ messages: keys.map((k) => message(k)) }), env);
     expect(kept()).toEqual(keys); // all live: none dropped
-    deliver("u1", check({ cleared: [{ key: "1" }, { key: "2" }] }), env);
+    await deliver("u1", check({ cleared: [{ key: "1" }, { key: "2" }] }), env);
     expect(kept()).toEqual(keys.filter((k) => k !== "1")); // one over, so one goes
-    deliver("u1", check({ messages: [message("new")] }), env);
+    await deliver("u1", check({ messages: [message("new")] }), env);
     expect(kept()).toEqual([...keys.filter((k) => k !== "1" && k !== "2"), "new"]);
   });
 
-  it("over its limit, history goes first, live or not; what is watched stays, also when it has cleared", () => {
+  it("over its limit, history goes first, live or not; what is watched stays, also when it has cleared", async () => {
     const { store, env } = setup();
     const old = Array.from({ length: MAX_SENT }, (_, i) => `old${i}`), watched = ["switched off", "cleared"];
     const kept = () => record(store).alerts.map((a) => a.key);
-    deliver("u1", check({ messages: ["now", ...watched, ...old].map((k) => message(k)) }), env);
+    await deliver("u1", check({ messages: ["now", ...watched, ...old].map((k) => message(k)) }), env);
     expect(kept()).toHaveLength(MAX_SENT + 3); // all live, and nothing said to be history
-    deliver("u1", check({ messages: [message("now")], cleared: [{ key: "cleared" }], watched }), env);
+    await deliver("u1", check({ messages: [message("now")], cleared: [{ key: "cleared" }], watched }), env);
     expect(kept()).toEqual(["now", ...watched, ...old.slice(3)]); // three over: the three oldest of history
   });
 
-  it("a repeat held for the day is not forgotten, however full the record", () => {
+  it("a repeat held for the day is not forgotten, however full the record", async () => {
     const { fake, env } = setup();
     const on = (...others: string[]) => deliver("u1", check({ messages: ["a", ...others].map((k) => message(k)) }), env);
     const off = () => deliver("u1", check({ cleared: [{ key: "a" }] }), env);
-    on(); off(); on(); off();
-    on(...Array.from({ length: MAX_SENT }, (_, i) => String(i))); // over the limit, with "a" true again but held
-    on();
+    await on(); await off(); await on(); await off();
+    await on(...Array.from({ length: MAX_SENT }, (_, i) => String(i))); // over the limit, with "a" true again but held
+    await on();
     expect(fake.shown.filter((n) => n.tag!.startsWith("u1:a"))).toHaveLength(1 + 1);
   });
 
   it.each([
     ["on figures older than the last used", { run: "10:01", watched: ["now"] }],
     ["that looked at nothing", { run: "10:03", watched: [] }],
-  ])("a check %s makes nothing history", (_, late) => {
+  ])("a check %s makes nothing history", async (_, late) => {
     const { store, env } = setup();
     const keys = Array.from({ length: MAX_SENT + 1 }, (_, i) => String(i));
-    deliver("u1", check({ messages: keys.map((k) => message(k)), run: "10:02" }), env);
-    deliver("u1", check(late), env);
+    await deliver("u1", check({ messages: keys.map((k) => message(k)), run: "10:02" }), env);
+    await deliver("u1", check(late), env);
     expect(record(store).alerts.map((a) => a.key)).toEqual(keys);
   });
 
   /** Three on record, "cleared" being that, in a storage with no room for a character more. */
-  function full() {
+  async function full() {
     const { fake, store, env } = setup();
-    deliver("u1", check({ messages: ["old", "active", "cleared"].map((k) => message(k)) }), env);
-    deliver("u1", check({ cleared: [{ key: "cleared" }] }), env);
+    await deliver("u1", check({ messages: ["old", "active", "cleared"].map((k) => message(k)) }), env);
+    await deliver("u1", check({ cleared: [{ key: "cleared" }] }), env);
     fake.shown.length = 0;
     const size = store.data.get(sentKey("u1"))!.length;
     const setItem = (key: string, text: string) => { if (text.length > size) refuse(); store.setItem(key, text); };
-    return { fake, store, watched: ["active", "cleared"], send: (o: Partial<Check>) => deliver("u1", check(o), { api: fake.api, store: { ...store, setItem } }) };
+    return { fake, store, watched: ["active", "cleared"], send: (o: Partial<Check>) => deliver("u1", check(o), fakeEnv(fake.api, { ...store, setItem })) };
   }
   const state = (store: ReturnType<typeof memoryStore>) => record(store).alerts.map((a) => [a.key, a.live]);
 
-  it("no room to send or to arm again: tried once more without history, and nothing else is given up", () => {
-    const sending = full();
-    expect(sending.send({ messages: [message("new")], watched: sending.watched })).toBeNull();
+  it("no room to send or to arm again: tried once more without history, and nothing else is given up", async () => {
+    const sending = await full();
+    expect(await sending.send({ messages: [message("new")], watched: sending.watched })).toBeNull();
     expect(sending.fake.shown.map((n) => n.tag)).toEqual(["u1:new"]);
     expect(state(sending.store)).toEqual([["active", true], ["cleared", false], ["new", true]]);
-    const arming = full();
-    arming.send({ cleared: [{ key: "active" }], watched: arming.watched });
+    const arming = await full();
+    await arming.send({ cleared: [{ key: "active" }], watched: arming.watched });
     expect(state(arming.store)).toEqual([["active", false], ["cleared", false]]);
   });
 
-  it("no room and no history: not shown, and the record stays as it was", () => {
-    const { fake, store, watched, send } = full(), before = store.data.get(sentKey("u1"));
-    expect(send({ messages: [message("new")], watched: ["old", ...watched] })).toBe("unrecorded");
+  it("no room and no history: not shown, and the record stays as it was", async () => {
+    const { fake, store, watched, send } = await full(), before = store.data.get(sentKey("u1"));
+    expect(await send({ messages: [message("new")], watched: ["old", ...watched] })).toBe("unrecorded");
     expect([fake.shown.length, store.data.get(sentKey("u1"))]).toEqual([0, before]);
   });
 
-  it("repeats only what was seen to clear, with its own tag, within the cap, on no older run", () => {
+  it("repeats only what was seen to clear, with its own tag, within the cap, on no older run", async () => {
     const { fake, env } = setup();
     const on = (minute: number, day: string) => deliver("u1", check({ messages: [message()], run: `10:0${minute}`, day }), env);
     const off = (minute: number) => deliver("u1", check({ cleared: [{ key: "a" }], run: `10:0${minute}` }), env);
     const tags = () => fake.shown.map((n) => n.tag);
-    on(1, "d1"); off(2); on(3, "d1"); off(4); on(5, "d1"); // the last is held: one repeat a day
+    await on(1, "d1"); await off(2); await on(3, "d1"); await off(4); await on(5, "d1"); // the last is held: one repeat a day
     expect(tags()).toEqual(["u1:a", "u1:a:1"]);
-    on(1, "d2"); // older than the last run used
+    await on(1, "d2"); // older than the last run used
     expect(tags()).toHaveLength(2);
-    on(6, "d2"); off(7); on(8, "d3"); // the second repeat, then no more
+    await on(6, "d2"); await off(7); await on(8, "d3"); // the second repeat, then no more
     expect(tags()).toEqual(["u1:a", "u1:a:1", "u1:a:2"]);
   });
 
-  it("the cap: 1 first send + MAX_AGAIN (2) repeats, one repeat a day, however often it clears", () => {
+  it("the cap: 1 first send + MAX_AGAIN (2) repeats, one repeat a day, however often it clears", async () => {
     const { fake, env } = setup();
-    const sent = ["d1", "d2", "d3", "d4"].map((day) => {
+    const sent: number[] = [];
+    for (const day of ["d1", "d2", "d3", "d4"]) {
       const before = fake.shown.length;
       for (let i = 0; i < 3; i++) {
-        deliver("u1", check({ messages: [message()], day }), env);
-        deliver("u1", check({ cleared: [{ key: "a" }], day }), env);
+        await deliver("u1", check({ messages: [message()], day }), env);
+        await deliver("u1", check({ cleared: [{ key: "a" }], day }), env);
       }
-      return fake.shown.length - before;
-    });
+      sent.push(fake.shown.length - before);
+    }
     expect(sent).toEqual([1 + 1, 1, 0, 0]);
     expect([MAX_AGAIN, fake.shown.length]).toEqual([2, 1 + MAX_AGAIN]);
   });
 
-  it("a repeat the storage will not keep is not shown, and is still owed", () => {
+  it("a repeat the storage will not keep is not shown, and is still owed", async () => {
     const { fake, store, env } = setup();
-    deliver("u1", check({ messages: [message()] }), env);
-    deliver("u1", check({ cleared: [{ key: "a" }] }), env);
-    const full = { api: fake.api, store: { ...store, setItem: refuse } };
-    expect(deliver("u1", check({ messages: [message()] }), full)).toBe("unrecorded");
+    await deliver("u1", check({ messages: [message()] }), env);
+    await deliver("u1", check({ cleared: [{ key: "a" }] }), env);
+    const full = fakeEnv(fake.api, { ...store, setItem: refuse });
+    expect(await deliver("u1", check({ messages: [message()] }), full)).toBe("unrecorded");
     expect(fake.shown).toHaveLength(1);
-    deliver("u1", check({ messages: [message()] }), env);
+    await deliver("u1", check({ messages: [message()] }), env);
     expect(fake.shown).toHaveLength(2);
   });
 
-  it("sends nothing over a version 1 record it could not take over", () => {
+  it("sends nothing over a version 1 record it could not take over", async () => {
     const { fake, store } = setup();
     store.data.set(v1SentKey("u1"), '["a","b"]');
     // room for one record, not for the two taken over
     const tight = { ...store, setItem: (key: string, text: string) => { if (text.length > 60) refuse(); store.setItem(key, text); } };
-    expect(deliver("u1", check({ messages: [message("c")] }), { api: fake.api, store: tight })).toBe("unrecorded");
+    expect(await deliver("u1", check({ messages: [message("c")] }), fakeEnv(fake.api, tight))).toBe("unrecorded");
     expect([fake.shown.length, store.data.has(sentKey("u1"))]).toEqual([0, false]);
   });
 
-  it("takes version 1 over once, in silence, and leaves it in place", () => {
+  it("takes version 1 over once, in silence, and leaves it in place", async () => {
     const { fake, store, env } = setup();
     store.data.set(v1SentKey("u1"), '["a","b"]');
-    expect(deliver("u1", check({ messages: [message("a"), message("c")] }), env)).toBeNull();
+    expect(await deliver("u1", check({ messages: [message("a"), message("c")] }), env)).toBeNull();
     expect(fake.shown.map((n) => n.tag)).toEqual(["u1:c"]);
     expect(record(store).alerts).toEqual(["a", "b", "c"].map((key) => ({ key, live: true })));
     expect(store.data.get(v1SentKey("u1"))).toBe('["a","b"]');
     store.data.set(v1SentKey("u1"), '["d"]'); // from a tab still on version 1: not read again
-    deliver("u1", check({ messages: [message("d")] }), env);
+    await deliver("u1", check({ messages: [message("d")] }), env);
     expect(fake.shown).toHaveLength(2);
   });
 });

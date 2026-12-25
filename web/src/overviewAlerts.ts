@@ -5,8 +5,8 @@
 import { type CardCycles, groupCycles } from "./cycleView";
 import { browserStore, type KeyValueStore } from "./dismissals";
 import {
-  type AlertId, browserNotifyEnv, deliver, type Fallback, forgetSent, joinKey, type Message, type NotifyEnv, type Pause,
-  pauseFor, readFlag, setFlag, writeFlag,
+  type AlertId, browserNotifyEnv, deliver, type Fallback, fallbackFor, forgetSent, joinKey, type Look, type Message, type NotifyEnv,
+  type Pause, pauseFor, readFlag, setFlag, writeFlag,
 } from "./notify";
 import * as say from "./overviewAlertText";
 import type { Card, CycleSummary } from "./types";
@@ -192,25 +192,29 @@ export interface OverviewNotifyState {
   lines: { alert: boolean; text: string }[];
 }
 
-/** The controls as things stand, sending what is worth an alert and has not been sent, unless the latest update holds
- *  alerts back. Safe to call as often as the page is drawn: it never asks for permission, and an alert goes out once,
- *  and again only after it was seen to clear. */
-export function checkOverviewAlerts(userId: string, snapshot: Snapshot, env: NotifyEnv = browserNotifyEnv()): OverviewNotifyState {
+/** The controls as things stand, and what there is to send. Only looks, so a page can draw it at once. */
+export function peekOverviewAlerts(userId: string, snapshot: Snapshot, env: NotifyEnv = browserNotifyEnv()): Look<OverviewNotifyState> {
   const on = readToggles(userId, env.store);
   const kinds = KINDS.filter((kind) => on[kind]);
-  if (!kinds.length) return { on, pause: null, fallback: null, lines: [] };
+  if (!kinds.length) return { state: { on, pause: null, fallback: null, lines: [] }, check: null };
   const pause = pauseFor(snapshot.run, snapshot.dq_failed);
   const found: Finding[] = pause === "update" ? [] : kinds.flatMap((kind) => findings(kind, snapshot));
-  const fallback = deliver(overviewScope(userId), {
+  const check = {
     messages: pause ? [] : found.flatMap(({ text, alert }) => (alert ? [{ ...alert, body: text }] : [])),
     cleared: pause ? [] : kinds.flatMap((kind) => settled(kind, snapshot)),
     watched: pause ? [] : watchedKeys(snapshot),
     run: (!pause && snapshot.run?.finished_at) || "",
     day: snapshot.today,
     fromV1,
-  }, env);
+  };
   // two kinds can say the same of a card (no statement yet): said once
   const lines = [...new Map(found.map((f) => [f.text, { alert: !!f.alert, text: f.text }])).values()]
     .sort((a, b) => Number(b.alert) - Number(a.alert));
-  return { on, pause, fallback, lines };
+  return { state: { on, pause, fallback: fallbackFor(env.api), lines }, check };
 }
+
+/** The same controls, sending what is worth an alert and has not been sent, unless the latest update holds alerts back.
+ *  Safe to call as often as the page is drawn: it never asks for permission, and an alert goes out once, and again only
+ *  after it was seen to clear. It waits for other tabs (notify.ts `deliver`), so the page must not wait for it. */
+export const checkOverviewAlerts = (userId: string, snapshot: Snapshot, env: NotifyEnv = browserNotifyEnv()): Promise<OverviewNotifyState> =>
+  deliver(overviewScope(userId), () => peekOverviewAlerts(userId, snapshot, env), env);

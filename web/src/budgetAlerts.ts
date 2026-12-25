@@ -7,8 +7,8 @@ import type { StoredDraft } from "./budgetDraft";
 import { alertLine, alertTitle, NOTIFY_NEEDS_DRAFT, NOTIFY_NEEDS_TARGET } from "./budgetText";
 import { browserStore, type KeyValueStore } from "./dismissals";
 import {
-  type AlertId, browserNotifyEnv, deliver, type Fallback, forgetSent, joinKey, type NotifyEnv, type Pause, pauseFor, readFlag,
-  setFlag, writeFlag,
+  type AlertId, browserNotifyEnv, deliver, type Fallback, fallbackFor, forgetSent, joinKey, type Look, type NotifyEnv, type Pause,
+  pauseFor, readFlag, setFlag, writeFlag,
 } from "./notify";
 import type { BudgetPlan, BudgetTarget } from "./types";
 
@@ -79,28 +79,41 @@ export interface NotifyState {
   lines: { over: boolean; text: string }[];
 }
 
-/** The control as things stand, sending whatever is over target and has not been sent, unless the latest update holds
- *  alerts back. Safe to call as often as the page changes: it never asks for permission, and an alert goes out once, and
- *  again only after its month was seen back within the target. */
-export function checkBudgetAlerts(userId: string, plan: BudgetPlan | null, stored: StoredDraft, env: NotifyEnv = browserNotifyEnv()): NotifyState {
+/** What the alerts go by, as the page has it now. */
+export interface Held {
+  /** Null until it arrives. */
+  plan: BudgetPlan | null;
+  stored: StoredDraft;
+}
+
+/** The control as things stand, and what there is to send. Only looks, so a page can draw it at once. */
+export function peekBudgetAlerts(userId: string, { plan, stored }: Held, env: NotifyEnv = browserNotifyEnv()): Look<NotifyState> {
   const target = stored.status === "saved" ? stored.saved.targetAmount : null;
   const blocked = stored.status !== "saved" ? NOTIFY_NEEDS_DRAFT : target ? null : NOTIFY_NEEDS_TARGET;
-  if (!target || !readOptIn(userId, env.store)) return { blocked, on: false, pause: null, fallback: null, lines: [] };
+  if (!target || !readOptIn(userId, env.store)) return { state: { blocked, on: false, pause: null, fallback: null, lines: [] }, check: null };
   const pause = plan ? pauseFor(plan.run, plan.dq_failed) : null;
   const read = (plan && pause !== "update" ? readings(plan, target) : [])
     .map((r) => ({ r, text: alertLine(r, targetCeiling(target), target.max_paise !== null) }));
   // while paused nothing is sent or seen to clear; delivering nothing still says whether the browser would show alerts
   const seen = pause ? [] : read, against = targetId(target);
-  const fallback = deliver(userId, {
+  const check = {
     messages: seen.filter(({ r }) => r.over).map(({ r, text }) => ({ key: alertKey(r), against, title: alertTitle(r), body: text })),
     cleared: seen.filter(({ r }) => !r.over).map(({ r }) => ({ key: alertKey(r), against })),
     watched: seen.map(({ r }) => alertKey(r)), // an earlier month is not read again
     run: (!pause && plan?.run?.finished_at) || "",
     day: plan?.as_of ?? "",
     fromV1,
-  }, env);
-  return { blocked: null, on: true, pause, fallback, lines: read.map(({ r, text }) => ({ over: r.over, text })) };
+  };
+  const lines = read.map(({ r, text }) => ({ over: r.over, text }));
+  return { state: { blocked: null, on: true, pause, fallback: fallbackFor(env.api), lines }, check };
 }
+
+/** The same control, sending whatever is over target and has not been sent, unless the latest update holds alerts back.
+ *  Safe to call as often as the page changes: it never asks for permission, and an alert goes out once, and again only
+ *  after its month was seen back within the target. It waits for other tabs (notify.ts `deliver`), so the page must not
+ *  wait for it, and `held` is asked again when its turn comes: the draft may be another one by then, or gone. */
+export const checkBudgetAlerts = (userId: string, held: () => Held, env: NotifyEnv = browserNotifyEnv()): Promise<NotifyState> =>
+  deliver(userId, () => peekBudgetAlerts(userId, held(), env), env);
 
 /** The toggle was clicked (see `setFlag`). */
 export const setBudgetNotify = (userId: string, on: boolean, changed: () => void, env: NotifyEnv = browserNotifyEnv()): Promise<boolean> =>
