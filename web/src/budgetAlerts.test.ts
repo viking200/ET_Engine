@@ -49,6 +49,7 @@ describe("gated on a saved draft with a target", () => {
   it.each([
     ["no draft", { status: "none" }, NOTIFY_NEEDS_DRAFT],
     ["an unreadable draft", { status: "unreadable" }, NOTIFY_NEEDS_DRAFT],
+    ["a draft with a target above the limit", { ...saved({ min_paise: 10_000_000_000_001, max_paise: null }), status: "targetTooLarge" } as StoredDraft, NOTIFY_NEEDS_DRAFT],
     ["a draft of priorities only", saved(null), NOTIFY_NEEDS_TARGET],
   ] as const)("%s: blocked, off, and nothing is sent even with an old opt-in", async (_, stored, reason) => {
     const { check, fake } = setup();

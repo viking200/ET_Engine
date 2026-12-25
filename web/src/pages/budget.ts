@@ -176,6 +176,7 @@ export async function renderBudget(ctx: Ctx): Promise<HTMLElement> {
     problem, targetNote, draftNote, review);
 
   syncDraft();
+  readTarget(); // the boxes may open with a target above the limit, from an older draft: it is marked like one just typed
   drawNotify(peekBudgetAlerts(uid, held()).state); // there is nothing to send before the plan arrives
   load();
   return h("div", { class: "stack budget-page" },

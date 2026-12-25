@@ -6,7 +6,7 @@ import {
   APPLY_SUGGESTED, AS_RECORDED, ASSIGN_TIER, capLabel, categoryLabel, confidenceText, CONFIRM_NEEDED, confirmLabel, culpritsText,
   currentMonthText, floorText, headline, HOW_IT_WORKS, KEEP_DRAFT, merchantLabel, MERCHANTS_NOTE, merchantSpend, notConfirmed, noteText,
   OPEN_HEALTH, PAUSED, PRIORITY_ORDER, questionText, raiseLabel, REBUILD_FAILED_FIX, reviewText, savingsText, stateBanner,
-  TARGET_NEEDS_FROM, TARGET_UPSIDE_DOWN, TARGET_ZERO, TIER_LABEL, TIER_OPTIONS, uncoveredText, waitingText,
+  TARGET_NEEDS_FROM, TARGET_TOO_LARGE, TARGET_UPSIDE_DOWN, TARGET_ZERO, TIER_LABEL, TIER_OPTIONS, uncoveredText, waitingText,
 } from "./budgetText";
 import { cycleLabel } from "./cycleView";
 import type { MakeEl } from "./mccFix";
@@ -17,12 +17,16 @@ import type { BudgetCategory, BudgetMerchant, BudgetPlan, BudgetQuery, BudgetTar
 export const BUDGET_LIST = 6;
 /** The detail dialog fits one screen: at most this many months and merchants. */
 export const DETAIL_MONTHS = 6, DETAIL_MERCHANTS = 5;
+/** The most a monthly target can be, at either end of a range: 10^13 paise (₹1,00,00,00,00,000). The server has the same
+ *  limit (`MAX_TARGET_PAISE` in budget_advisor.py) and gives no plan at all for more. */
+export const MAX_TARGET_PAISE = 10_000_000_000_000;
 
 // --- the draft: sent nowhere but in the plan request; stored only on Save draft (budgetDraft.ts) ----------------
 export type BudgetList = "categories" | "merchants";
 export interface Draft {
   /** The target boxes as typed. */
   min: string; max: string;
+  /** What the plan is asked with, so never above the limit, whatever the boxes hold (budgetDraft.ts `restoreDraft`). */
   target: BudgetTarget | null;
   months: 3 | 6;
   tiers: Record<string, BudgetTier>;
@@ -66,6 +70,9 @@ export const withMonth = (d: Draft, month: string, include: boolean): Draft =>
 export const budgetTarget = (min_paise: number, max_paise: number | null): BudgetTarget =>
   ({ min_paise, max_paise: max_paise === min_paise ? null : max_paise });
 
+/** Whether a target is above the limit. The upper end of a range is never the smaller one. */
+export const isTooLarge = (t: BudgetTarget | null): boolean => t !== null && (t.max_paise ?? t.min_paise) > MAX_TARGET_PAISE;
+
 /** The target raised to `paise`: a range moves its upper end; a single amount is replaced, and "to" stays blank. */
 export const withRaisedTarget = (d: Draft, paise: number): Draft => {
   const target = d.target && d.target.max_paise !== null ? budgetTarget(d.target.min_paise, paise) : budgetTarget(paise, null);
@@ -78,6 +85,8 @@ export class TargetHint extends ParseError {}
 /** The two target boxes. "from" is the target; "to" is optional and makes it a range. Both empty is no target. */
 export function parseTarget(from: string, to: string): BudgetTarget | null {
   const [low, high] = [from, to].map((s) => (s.trim() ? parseRupeesToPaise(s) : null)) as [number | null, number | null];
+  // before the two are looked at together: nothing in the other box can make it right
+  if (Math.max(low ?? 0, high ?? 0) > MAX_TARGET_PAISE) throw new ParseError(TARGET_TOO_LARGE);
   if (low === null) {
     if (high === null) return null;
     throw new TargetHint(TARGET_NEEDS_FROM);
@@ -205,7 +214,7 @@ function uncovered<N>(h: MakeEl<N>, p: BudgetPlan, on: BudgetActions): N | null 
   return h("div", { class: "note" }, h("p", null, uncoveredText(left)),
     h("div", { class: "row wrap" },
       medium.map((c) => button(h, capLabel(c.category, c.cap_room_paise!), `cap:${c.category}`, () => on.tier(c.category, "LOW"))),
-      raise ? button(h, raiseLabel(raise), "raise", () => on.raise(raise)) : null));
+      raise && raise <= MAX_TARGET_PAISE ? button(h, raiseLabel(raise), "raise", () => on.raise(raise)) : null));
 }
 
 function summaryPanel<N>(h: MakeEl<N>, p: BudgetPlan, asked: Map<string, Question>, on: BudgetActions): N {

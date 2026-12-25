@@ -6,7 +6,7 @@ import {
 } from "./budgetText";
 import {
   type BudgetActions, BUDGET_LIST, budgetQuery, budgetView, categoryDetail, createLatest, DETAIL_MERCHANTS, DETAIL_MONTHS, type Draft,
-  newDraft, parseTarget, TargetHint, withCategory, withMonth, withRaisedTarget, withSuggested, withTier,
+  MAX_TARGET_PAISE, newDraft, parseTarget, TargetHint, withCategory, withMonth, withRaisedTarget, withSuggested, withTier,
 } from "./budgetView";
 import { all, type El, h, press, tags, text } from "./fakeEl";
 import { ParseError } from "./money";
@@ -322,6 +322,33 @@ describe("a single target, or a range", () => {
       .toMatchObject({ min: "48000.50", max: "", target: { min_paise: 4_800_050, max_paise: null } });
     expect(withRaisedTarget({ ...newDraft(), target: RANGE }, 4_800_050))
       .toMatchObject({ min: "40000", max: "48000.50", target: { min_paise: 4_000_000, max_paise: 4_800_050 } });
+  });
+
+  // the server's limit and its words: tests/test_budget_advisor.py holds the two sides together
+  it("can be 10^13 paise at either end", () => {
+    expect(MAX_TARGET_PAISE).toBe(10_000_000_000_000);
+    expect(parseTarget("100000000000", "")).toEqual({ min_paise: MAX_TARGET_PAISE, max_paise: null });
+    expect(parseTarget("40000", "₹1,00,00,00,00,000.00")).toEqual({ min_paise: 4_000_000, max_paise: MAX_TARGET_PAISE });
+    expect(parseTarget("100000000000", "100000000000")).toEqual({ min_paise: MAX_TARGET_PAISE, max_paise: null });
+  });
+
+  it.each([
+    ["100000000000.01", ""], ["40000", "100000000000.01"], ["100000000000", "100000000000.01"], ["100000000000.01", "100000000000.02"],
+    ["100000000000.01", "40000"], // raising “to”, as for a range upside down, would not help
+    ["", "100000000000.01"], // no “from” would make this one right
+    ["90071992547409.91", ""], // the most that could be typed before
+  ])("one paisa more is an error, not a hint: %j to %j", (from, to) => {
+    const why = refusal(from, to);
+    expect(why).toBeInstanceOf(ParseError);
+    expect(why).not.toBeInstanceOf(TargetHint);
+    expect((why as Error).message).toBe("That monthly target is too large.");
+  });
+
+  it("is never offered to be raised above that", () => {
+    const raise = (target_to_close_paise: number) =>
+      buttons(view({ ...over(), gap: { ...over().gap, target_to_close_paise } })).filter((b) => b.startsWith("Raise"));
+    expect(raise(MAX_TARGET_PAISE)).toEqual(["Raise target to ₹1,00,00,00,00,000.00"]);
+    expect(raise(MAX_TARGET_PAISE + 1)).toEqual([]);
   });
 
   it("the page marks “to” optional, and a hint does not mark the boxes as wrong (source text)", () => {

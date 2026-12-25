@@ -12,12 +12,12 @@ from fastapi.testclient import TestClient
 import cc_engine.api as api_module
 from cc_engine.api import create_app
 from cc_engine.budget_advisor import (
-    RECOMMENDED_TIERS, TIERS, BudgetInputError, Instalment, SpendTxn, get_budget_plan, median_paise, parse_request,
-    percentile_paise, plan_budget, share_out,
+    MAX_TARGET_PAISE, RECOMMENDED_TIERS, TIERS, BudgetInputError, Instalment, SpendTxn, get_budget_plan, median_paise,
+    parse_request, percentile_paise, plan_budget, share_out,
 )
 from cc_engine.control import finish_run, start_run
 
-from conftest import SQL_DIR, TEST_USER, build_all, txn
+from conftest import ROOT, SQL_DIR, TEST_USER, build_all, txn
 
 AS_OF = date(2026, 12, 15)  # November 2026 is the latest complete month
 
@@ -491,6 +491,21 @@ def test_a_bad_request_is_refused_in_a_plain_sentence(bad):
     message = str(exc.value)
     assert message[0].isupper() and message.endswith(".")
     assert not re.search(r"_|query|JSON|paise|\bnull\b|\^|\[|\{", message, re.IGNORECASE), message
+
+
+@pytest.mark.parametrize("end", ["target_min", "target_max"])
+def test_the_most_a_target_can_be_here_and_in_the_web_app(end):
+    """The web app refuses more before it asks (``parseTarget`` in budgetView.ts). A target that only this side refused could
+    be saved there as a draft that never gets a plan."""
+    def ask(paise: int) -> int:
+        return parse_request(**{"target_min": "1", end: str(paise)})[end]
+
+    assert ask(MAX_TARGET_PAISE) == MAX_TARGET_PAISE == 10**13
+    with pytest.raises(BudgetInputError) as exc:
+        ask(MAX_TARGET_PAISE + 1)
+    limit, words = ((ROOT / "web" / "src" / name).read_text(encoding="utf-8") for name in ("budgetView.ts", "budgetText.ts"))
+    assert int(re.search(r"\bMAX_TARGET_PAISE = ([\d_]+);", limit)[1]) == MAX_TARGET_PAISE
+    assert f'TARGET_TOO_LARGE = "{exc.value}";' in words
 
 
 # --- the reader, on a real silver build -----------------------------------------------------------------------------------

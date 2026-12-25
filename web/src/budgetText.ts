@@ -78,6 +78,7 @@ export function draftStatusText(status: StoredDraft["status"]): string | null {
     case "none": return null;
     case "saved": return "Draft saved locally in this browser. Update your target or priorities and save again to overwrite.";
     case "unreadable": return "The draft saved in this browser could not be read, so it was not restored. Save draft to replace it, or delete it.";
+    case "targetTooLarge": return "The draft saved in this browser has a target that is too large, so only its priorities are used. Change or clear the target and save again, or delete the draft.";
   }
 }
 
@@ -156,6 +157,8 @@ export const merchantLabel = (name: string): string => (name === "UNKNOWN" ? "No
 export const TARGET_NEEDS_FROM = "Enter a starting target in “Monthly target from ₹” first.";
 export const TARGET_ZERO = "The target must be more than ₹0";
 export const TARGET_UPSIDE_DOWN = "The “to” amount is below the starting target. Make it the same or more, or leave it blank.";
+/** The server's own words for it (budget_advisor.py). */
+export const TARGET_TOO_LARGE = "That monthly target is too large.";
 
 /** One amount reads as one amount; only two different ends read as a range. */
 export const targetText = ({ min_paise: min, max_paise: max }: BudgetTarget): string =>

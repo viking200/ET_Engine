@@ -7,6 +7,23 @@ Baseline on `main`: **515 pytest** (509 + 6 from PR G), **595/595 vitest**, `npm
 Sections below headed "uncommitted" were written before their commit; all of that work is now on `main`, except the
 Overview section and the five Budget Plotter sections directly below.
 
+## V3-7: the web app has the server's limit on a target (2026-12-26, uncommitted, `feat/budget-draft-persistence` on `01dbf6b`)
+**694/694 pytest** (692 + 2), **1364/1364 vitest** (1335 + 29), typecheck and web build green. No Python source, SQL, contract
+or answer change. Checked in headless Edge, old build against new.
+- **Was** (reproduced in the browser): a target above 10^13 paise could be saved. The server refuses the whole plan for it, so
+  every later visit showed an error in place of the plan and the saved priorities.
+- **Fix:** `MAX_TARGET_PAISE` in `budgetView.ts`, the same number and sentence as in `budget_advisor.py`; a test in
+  `test_budget_advisor.py` fails when only one side changes. Exactly 10^13 paise is allowed, at either end of a range. More is
+  an error under the boxes with Save and Plot off, `writeSavedDraft` refuses it, and "Raise target" is not offered above it.
+- **An older draft above it** has a status of its own, `targetTooLarge` (`StoredDraft` in `budgetDraft.ts`): its priorities are
+  restored and sent; its target only shows in the boxes, with the "too large" message, and is neither sent nor written
+  again. Until it is saved again or deleted there is no review reminder, and Notify me is off (the choice made there is kept).
+- `schemaVersion` stays 1: the stored payload has not changed.
+- **Limit:** until that target is changed or cleared, Save stays off and the 3/6 month choice waits, as for any amount the boxes
+  cannot read.
+- **Next:** V3-1 to V3-7 are done, except for the merchant cap of V3-5 (see there), which needs a decision first. Then manual QA
+  and a pull request.
+
 ## V3-6: name matching, with samples both sides run (2026-12-26, uncommitted, `feat/budget-draft-persistence` on `ccd8b59`)
 **692/692 pytest** (648 + 44), **1335/1335 vitest** (1287 + 48), typecheck and web build green. No SQL, API or answer
 change: the only production file is `web/src/budgetBaseline.ts`. Checked in headless Edge, old build against new.

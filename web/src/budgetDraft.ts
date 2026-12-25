@@ -4,9 +4,9 @@
 // never thrown.
 import { type Baseline, rebased } from "./budgetBaseline";
 import {
-  DRAFT_DELETED, DRAFT_DELETED_NOTE, DRAFT_NOT_DELETED, DRAFT_NOT_SAVED, DRAFT_SAVED, draftSavedNote, STORAGE_BLOCKED_NOTE,
+  DRAFT_DELETED, DRAFT_DELETED_NOTE, DRAFT_NOT_DELETED, DRAFT_NOT_SAVED, DRAFT_SAVED, draftSavedNote, STORAGE_BLOCKED_NOTE, TARGET_TOO_LARGE,
 } from "./budgetText";
-import { budgetTarget, type Draft, newDraft, parseTarget } from "./budgetView";
+import { budgetTarget, type Draft, isTooLarge, newDraft, parseTarget } from "./budgetView";
 import { browserStore, type KeyValueStore } from "./dismissals";
 import { paiseToInput, ParseError } from "./money";
 import type { BudgetPlan, BudgetTarget, BudgetTier } from "./types";
@@ -27,7 +27,9 @@ export interface SavedDraft {
   baseline?: Baseline;
 }
 
-export type StoredDraft = { status: "none" } | { status: "unreadable" } | { status: "saved"; saved: SavedDraft };
+/** "targetTooLarge": saved with a target above the limit (`MAX_TARGET_PAISE`), before the app knew of one. Its priorities are
+ *  restored like any others. It has no target to plan with or to be notified about, and it cannot be kept as it is. */
+export type StoredDraft = { status: "none" } | { status: "unreadable" } | { status: "saved" | "targetTooLarge"; saved: SavedDraft };
 
 export const budgetDraftKey = (userId: string): string => `cc.budgetDraft.${userId}`;
 
@@ -61,17 +63,18 @@ export function parseSavedDraft(raw: string | null): StoredDraft {
   if (!(target === null || isTarget(target)) || !isOverrides(overrides) || !isPeriod(period)
     || typeof updatedAt !== "string" || Number.isNaN(Date.parse(updatedAt))
     || !(baseline === undefined || isBaseline(baseline))) return { status: "unreadable" };
-  return { status: "saved", saved: {
-    // equal ends are how a single amount was saved before "to" became optional
-    schemaVersion: DRAFT_SCHEMA_VERSION, targetAmount: target && budgetTarget(target.min_paise, target.max_paise),
-    overridesByCategory: { ...overrides }, savedPeriodId: period, updatedAt,
+  // equal ends are how a single amount was saved before "to" became optional
+  const targetAmount = target && budgetTarget(target.min_paise, target.max_paise);
+  return { status: isTooLarge(targetAmount) ? "targetTooLarge" : "saved", saved: {
+    schemaVersion: DRAFT_SCHEMA_VERSION, targetAmount, overridesByCategory: { ...overrides }, savedPeriodId: period, updatedAt,
     baseline: baseline && { latestPeriodId: baseline.latestPeriodId, categories: baseline.categories, merchants: baseline.merchants },
   } };
 }
 
-/** The plotter as a saved draft leaves it: whatever the draft does not hold is at its default. */
+/** The plotter as a saved draft leaves it: whatever the draft does not hold is at its default. A target above the limit is
+ *  put in the boxes only, where `parseTarget` refuses it like one just typed: asked for, it would cost the whole plan. */
 export function restoreDraft({ targetAmount: target, overridesByCategory, baseline }: SavedDraft): Draft {
-  return { ...newDraft(), target, tiers: { ...overridesByCategory }, baseline,
+  return { ...newDraft(), target: isTooLarge(target) ? null : target, tiers: { ...overridesByCategory }, baseline,
     min: target ? paiseToInput(target.min_paise) : "", max: target?.max_paise ? paiseToInput(target.max_paise) : "" };
 }
 
@@ -79,8 +82,9 @@ export function readSavedDraft(userId: string, store: KeyValueStore = browserSto
   try { return parseSavedDraft(store.getItem(budgetDraftKey(userId))); } catch { return { status: "none" }; }
 }
 
-/** False when the browser did not keep it (storage blocked or full). */
+/** False when it was not kept: the target is above the limit, or the browser refused (storage blocked or full). */
 export function writeSavedDraft(userId: string, draft: Draft, periodId: string, now: Date, store: KeyValueStore = browserStore): boolean {
+  if (isTooLarge(draft.target)) return false;
   const saved: SavedDraft = { schemaVersion: DRAFT_SCHEMA_VERSION, targetAmount: draft.target, overridesByCategory: draft.tiers,
     savedPeriodId: periodId, updatedAt: now.toISOString(), baseline: draft.baseline };
   const key = budgetDraftKey(userId), text = JSON.stringify(saved);
@@ -104,7 +108,7 @@ export function buttonStates(from: string, to: string, tiers: Record<string, Bud
   let target: BudgetTarget | null | undefined; // undefined: the boxes cannot be read
   try { target = parseTarget(from, to); } catch (e) { if (!(e instanceof ParseError)) throw e; }
   const priorities = Object.keys(tiers).length > 0;
-  // unsaved: differs from the saved draft, or from the defaults when there is no readable one
+  // unsaved: differs from the saved draft, or from the defaults when there is none that can stay as it is
   const kept = stored.status === "saved" ? stored.saved : null;
   const dirty = target !== undefined && (!sameTarget(target, kept?.targetAmount ?? null) || !sameTiers(tiers, kept?.overridesByCategory ?? {}));
   return {
@@ -125,7 +129,7 @@ export function draftSession(userId: string, visit: Map<string, Draft>, store: K
       const here = visit.get(userId);
       if (here) return here;
       const kept = stored();
-      return kept.status === "saved" ? restoreDraft(kept.saved) : newDraft();
+      return "saved" in kept ? restoreDraft(kept.saved) : newDraft();
     },
     keep(draft: Draft): void { visit.set(userId, draft); },
     save: (draft: Draft, periodId: string, now: Date = new Date()): boolean => writeSavedDraft(userId, draft, periodId, now, store),
@@ -145,7 +149,7 @@ export interface DraftUi { toast(kind: "ok" | "error", title: string, lines: str
 /** The Save draft button. */
 export function saveDraft(session: DraftSession, draft: Draft, periodId: string, ui: DraftUi): void {
   if (session.save(draft, periodId)) ui.toast("ok", DRAFT_SAVED, [draftSavedNote(!!draft.target, Object.keys(draft.tiers).length > 0)]);
-  else ui.toast("error", DRAFT_NOT_SAVED, [STORAGE_BLOCKED_NOTE]);
+  else ui.toast("error", DRAFT_NOT_SAVED, [isTooLarge(draft.target) ? TARGET_TOO_LARGE : STORAGE_BLOCKED_NOTE]);
 }
 
 /** The review reminder's button: the saved draft stays as it was saved, and counts as based on the data of `plan` from

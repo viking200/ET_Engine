@@ -168,6 +168,15 @@ describe("the review reminder", () => {
     expect(visit.get("u1")!.tiers).toEqual({ DINING: "LOW", RENT: "HIGH" });
   });
 
+  it("a draft with a target above the limit is not kept as it is: it has to be saved again", () => {
+    const store = memoryStore(), toast = vi.fn(), key = budgetDraftKey("u1");
+    saved(with_({ DINING: "LOW" }), months("2026-12"), store);
+    const older = store.data.get(key)!.replace('"targetAmount":null', '"targetAmount":{"min_paise":10000000000001,"max_paise":null}');
+    store.data.set(key, older);
+    keepDraft(draftSession("u1", new Map(), store), months("2026-12", "2027-02"), { toast });
+    expect([store.data.get(key), toast.mock.calls]).toEqual([older, []]);
+  });
+
   it("when it cannot be stored, that is said and the reminder stays", () => {
     const store = memoryStore(), toast = vi.fn(), later = months("2026-12", "2027-02");
     saved(with_({ DINING: "LOW" }), months("2026-12"), store);
