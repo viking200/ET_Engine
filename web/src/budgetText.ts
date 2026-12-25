@@ -1,5 +1,6 @@
 // All wording of the Budget Plotter. Pure (no DOM). The server sends codes, month keys and integer paise; nothing of
 // those is shown as it is: this turns them into sentences. No figure is computed here.
+import type { Fallback, Reading } from "./budgetAlerts";
 import type { DraftReview, Question } from "./budgetBaseline";
 import type { StoredDraft } from "./budgetDraft";
 import { cycleLabel } from "./cycleView";
@@ -28,6 +29,42 @@ export const DRAFT_DELETED = "Draft deleted";
 export const DRAFT_DELETED_NOTE = "Removed the saved draft and reset the plotter to defaults.";
 export const DRAFT_NOT_DELETED = "Draft not deleted";
 export const STORAGE_BLOCKED_NOTE = "This browser is blocking storage or has none left.";
+
+// --- Notify me (budgetAlerts.ts) ---------------------------------------------------------------------------------------
+export const NOTIFY_LABEL = "Notify me";
+export const NOTIFY_IN_APP_LABEL = "Notify me (in-app)";
+/** Beside the switch. Each fits one line on a phone. */
+export const NOTIFY_NEEDS_DRAFT = "Save a draft first.";
+export const NOTIFY_NEEDS_TARGET = "Save a target first.";
+export const NOTIFY_OFF = "For your saved target.";
+export const NOTIFY_ON = "Browser alerts on.";
+export const NOTIFY_STATE: Record<Fallback, string> = {
+  default: "Not allowed yet.", denied: "Browser blocked them.", unsupported: "Not supported here.", unrecorded: "Storage is full.",
+};
+export const NOTIFY_FALLBACK: Record<Fallback, string> = {
+  default: "Browser permission was not granted, so alerts show here. Turn Notify me off and on to be asked again.",
+  denied: "Notifications are blocked for this site, so alerts show here. You can allow them in your browser’s site settings.",
+  unsupported: "This browser cannot show notifications from this page, so alerts show here.",
+  unrecorded: "This browser has no room to remember what it sent, so alerts show here.",
+};
+export const NOTIFY_WHEN = "Checked when you open Budget Plotter.";
+export const NOTIFY_NOT_SAVED = "Notify me not saved";
+
+export const alertTitle = ({ kind, month }: Reading): string =>
+  (kind === "mtd" ? `Budget: month to date (${cycleLabel(month)})` : `Budget: Final ${cycleLabel(month)}`);
+
+/** One month against the saved target (`ranged`: the limit is the upper end of a range). The month in progress is
+ *  always "so far": it has not finished over anything. */
+export function alertLine({ kind, month, spent_paise, over }: Reading, limit_paise: number, ranged: boolean): string {
+  const spent = formatPaise(spent_paise), label = cycleLabel(month);
+  const limit = `${formatPaise(limit_paise)}${ranged ? " (top of your range)" : ""}`;
+  if (kind === "mtd") {
+    return over ? `Month-to-date spend is over your target: ${spent} so far in ${label}, against ${limit}.`
+      : `Month to date (MTD): ${spent} so far in ${label}, not over your target of ${limit}.`;
+  }
+  return over ? `Final ${label} spend finished over your target: ${spent}, against ${limit}.`
+    : `Final ${label}: ${spent}, not over your target of ${limit}.`;
+}
 
 /** The line under the target boxes: whether something is saved. Null when nothing is. */
 export function draftStatusText(status: StoredDraft["status"]): string | null {

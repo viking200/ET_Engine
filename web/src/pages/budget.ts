@@ -1,9 +1,11 @@
 import { api } from "../api";
+import { checkBudgetAlerts, setBudgetNotify, writeOptIn } from "../budgetAlerts";
 import { draftReview, questions, rebased } from "../budgetBaseline";
 import { buttonStates, deleteDraft, draftSession, keepDraft, saveDraft } from "../budgetDraft";
+import { notifyNote, notifyToggle } from "../budgetNotifyView";
 import {
-  ADVICE_NOTE, TARGET_NOTE, BUDGET_TITLE, CALENDAR_NOTE, categoryLabel, DELETE_DRAFT, draftStatusText, FUTURE_ROWS_NOTE, PLOT_BUDGET,
-  reviewText, SAVE_DRAFT,
+  ADVICE_NOTE, TARGET_NOTE, BUDGET_TITLE, CALENDAR_NOTE, categoryLabel, DELETE_DRAFT, draftStatusText, FUTURE_ROWS_NOTE, NOTIFY_NOT_SAVED,
+  PLOT_BUDGET, reviewText, SAVE_DRAFT, STORAGE_BLOCKED_NOTE,
 } from "../budgetText";
 import {
   type BudgetActions, budgetQuery, budgetView, categoryDetail, createLatest, type Draft, parseTarget, reviewNote, TargetHint, withAnswer,
@@ -44,7 +46,7 @@ export async function renderBudget(ctx: Ctx): Promise<HTMLElement> {
   const load = (): void => {
     results.setAttribute("aria-busy", "true");
     const settled = () => results.removeAttribute("aria-busy");
-    void latest(() => api.budgetPlan(uid, budgetQuery(draft)), (p) => { plan = p; settled(); draw(); syncDraft(); },
+    void latest(() => api.budgetPlan(uid, budgetQuery(draft)), (p) => { plan = p; settled(); draw(); syncDraft(); syncNotify(); },
       (e) => { settled(); results.replaceChildren(loadError<HTMLElement>(h, "The budget plan", e, load)); });
   };
   const change = (wanted: Draft, reload = true): void => {
@@ -95,12 +97,15 @@ export async function renderBudget(ctx: Ctx): Promise<HTMLElement> {
     draft = rebased(draft, plan);
     saveDraft(session, draft, plan.current_month.month, { toast });
     syncDraft();
+    syncNotify(); // the saved target is what is watched
     if (save.disabled) panel.focus({ preventScroll: true }); // nothing left to save: the focus must not be lost
   } }, SAVE_DRAFT);
   const remove = h("button", { type: "button", class: "btn", disabled: true, onclick: () => deleteDraft(session, { toast, reset: (fresh) => {
     min.value = fresh.min; max.value = fresh.max; windowSel.value = String(fresh.months);
     showProblem(null);
     change(fresh);
+    writeOptIn(uid, false); // back to the defaults: a later draft does not turn it on by itself
+    syncNotify();
     panel.focus({ preventScroll: true }); // the button just pressed is now disabled
   } }) }, DELETE_DRAFT);
   /** Buttons and notes as the boxes, the priorities and the saved draft stand now. */
@@ -122,6 +127,24 @@ export async function renderBudget(ctx: Ctx): Promise<HTMLElement> {
     if (plan) keepDraft(session, plan, { toast });
     syncDraft();
     if (!reviewing) panel.focus({ preventScroll: true }); // the button just pressed is gone
+  };
+
+  // --- Notify me: about the saved target (budgetAlerts.ts). Permission is asked for only when the switch is clicked.
+  const notifySwitch = h("div", null);
+  const notifyStatus = h("div", { role: "status" });
+  let showing = "";
+  const syncNotify = (): void => {
+    const state = checkBudgetAlerts(uid, plan, session.stored()), now = JSON.stringify(state);
+    if (now === showing) return; // the same words are not read out again
+    showing = now;
+    const focused = notifySwitch.contains(document.activeElement);
+    notifySwitch.replaceChildren(notifyToggle<HTMLElement>(h, state, (wanted) => {
+      showing = ""; // the box was clicked: draw it from what was kept, even when that is what was there before
+      void setBudgetNotify(uid, wanted, syncNotify).then((kept) => { if (!kept) toast("error", NOTIFY_NOT_SAVED, [STORAGE_BLOCKED_NOTE]); });
+    }));
+    const note = notifyNote<HTMLElement>(h, state);
+    notifyStatus.replaceChildren(...(note ? [note] : []));
+    if (focused) notifySwitch.querySelector("input")?.focus({ preventScroll: true });
   };
 
   const on: BudgetActions = {
@@ -151,10 +174,12 @@ export async function renderBudget(ctx: Ctx): Promise<HTMLElement> {
     problem, targetNote, draftNote, review);
 
   syncDraft();
+  syncNotify();
   load();
   return h("div", { class: "stack budget-page" },
     h("div", null, h("h1", null, BUDGET_TITLE), h("p", { class: "muted" }, ADVICE_NOTE), h("p", { class: "muted" }, CALENDAR_NOTE),
       h("p", { class: "muted" }, FUTURE_ROWS_NOTE)),
     panel,
+    h("section", { class: "panel compact", "aria-label": "Budget notifications" }, notifySwitch, notifyStatus),
     results);
 }

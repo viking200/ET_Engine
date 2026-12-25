@@ -230,6 +230,24 @@ def test_emis_count_per_instalment_on_their_own_line():
     assert p["categories"] == [] and p["merchants"] == []  # no tier can be set on them
 
 
+def test_refunds_leave_net_spend_in_the_month_in_progress_and_the_latest_complete_month():
+    """The two figures "Notify me" holds against a saved target: a refund or reversal can bring either back to it."""
+    bought = [spend(month_key(1), 50_000, txn_id="N"), spend("2026-12", 46_000, txn_id="D", day=3)]
+
+    def figures(txns):
+        p = plan(txns)
+        return p["months"][-1]["spent_paise"], p["current_month"]["spent_paise"]
+
+    assert figures(bought) == (5_000_000, 4_600_000)
+    back = [spend(month_key(1), 5_000, kind="REFUND", txn_id="R1", ref_txn_id="N", day=20),
+            spend("2026-12", 1_000, kind="REFUND", txn_id="R2", ref_txn_id="D", day=4)]
+    assert figures(bought + back) == (4_500_000, 4_500_000)
+    # money that comes back in December for a November purchase comes off December; one dated ahead waits for its date
+    late = spend("2026-12", 5_000, kind="REFUND", txn_id="R3", ref_txn_id="N", day=5)
+    ahead = spend("2026-12", 5_000, kind="REFUND", txn_id="R4", ref_txn_id="D", day=20)
+    assert figures([*bought, late, ahead]) == (5_000_000, 4_100_000)
+
+
 def test_a_refunded_emi_cancels_what_was_still_to_come_and_credits_the_rest():
     full = spend("2026-10", 24_000, "OTHER", "CREDIT", "REFUND", day=5, txn_id="R1", ref_txn_id="E1")
     p = plan([EMI_BUY, full], EMI_PLAN, months=6)

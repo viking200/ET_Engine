@@ -4,8 +4,37 @@
 **Phase 1, Phase 2, Stage 3A and Stage 3B complete and passing (2026-12-16).**
 **DE hardening in progress: PR B to PR G are merged to `main` (`311e385`, 2026-12-21). Next: not chosen yet.**
 Baseline on `main`: **515 pytest** (509 + 6 from PR G), **595/595 vitest**, `npm --prefix web run build` green.
-Sections below headed "uncommitted" were written before their commit; all of that work is now on `main`, except the five
-Budget Plotter sections directly below.
+Sections below headed "uncommitted" were written before their commit; all of that work is now on `main`, except the
+Overview section and the five Budget Plotter sections directly below.
+
+## Overview Phase 3.2: "Notify me" (2026-12-26, uncommitted, `feat/budget-draft-persistence` on `84ca3c1`)
+**941/941 vitest** (892 + 49), typecheck and web build green, `tests/test_budget_advisor.py` 105/105. Full pytest not
+re-run: no Python, SQL, API or pipeline change. Layout checked in headless Edge at 375px against a scratch database.
+- `web/src/overviewAlerts.ts` + `overviewAlertText.ts` + `overviewNotifyView.ts`, wired in `pages/overview.ts`. Three
+  independent switches, all off: payment due dates (main), high utilization / limit breach, unpaid carry-forward.
+- Due dates: a statement with a balance is reminded once from 7 days before (`DUE_SOON_DAYS`), and once more when
+  overdue (one alert per card for all overdue statements). Utilization: at 80% (`HIGH_UTILIZATION_BPS`) and over the
+  limit, once per card, cycle, level and limit. Carry-forward: past-due balance, once per calendar month and again when
+  another statement goes past due. It goes by due date, not by cycle rows: a quiet month has no row.
+- With due dates and carry-forward both on, a newly overdue statement notifies twice (once for each).
+- `notify.ts` now also holds `deliver` (fallback status) and `readFlag` / `writeFlag` / `setFlag`, used by both screens.
+  Overview's sent keys are in their own scope, `cc.notified.v1.overview.<userId>`; choices in
+  `cc.overviewNotify.v1.<kind>.<userId>`; profile deletion drops both.
+- Nothing is sent while the latest run is FAILED. Checked only when Overview loads.
+- **Next:** manual QA of 3.1 and 3.2, then commit.
+
+## Budget Plotter Phase 3.1: "Notify me" (2026-12-25, uncommitted, `feat/budget-draft-persistence` on `84ca3c1`)
+**892/892 vitest** (844 + 48), `tests/test_budget_advisor.py` **105/105** (1 new; full pytest suite not re-run, no
+Python source changed), typecheck and web build green. No API, SQL or pipeline change.
+- `web/src/notify.ts`: shared, knows nothing of budgets. Permission is asked for only by `askPermission` (from a click);
+  `notifyOnce(scope, {key,title,body}, env)` records the key in `cc.notified.v1.<scope>` and returns a status, never throws.
+- `web/src/budgetAlerts.ts` + `budgetNotifyView.ts`: off by default, needs a saved draft with a target. Holds the server's
+  net spend against the saved target (upper end of a range): month in progress (MTD) and latest complete month (Final).
+  One alert per month, kind and target. Opt-in in `cc.budgetNotify.v1.<userId>`; Delete draft turns it off; a deleted
+  profile loses both keys.
+- Limits: checked only when Budget Plotter loads (no background delivery). Chrome on Android refuses `new Notification`
+  from a page, so it gets the in-app note; `sw.js` was not touched. A refund counts in the month the money came back.
+- **Next:** manual QA, then commit.
 
 ## Budget Plotter drafts, Phase 2 polish: sorted categories, spelling changes, future-date line (2026-12-25, uncommitted, `feat/budget-draft-persistence`)
 **619/619 pytest** (617 + 2), **844/844 vitest** (822 + 22), typecheck and web build green. No SQL, pipeline, reward or

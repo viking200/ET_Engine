@@ -2,9 +2,12 @@ import { done } from "../actionToast";
 import { ApiError, api } from "../api";
 import { balanceView, canMarkCleared, CREDIT_NOTE, cycleFacts, cycleLabel, cycleStatusLabel, groupCycles, payOffAmount, shortDate } from "../cycleView";
 import { formatPaise } from "../money";
+import { MORE_ALERTS } from "../overviewAlertText";
+import { checkOverviewAlerts, setOverviewNotify, type Snapshot } from "../overviewAlerts";
+import { dueSwitch, extraSwitches, notSavedNote, overviewNote } from "../overviewNotifyView";
 import type { Ctx } from "../state";
 import type { Card, CycleSummary, EmiRow } from "../types";
-import { badge, busy, confirmDialog, disclosure, empty, h, table, toast, toastError, toastRun } from "../ui";
+import { badge, busy, confirmDialog, disclosure, empty, h, table, toast, toastError, toastRun, todayIso } from "../ui";
 
 const STATEMENTS_SHOWN = 3;
 
@@ -18,11 +21,13 @@ export async function renderOverview(ctx: Ctx): Promise<HTMLElement> {
       h("button", { class: "btn primary", onclick: () => ctx.go("setup") }, "Add your first card"))));
     return root;
   }
+  const notify = notifySection(uid, { cards, rows: summary.data, today: todayIso(), stale: summary.run?.status === "FAILED" });
   if (!summary.data.length) {
     root.append(h("section", { class: "panel" }, empty("No statements yet. Add a transaction or import a CSV.",
-      h("button", { class: "btn primary", onclick: () => ctx.go("transactions") }, "Add transactions"))));
+      h("button", { class: "btn primary", onclick: () => ctx.go("transactions") }, "Add transactions"))), notify);
     return root;
   }
+  root.append(notify);
 
   const byCard = new Map<string, CycleSummary[]>();
   for (const r of summary.data) (byCard.get(r.card_id) ?? byCard.set(r.card_id, []).get(r.card_id)!).push(r);
@@ -31,6 +36,34 @@ export async function renderOverview(ctx: Ctx): Promise<HTMLElement> {
   const nameOf = (id: string) => cards.find((c) => c.card_id === id)?.display_name ?? "Card";
   root.append(emiSection(emi.data, nameOf));
   return root;
+}
+
+/** "Notify me" (overviewAlerts.ts). Permission is asked for only when a switch is clicked. */
+function notifySection(uid: string, snapshot: Snapshot): HTMLElement {
+  const main = h("div", null), extras = h("div", null);
+  const more = disclosure(MORE_ALERTS, extras) as HTMLDetailsElement;
+  const problem = h("div", null), status = h("div", { role: "status" });
+  const section = h("section", { class: "panel compact", "aria-label": "Payment notifications" }, main, more, problem, status);
+  let showing = "";
+  const sync = (): void => {
+    const state = checkOverviewAlerts(uid, snapshot), now = JSON.stringify(state);
+    if (now === showing) return; // the same words are not read out again
+    showing = now;
+    const focused = section.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.kind : undefined;
+    main.replaceChildren(dueSwitch<HTMLElement>(h, state, toggle));
+    extras.replaceChildren(...extraSwitches<HTMLElement>(h, state, toggle));
+    const note = overviewNote<HTMLElement>(h, state);
+    status.replaceChildren(...(note ? [note] : []));
+    if (focused) section.querySelector<HTMLElement>(`input[data-kind="${focused}"]`)?.focus({ preventScroll: true });
+  };
+  const toggle: Parameters<typeof dueSwitch>[2] = (kind, wanted) => {
+    showing = ""; // the box was clicked: draw it from what was kept, even when that is what was there before
+    problem.replaceChildren();
+    void setOverviewNotify(uid, kind, wanted, sync).then((kept) => { if (!kept) problem.replaceChildren(notSavedNote<HTMLElement>(h)); });
+  };
+  sync();
+  more.open = extras.querySelector("input:checked") !== null; // an extra that is on is not hidden
+  return section;
 }
 
 function cardPanel(ctx: Ctx, card: Card | undefined, cardId: string, rows: CycleSummary[]): HTMLElement {

@@ -60,6 +60,12 @@ code { background: var(--off-bg); padding: 1px 5px; border-radius: 4px; font-siz
 .tabs { display: flex; gap: .25rem; overflow-x: auto; padding: 0 1rem; background: var(--panel); border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 5; }
 .tabs a { padding: .65rem .9rem; color: var(--muted); text-decoration: none; border-bottom: 2px solid transparent; white-space: nowrap; }
 .tabs a.active { color: var(--accent); border-color: var(--accent); font-weight: 600; }
+/* phones: the tabs do not all fit, so the bar swipes, with no scrollbar drawn and each label at its full width */
+@media (max-width: 480px) {
+  .tabs { flex-wrap: nowrap; white-space: nowrap; scrollbar-width: none; }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tabs a { flex: 0 0 auto; }
+}
 .banner-host { max-width: 1280px; margin: 0 auto; padding: 0 1rem; }
 
 /* user profile menu (click to open; no hover behaviour) */
@@ -488,6 +494,9 @@ html.theme-revealing, html.theme-revealing *, html.theme-revealing *::before, ht
 .budget-row.undecided .badge { margin-left: .5rem; background: var(--panel); border: 1px solid var(--warn); } .budget-why { margin: .15rem 0; font-size: .9em; }
 .budget-notes { margin: .25rem 0 .5rem; color: var(--warn-text); } .item.left-out { color: var(--muted); }
 .budget-committed { margin-top: .75rem; padding-top: .5rem; border-top: 1px solid var(--border); }
+/* Notify me (Budget Plotter, Overview): a switch and its few words stay on one line on a phone */
+.budget-notify-row .check, .notify-row .check { flex: none; white-space: nowrap; }
+.budget-notify-state, .notify-state { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: .85em; }
 .budget-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: .25rem 1.5rem; }
 .budget-detail h4 { margin: .6rem 0 .2rem; } .budget-detail ul { list-style: none; margin: 0; padding: 0; font-size: .9em; } .budget-detail p { margin: .2rem 0 0; font-size: .9em; }
 .budget-detail li { display: flex; justify-content: space-between; gap: .75rem; padding: .1rem 0; } .budget-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
