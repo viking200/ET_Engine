@@ -7,6 +7,14 @@ Baseline on `main`: **515 pytest** (509 + 6 from PR G), **595/595 vitest**, `npm
 Sections below headed "uncommitted" were written before their commit; all of that work is now on `main`, except the
 Overview section and the five Budget Plotter sections directly below.
 
+## V3-1: "Notify me" held back by the latest run (2026-12-26, uncommitted, `feat/budget-draft-persistence` on `4cc3a79`)
+**963/963 vitest** (941 + 22), typecheck and web build green. No Python, SQL or API change, so pytest not run. Not
+checked in a browser.
+- `pauseFor(run, dq_failed)` in `web/src/notify.ts`, used by both screens: sends for SUCCESS, WARN or no run.
+  DQ_FAILED keeps the lines and adds a data-quality note; FAILED, RUNNING or an unknown status shows the pause note only.
+  While held, nothing is sent and no key is recorded, so the alert goes out after the next good run.
+- **Next:** V3-2 onwards, not started.
+
 ## Overview Phase 3.2: "Notify me" (2026-12-26, uncommitted, `feat/budget-draft-persistence` on `84ca3c1`)
 **941/941 vitest** (892 + 49), typecheck and web build green, `tests/test_budget_advisor.py` 105/105. Full pytest not
 re-run: no Python, SQL, API or pipeline change. Layout checked in headless Edge at 375px against a scratch database.
@@ -20,7 +28,7 @@ re-run: no Python, SQL, API or pipeline change. Layout checked in headless Edge 
 - `notify.ts` now also holds `deliver` (fallback status) and `readFlag` / `writeFlag` / `setFlag`, used by both screens.
   Overview's sent keys are in their own scope, `cc.notified.v1.overview.<userId>`; choices in
   `cc.overviewNotify.v1.<kind>.<userId>`; profile deletion drops both.
-- Nothing is sent while the latest run is FAILED. Checked only when Overview loads.
+- Which runs hold alerts back: see V3-1 above. Checked only when Overview loads.
 - **Next:** manual QA of 3.1 and 3.2, then commit.
 
 ## Budget Plotter Phase 3.1: "Notify me" (2026-12-25, uncommitted, `feat/budget-draft-persistence` on `84ca3c1`)

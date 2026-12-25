@@ -21,7 +21,7 @@ export async function renderOverview(ctx: Ctx): Promise<HTMLElement> {
       h("button", { class: "btn primary", onclick: () => ctx.go("setup") }, "Add your first card"))));
     return root;
   }
-  const notify = notifySection(uid, { cards, rows: summary.data, today: todayIso(), stale: summary.run?.status === "FAILED" });
+  const notify = notifySection(uid, { cards, rows: summary.data, today: todayIso(), run: summary.run, dq_failed: summary.dq_failed });
   if (!summary.data.length) {
     root.append(h("section", { class: "panel" }, empty("No statements yet. Add a transaction or import a CSV.",
       h("button", { class: "btn primary", onclick: () => ctx.go("transactions") }, "Add transactions"))), notify);

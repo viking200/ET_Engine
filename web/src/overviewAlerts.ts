@@ -5,7 +5,7 @@
 import { type CardCycles, groupCycles } from "./cycleView";
 import { browserStore, type KeyValueStore } from "./dismissals";
 import {
-  browserNotifyEnv, deliver, type Fallback, forgetSent, type NotifyEnv, readFlag, setFlag, writeFlag,
+  browserNotifyEnv, deliver, type Fallback, forgetSent, type NotifyEnv, type Pause, pauseFor, readFlag, setFlag, writeFlag,
 } from "./notify";
 import * as say from "./overviewAlertText";
 import type { Card, CycleSummary } from "./types";
@@ -23,8 +23,9 @@ export interface Snapshot {
   rows: CycleSummary[];
   /** The calendar date here, YYYY-MM-DD. */
   today: string;
-  /** The latest update failed, so the figures may be old: nothing is sent. */
-  stale: boolean;
+  /** The latest update, as reported with `rows`: it decides whether anything is sent (notify.ts `pauseFor`). */
+  run: { status: string } | null;
+  dq_failed: boolean;
 }
 
 /** One sentence about one card; `alert` when it is worth notifying. */
@@ -136,22 +137,25 @@ export function forgetOverviewAlerts(userId: string, store: KeyValueStore = brow
 // --- what the controls show ------------------------------------------------------------------------------------------
 export interface OverviewNotifyState {
   on: Toggles;
+  /** Why the latest update holds alerts back; null while they go out. */
+  pause: Pause | null;
   fallback: Fallback | null;
   /** Alerts first. */
   lines: { alert: boolean; text: string }[];
 }
 
-/** The controls as things stand, sending what is worth an alert and has not been sent. Safe to call as often as the
- *  page is drawn: it never asks for permission, and an alert goes out once. */
+/** The controls as things stand, sending what is worth an alert and has not been sent, unless the latest update holds
+ *  alerts back. Safe to call as often as the page is drawn: it never asks for permission, and an alert goes out once. */
 export function checkOverviewAlerts(userId: string, snapshot: Snapshot, env: NotifyEnv = browserNotifyEnv()): OverviewNotifyState {
   const on = readToggles(userId, env.store);
   const kinds = KINDS.filter((kind) => on[kind]);
-  if (!kinds.length) return { on, fallback: null, lines: [] };
-  const found: Finding[] = snapshot.stale ? [{ text: say.PAUSED }] : kinds.flatMap((kind) => findings(kind, snapshot));
+  if (!kinds.length) return { on, pause: null, fallback: null, lines: [] };
+  const pause = pauseFor(snapshot.run, snapshot.dq_failed);
+  const found: Finding[] = pause === "update" ? [] : kinds.flatMap((kind) => findings(kind, snapshot));
   const fallback = deliver(overviewScope(userId),
-    found.flatMap(({ text, alert }) => (alert ? [{ ...alert, body: text }] : [])), env);
+    pause ? [] : found.flatMap(({ text, alert }) => (alert ? [{ ...alert, body: text }] : [])), env);
   // two kinds can say the same of a card (no statement yet): said once
   const lines = [...new Map(found.map((f) => [f.text, { alert: !!f.alert, text: f.text }])).values()]
     .sort((a, b) => Number(b.alert) - Number(a.alert));
-  return { on, fallback, lines };
+  return { on, pause, fallback, lines };
 }

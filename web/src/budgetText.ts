@@ -5,6 +5,7 @@ import type { DraftReview, Question } from "./budgetBaseline";
 import type { StoredDraft } from "./budgetDraft";
 import { cycleLabel } from "./cycleView";
 import { formatPaise } from "./money";
+import type { Pause } from "./notify";
 import type { BudgetMerchant, BudgetNote, BudgetPlan, BudgetTarget, BudgetTier } from "./types";
 
 export const BUDGET_TITLE = "Budget Plotter";
@@ -46,6 +47,11 @@ export const NOTIFY_FALLBACK: Record<Fallback, string> = {
   denied: "Notifications are blocked for this site, so alerts show here. You can allow them in your browser’s site settings.",
   unsupported: "This browser cannot show notifications from this page, so alerts show here.",
   unrecorded: "This browser has no room to remember what it sent, so alerts show here.",
+};
+/** While nothing is sent (notify.ts `pauseFor`). Overview says the same. */
+export const NOTIFY_PAUSED: Record<Pause, string> = {
+  data: "A data quality check failed, so alerts are paused. These figures may be wrong: see System Health.",
+  update: "Your figures could not be updated, so alerts are paused.",
 };
 export const NOTIFY_WHEN = "Checked when you open Budget Plotter.";
 export const NOTIFY_NOT_SAVED = "Notify me not saved";

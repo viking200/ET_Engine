@@ -92,6 +92,17 @@ export function deliver(scope: string, messages: Message[], env: NotifyEnv): Fal
   return fallback;
 }
 
+// --- whether the latest update lets an alert out ----------------------------------------------------------------------
+/** "data": a data check failed, so the figures show but may be wrong. "update": the update failed or never finished, so
+ *  there is nothing to hold an alert against. Either way nothing is sent, and so nothing is remembered as sent. */
+export type Pause = "data" | "update";
+
+/** Null, so alerts go out, only for a SUCCESS or WARN run, or before the first run. A status not known here holds them. */
+export function pauseFor(run: { status: string } | null, dqFailed: boolean): Pause | null {
+  if (run && !["SUCCESS", "WARN", "DQ_FAILED"].includes(run.status)) return "update";
+  return dqFailed || run?.status === "DQ_FAILED" ? "data" : null;
+}
+
 // --- the on/off choices: one storage key each, absent while off -------------------------------------------------------
 export function readFlag(store: KeyValueStore, key: string): boolean {
   try { return store.getItem(key) === "on"; } catch { return false; }

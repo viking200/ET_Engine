@@ -1,7 +1,9 @@
 // The "Notify me" switch and the note under it, from budgetAlerts.ts's state. Elements are made through the `h` passed
 // in, so both render in tests without a DOM.
 import type { NotifyState } from "./budgetAlerts";
-import { NOTIFY_FALLBACK, NOTIFY_IN_APP_LABEL, NOTIFY_LABEL, NOTIFY_OFF, NOTIFY_ON, NOTIFY_STATE, NOTIFY_WHEN } from "./budgetText";
+import {
+  NOTIFY_FALLBACK, NOTIFY_IN_APP_LABEL, NOTIFY_LABEL, NOTIFY_OFF, NOTIFY_ON, NOTIFY_PAUSED, NOTIFY_STATE, NOTIFY_WHEN,
+} from "./budgetText";
 import type { MakeEl } from "./mccFix";
 
 const STATE_ID = "budget-notify-state";
@@ -21,6 +23,7 @@ export function notifyToggle<N>(h: MakeEl<N>, s: NotifyState, toggle: (on: boole
 export function notifyNote<N>(h: MakeEl<N>, s: NotifyState): N | null {
   if (!s.on) return null;
   return h("div", { class: "note" },
+    s.pause ? h("p", null, NOTIFY_PAUSED[s.pause]) : null,
     s.fallback ? h("p", null, NOTIFY_FALLBACK[s.fallback]) : null,
     s.lines.map((line) => h("p", { class: line.over ? "budget-over" : "" }, line.text)),
     h("p", { class: "muted" }, NOTIFY_WHEN));

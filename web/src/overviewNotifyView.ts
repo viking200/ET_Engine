@@ -1,6 +1,8 @@
 // Overview's "Notify me" switches and the status under them, from overviewAlerts.ts's state. Elements are made through
 // the `h` passed in, so all of this renders in tests without a DOM.
-import { NOTIFY_FALLBACK, NOTIFY_IN_APP_LABEL, NOTIFY_LABEL, NOTIFY_NOT_SAVED, NOTIFY_ON, NOTIFY_STATE, STORAGE_BLOCKED_NOTE } from "./budgetText";
+import {
+  NOTIFY_FALLBACK, NOTIFY_IN_APP_LABEL, NOTIFY_LABEL, NOTIFY_NOT_SAVED, NOTIFY_ON, NOTIFY_PAUSED, NOTIFY_STATE, STORAGE_BLOCKED_NOTE,
+} from "./budgetText";
 import type { MakeEl } from "./mccFix";
 import { CARRY_LABEL, DUE_OFF, OVERVIEW_WHEN, UTILIZATION_LABEL } from "./overviewAlertText";
 import type { AlertKind, OverviewNotifyState } from "./overviewAlerts";
@@ -34,6 +36,7 @@ export function extraSwitches<N>(h: MakeEl<N>, s: OverviewNotifyState, toggle: T
 export function overviewNote<N>(h: MakeEl<N>, s: OverviewNotifyState): N | null {
   if (!Object.values(s.on).some(Boolean)) return null;
   return h("div", { class: "note" },
+    s.pause ? h("p", null, NOTIFY_PAUSED[s.pause]) : null,
     s.fallback ? h("p", null, NOTIFY_FALLBACK[s.fallback]) : null,
     s.lines.map((line) => h("p", { class: line.alert ? "budget-over" : "" }, line.text)),
     h("p", { class: "muted" }, OVERVIEW_WHEN));

@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { checkBudgetAlerts, forgetBudgetAlerts, writeOptIn } from "./budgetAlerts";
-import { NOTIFY_FALLBACK } from "./budgetText";
+import { NOTIFY_FALLBACK, NOTIFY_PAUSED } from "./budgetText";
 import { type El, h, tags, text } from "./fakeEl";
-import { fakeNotifier, memoryStore } from "./fakeNotify";
+import { fakeNotifier, latestRun, memoryStore } from "./fakeNotify";
 import mainSrc from "./main.ts?raw";
 import { type NotifyEnv, sentKey } from "./notify";
-import { DUE_OFF, OVERVIEW_WHEN, PAUSED } from "./overviewAlertText";
+import { DUE_OFF, OVERVIEW_WHEN } from "./overviewAlertText";
 import {
   type AlertKind, checkOverviewAlerts, findings, forgetOverviewAlerts, KINDS, type OverviewNotifyState, overviewNotifyKey, overviewScope,
   readToggles, setOverviewNotify, type Snapshot,
@@ -31,7 +31,8 @@ const statement = (billing_cycle: string, due_date: string, outstanding_paise: n
 const running = (available: number | null = LIMIT, o: Partial<CycleSummary> = {}): CycleSummary =>
   statement("2026-12", "2027-01-20", 0, { cycle_status: "OPEN", available_credit_paise: available, ...o });
 
-const snap = (rows: CycleSummary[], o: Partial<Snapshot> = {}): Snapshot => ({ cards: [card()], rows, today: TODAY, stale: false, ...o });
+const snap = (rows: CycleSummary[], o: Partial<Snapshot> = {}): Snapshot =>
+  ({ cards: [card()], rows, today: TODAY, ...latestRun("SUCCESS"), ...o });
 const texts = (kind: AlertKind, s: Snapshot) => findings(kind, s).map((f) => f.text);
 const keys = (kind: AlertKind, s: Snapshot) => findings(kind, s).flatMap((f) => (f.alert ? [f.alert.key] : []));
 
@@ -51,7 +52,7 @@ describe("off by default", () => {
   it("has every switch off, sends nothing and asks for nothing", () => {
     const { check, fake, store } = setup([], "default");
     expect(readToggles("u1", store)).toEqual({ due: false, utilization: false, carry: false });
-    expect(check(snap(BUSY))).toEqual({ on: { due: false, utilization: false, carry: false }, fallback: null, lines: [] });
+    expect(check(snap(BUSY))).toEqual({ on: { due: false, utilization: false, carry: false }, pause: null, fallback: null, lines: [] });
     expect([fake.shown.length, fake.ask.mock.calls.length, store.data.size]).toEqual([0, 0, 0]);
   });
 
@@ -246,10 +247,49 @@ describe("once per cycle or due date", () => {
     expect(() => setup([...KINDS]).check(snap(frozen))).not.toThrow();
   });
 
-  it("after a failed update nothing is sent", () => {
+});
+
+describe("held back by the latest update", () => {
+  const record = sentKey(overviewScope("u1"));
+  const after = (status: string | null) => snap(BUSY, latestRun(status));
+
+  it.each(["SUCCESS", "WARN", null])("run %s: sends, and remembers what it sent", (status) => {
+    const { check, fake, store } = setup([...KINDS]);
+    expect(check(after(status))).toMatchObject({ pause: null, fallback: null });
+    expect(fake.shown).toHaveLength(4);
+    expect(JSON.parse(store.data.get(record)!)).toHaveLength(4);
+  });
+
+  it("DQ_FAILED: the lines stay, with why nothing is sent or remembered", () => {
+    const { check, fake, store } = setup([...KINDS]);
+    const state = check(after("DQ_FAILED"));
+    expect(state).toMatchObject({ pause: "data", fallback: null });
+    expect(state.lines).toEqual(setup([...KINDS]).check(after("SUCCESS")).lines);
+    expect([fake.shown.length, store.data.has(record)]).toEqual([0, false]);
+    const note = overviewNote<El>(h, state)!;
+    expect(tags(note, "p").map(text)).toEqual([NOTIFY_PAUSED.data, ...state.lines.map((l) => l.text), OVERVIEW_WHEN]);
+  });
+
+  it.each(["FAILED", "RUNNING", "SOMETHING_NEW"])("run %s: only the pause note, no alert lines", (status) => {
+    const { check, fake, store } = setup([...KINDS]);
+    const state = check(after(status));
+    expect(state).toMatchObject({ pause: "update", fallback: null, lines: [] });
+    expect([fake.shown.length, store.data.has(record)]).toEqual([0, false]);
+    expect(text(overviewNote<El>(h, state)!)).toBe(`${NOTIFY_PAUSED.update}${OVERVIEW_WHEN}`);
+  });
+
+  it.each(["DQ_FAILED", "FAILED", "RUNNING"])("%s used nothing up: it goes out once the figures are good, and only once", (status) => {
     const { check, fake } = setup([...KINDS]);
-    expect(check(snap(BUSY, { stale: true })).lines).toEqual([{ alert: false, text: PAUSED }]);
-    expect(fake.shown).toEqual([]);
+    check(after(status));
+    check(after("SUCCESS"));
+    expect(fake.shown).toHaveLength(4);
+    check(after(status));
+    check(after("WARN"));
+    expect(fake.shown).toHaveLength(4); // what was sent before the pause is still remembered
+  });
+
+  it("the page hands over the run and the data flag that came with the statement rows", () => {
+    expect(pageSrc).toContain("run: summary.run, dq_failed: summary.dq_failed");
   });
 });
 
@@ -290,7 +330,7 @@ describe("when the browser cannot or will not notify", () => {
 });
 
 describe("the controls", () => {
-  const off: OverviewNotifyState = { on: { due: false, utilization: false, carry: false }, fallback: null, lines: [] };
+  const off: OverviewNotifyState = { on: { due: false, utilization: false, carry: false }, pause: null, fallback: null, lines: [] };
   const input = (n: El) => tags(n, "input")[0]!.attrs;
 
   it("start unticked, with no status under them", () => {

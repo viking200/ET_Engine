@@ -1,9 +1,14 @@
-// Test helper: a stand-in for the browser's `Notification` and for `localStorage`.
+// Test helper: a stand-in for the browser's `Notification` and for `localStorage`, and the latest run as a read reports it.
 import { vi } from "vitest";
 import type { KeyValueStore } from "./dismissals";
 import type { Notifier } from "./notify";
 
 type Permission = Notifier["permission"];
+
+/** `run` and `dq_failed` as the API sends them for the latest run's `status`; null is before the first run. */
+export const latestRun = (status: string | null) => ({
+  run: status === null ? null : { status, finished_at: null }, dq_failed: status === "DQ_FAILED",
+});
 
 /** `answer` is what the user picks in the prompt. `broken` refuses construction, as Chrome on Android does. */
 export function fakeNotifier(permission: Permission = "granted", answer: Permission = "granted", broken = false) {

@@ -5,7 +5,9 @@
 import type { StoredDraft } from "./budgetDraft";
 import { alertLine, alertTitle, NOTIFY_NEEDS_DRAFT, NOTIFY_NEEDS_TARGET } from "./budgetText";
 import { browserStore, type KeyValueStore } from "./dismissals";
-import { browserNotifyEnv, deliver, type Fallback, forgetSent, type NotifyEnv, readFlag, setFlag, writeFlag } from "./notify";
+import {
+  browserNotifyEnv, deliver, type Fallback, forgetSent, type NotifyEnv, type Pause, pauseFor, readFlag, setFlag, writeFlag,
+} from "./notify";
 import type { BudgetPlan, BudgetTarget } from "./types";
 
 export type { Fallback };
@@ -63,21 +65,25 @@ export interface NotifyState {
   /** Why it cannot be turned on; null when it can. */
   blocked: string | null;
   on: boolean;
+  /** Why the latest update holds alerts back; null while they go out. */
+  pause: Pause | null;
   fallback: Fallback | null;
   lines: { over: boolean; text: string }[];
 }
 
-/** The control as things stand, sending whatever is over target and has not been sent. Safe to call as often as the
- *  page changes: it never asks for permission, and an alert goes out once. */
+/** The control as things stand, sending whatever is over target and has not been sent, unless the latest update holds
+ *  alerts back. Safe to call as often as the page changes: it never asks for permission, and an alert goes out once. */
 export function checkBudgetAlerts(userId: string, plan: BudgetPlan | null, stored: StoredDraft, env: NotifyEnv = browserNotifyEnv()): NotifyState {
   const target = stored.status === "saved" ? stored.saved.targetAmount : null;
   const blocked = stored.status !== "saved" ? NOTIFY_NEEDS_DRAFT : target ? null : NOTIFY_NEEDS_TARGET;
-  if (!target || !readOptIn(userId, env.store)) return { blocked, on: false, fallback: null, lines: [] };
-  const read = (plan ? readings(plan, target) : [])
+  if (!target || !readOptIn(userId, env.store)) return { blocked, on: false, pause: null, fallback: null, lines: [] };
+  const pause = plan ? pauseFor(plan.run, plan.dq_failed) : null;
+  const read = (plan && pause !== "update" ? readings(plan, target) : [])
     .map((r) => ({ r, text: alertLine(r, targetCeiling(target), target.max_paise !== null) }));
-  const fallback = deliver(userId, read.filter(({ r }) => r.over)
+  // delivering nothing still says whether the browser would show alerts
+  const fallback = deliver(userId, (pause ? [] : read.filter(({ r }) => r.over))
     .map(({ r, text }) => ({ key: alertKey(r, target), title: alertTitle(r), body: text })), env);
-  return { blocked: null, on: true, fallback, lines: read.map(({ r, text }) => ({ over: r.over, text })) };
+  return { blocked: null, on: true, pause, fallback, lines: read.map(({ r, text }) => ({ over: r.over, text })) };
 }
 
 /** The toggle was clicked (see `setFlag`). */

@@ -4,11 +4,11 @@ import {
 } from "./budgetAlerts";
 import type { StoredDraft } from "./budgetDraft";
 import { notifyNote, notifyToggle } from "./budgetNotifyView";
-import { NOTIFY_NEEDS_DRAFT, NOTIFY_NEEDS_TARGET } from "./budgetText";
+import { NOTIFY_NEEDS_DRAFT, NOTIFY_NEEDS_TARGET, NOTIFY_PAUSED } from "./budgetText";
 import { type El, h, tags, text } from "./fakeEl";
-import { fakeNotifier, memoryStore } from "./fakeNotify";
+import { fakeNotifier, latestRun, memoryStore } from "./fakeNotify";
 import mainSrc from "./main.ts?raw";
-import { type NotifyEnv, sentKey } from "./notify";
+import { type NotifyEnv, pauseFor, sentKey } from "./notify";
 import pageSrc from "./pages/budget.ts?raw";
 import { users } from "./state";
 import type { BudgetPlan, BudgetTarget } from "./types";
@@ -24,7 +24,7 @@ const saved = (targetAmount: BudgetTarget | null = TARGET): StoredDraft => ({
 function plan(final: number | null, now: number | null, o: Partial<BudgetPlan> = {}): BudgetPlan {
   const row = (month: string, spent_paise: number) => ({ month, spent_paise, emi_paise: 0, fees_paise: 0, included: true });
   return {
-    data_state: "READY", target: null,
+    ...latestRun("SUCCESS"), data_state: "READY", target: null,
     months: final === null ? [] : [row("2026-10", 9_900_000), row("2026-11", final)],
     current_month: { month: "2026-12", spent_paise: now, emi_paise: 0, fees_paise: 0 }, ...o,
   } as BudgetPlan;
@@ -47,19 +47,19 @@ describe("gated on a saved draft with a target", () => {
     ["a draft of priorities only", saved(null), NOTIFY_NEEDS_TARGET],
   ] as const)("%s: blocked, off, and nothing is sent even with an old opt-in", (_, stored, reason) => {
     const { check, fake } = setup();
-    expect(check(plan(9_000_000, 9_000_000), stored)).toEqual({ blocked: reason, on: false, fallback: null, lines: [] });
+    expect(check(plan(9_000_000, 9_000_000), stored)).toEqual({ blocked: reason, on: false, pause: null, fallback: null, lines: [] });
     expect(fake.shown).toEqual([]);
   });
 
   it("is off until turned on", () => {
     const { check, fake } = setup("granted", false);
-    expect(check(plan(9_000_000, 9_000_000))).toEqual({ blocked: null, on: false, fallback: null, lines: [] });
+    expect(check(plan(9_000_000, 9_000_000))).toEqual({ blocked: null, on: false, pause: null, fallback: null, lines: [] });
     expect(fake.shown).toEqual([]);
   });
 
   it("before the plan arrives there is nothing to report or send", () => {
     const { check, fake } = setup();
-    expect(check(null)).toEqual({ blocked: null, on: true, fallback: null, lines: [] });
+    expect(check(null)).toEqual({ blocked: null, on: true, pause: null, fallback: null, lines: [] });
     expect(fake.shown).toEqual([]);
   });
 
@@ -164,6 +164,59 @@ describe("a refund or reversal that brings net spend back", () => {
   });
 });
 
+describe("held back by the latest update", () => {
+  // the server has no figures to plan from after a failed or unfinished update
+  const after = (status: string | null, o: Partial<BudgetPlan> = {}) =>
+    plan(5_000_000, 5_000_000, { ...latestRun(status), ...o });
+
+  it.each(["SUCCESS", "WARN", null])("run %s: sends, and remembers what it sent", (status) => {
+    const { check, fake, store } = setup();
+    expect(check(after(status))).toMatchObject({ pause: null, fallback: null });
+    expect(fake.shown).toHaveLength(2);
+    expect(JSON.parse(store.data.get(sentKey("u1"))!)).toHaveLength(2);
+  });
+
+  it("DQ_FAILED: the lines stay, with why nothing is sent or remembered", () => {
+    const { check, fake, store } = setup();
+    const state = check(after("DQ_FAILED"));
+    expect(state).toMatchObject({ on: true, pause: "data", fallback: null });
+    expect(over(state)).toHaveLength(2);
+    expect([fake.shown.length, store.data.has(sentKey("u1"))]).toEqual([0, false]);
+    const note = notifyNote<El>(h, state)!;
+    expect(tags(note, "p").map(text)).toEqual([NOTIFY_PAUSED.data, ...state.lines.map((l) => l.text), "Checked when you open Budget Plotter."]);
+  });
+
+  it.each(["FAILED", "RUNNING", "SOMETHING_NEW"])("run %s: only the pause note, even if figures came with it", (status) => {
+    for (const data_state of ["REBUILD_FAILED", "READY"] as const) {
+      const { check, fake, store } = setup();
+      const state = check(after(status, { data_state }));
+      expect(state).toMatchObject({ on: true, pause: "update", fallback: null, lines: [] });
+      expect([fake.shown.length, store.data.has(sentKey("u1"))]).toEqual([0, false]);
+      expect(text(notifyNote<El>(h, state)!)).toBe(`${NOTIFY_PAUSED.update}Checked when you open Budget Plotter.`);
+    }
+  });
+
+  it.each(["DQ_FAILED", "FAILED", "RUNNING"])("%s used nothing up: it goes out once the figures are good, and only once", (status) => {
+    const { check, fake } = setup();
+    check(after(status));
+    check(after("SUCCESS"));
+    expect(fake.shown).toHaveLength(2);
+    check(after(status));
+    check(after("WARN"));
+    expect(fake.shown).toHaveLength(2); // what was sent before the pause is still remembered
+  });
+
+  it("a flagged read is held even if its run status says otherwise", () => {
+    expect(pauseFor({ status: "SUCCESS" }, true)).toBe("data");
+    expect(pauseFor(null, false)).toBeNull();
+  });
+
+  it("the browser's answer is still reported while paused", () => {
+    const { check } = setup("denied");
+    expect(check(after("DQ_FAILED"))).toMatchObject({ pause: "data", fallback: "denied" });
+  });
+});
+
 describe("when the browser cannot or will not notify", () => {
   it.each(["denied", "default"] as const)("permission %s: stays on, in the app, and never asks by itself", (permission) => {
     const { check, fake } = setup(permission);
@@ -204,7 +257,7 @@ describe("when the browser cannot or will not notify", () => {
 describe("the control", () => {
   const toggle = (s: NotifyState, on = vi.fn()): El => notifyToggle<El>(h, s, on);
   const input = (n: El) => tags(n, "input")[0]!.attrs;
-  const off: NotifyState = { blocked: null, on: false, fallback: null, lines: [] };
+  const off: NotifyState = { blocked: null, on: false, pause: null, fallback: null, lines: [] };
 
   it("is disabled with its reason until there is a draft", () => {
     const n = toggle({ ...off, blocked: NOTIFY_NEEDS_DRAFT });
@@ -220,7 +273,7 @@ describe("the control", () => {
   });
 
   it("says when alerts are in the app only, why, and what they are", () => {
-    const state: NotifyState = { blocked: null, on: true, fallback: "denied", lines: [{ over: true, text: "Over." }] };
+    const state: NotifyState = { blocked: null, on: true, pause: null, fallback: "denied", lines: [{ over: true, text: "Over." }] };
     expect(input(toggle(state))).toMatchObject({ disabled: false, checked: true });
     expect(text(toggle(state))).toBe("Notify me (in-app)Browser blocked them.");
     const note = notifyNote<El>(h, state)!;
@@ -229,7 +282,7 @@ describe("the control", () => {
   });
 
   it("with permission it says so, with no fallback text", () => {
-    const state: NotifyState = { blocked: null, on: true, fallback: null, lines: [] };
+    const state: NotifyState = { blocked: null, on: true, pause: null, fallback: null, lines: [] };
     expect(text(toggle(state))).toBe("Notify meBrowser alerts on.");
     expect(text(notifyNote<El>(h, state)!)).toBe("Checked when you open Budget Plotter.");
   });
