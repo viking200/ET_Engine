@@ -1,5 +1,6 @@
+import { budgetPlan, type Check, compare, mappingDeleted, mappings, mappingSaved } from "./contracts";
 import type {
-  BudgetPlan, BudgetQuery, CapUsage, Card, ConfigCheck, CycleStatusRow, CycleSummary, DeletePayload, DeleteResult, DqResult, EmiPlan, EmiRow, Envelope,
+  BudgetQuery, CapUsage, Card, ConfigCheck, CycleStatusRow, CycleSummary, DeletePayload, DeleteResult, DqResult, EmiPlan, EmiRow, Envelope,
   KnownMerchant, LedgerRow, Mapping, MccChange, MccMismatch, QuarantineRow,
   RunPayload, Rule, SilverTxn, TransactionBody, User,
 } from "./types";
@@ -48,6 +49,12 @@ export class TimeoutError extends ApiError {
   constructor(public write: boolean) { super(0, "no answer in time", null); }
 }
 
+/** An answer that is not what this page relies on (contracts.ts), so none of it is used. `detail` says where, for a
+ *  developer; it is never shown. `write`: the server had already said yes, so the change is made. */
+export class ContractError extends ApiError {
+  constructor(public write: boolean, problems: string[], body: unknown) { super(200, problems.join("; "), body); }
+}
+
 /** Lines one message shows at most; the rest are counted. */
 export const MAX_ERROR_LINES = 6;
 const capLines = (lines: string[]): string[] =>
@@ -90,6 +97,8 @@ export function describeError(e: unknown): { title: string; lines: string[] } {
   if (e instanceof TimeoutError) return e.write
     ? { title: "No answer from CardLedger yet", lines: ["Your change may still have been saved. Reload the page and check before trying it again."] }
     : { title: "CardLedger is taking too long to answer", lines: ["Check your connection, then retry."] };
+  if (e instanceof ContractError) return { title: "This page could not read the answer from CardLedger",
+    lines: [e.write ? "Your change was saved. Reload the page to see it." : "The page may be out of date. Reload it, then try again."] };
   const lines = capLines(detailLines(e.detail).map(safeText));
   switch (e.status) {
     case 0: return { title: "Cannot reach CardLedger", lines: ["Check your connection, then retry."] };
@@ -143,6 +152,14 @@ async function request<T>(method: string, path: string, body?: unknown, form?: F
   return data as T;
 }
 
+/** `request`, for an answer with a contract: handed on as it came, or not at all. */
+async function checked<T>(contract: Check<T>, method: string, path: string, body?: unknown): Promise<T> {
+  const data = await request<T>(method, path, body);
+  const { problems } = compare(contract, data);
+  if (problems.length) throw new ContractError(method !== "GET", problems, data);
+  return data;
+}
+
 /** Request bodies are strict (extra=forbid): never send back the server-added user_id. */
 const bare = <T extends { user_id?: string }>(o: T): Omit<T, "user_id"> => { const { user_id: _drop, ...rest } = o; return rest; };
 
@@ -175,10 +192,10 @@ export const api = {
   updateRule: (id: string, r: Rule) => request<{ rule: Rule; lint_warnings: string[]; pipeline: RunPayload | null }>("PUT", `${u(id)}/reward-rules/${encodeURIComponent(r.rule_id)}`, bare(r)),
   deleteRule: (id: string, rule: string) => request<DeleteResult>("DELETE", `${u(id)}/reward-rules/${encodeURIComponent(rule)}`),
 
-  listMappings: (id: string) => request<Mapping[]>("GET", `${u(id)}/merchant-map`),
-  createMapping: (id: string, m: Mapping) => request<{ mapping: Mapping; lint_warnings: string[]; pipeline: RunPayload | null }>("POST", `${u(id)}/merchant-map`, bare(m)),
-  updateMapping: (id: string, m: Mapping) => request<{ mapping: Mapping; lint_warnings: string[]; pipeline: RunPayload | null }>("PUT", `${u(id)}/merchant-map/${encodeURIComponent(m.map_id)}`, bare(m)),
-  deleteMapping: (id: string, map: string) => request<{ deleted: string; pipeline: RunPayload | null }>("DELETE", `${u(id)}/merchant-map/${encodeURIComponent(map)}`),
+  listMappings: (id: string) => checked(mappings, "GET", `${u(id)}/merchant-map`),
+  createMapping: (id: string, m: Mapping) => checked(mappingSaved, "POST", `${u(id)}/merchant-map`, bare(m)),
+  updateMapping: (id: string, m: Mapping) => checked(mappingSaved, "PUT", `${u(id)}/merchant-map/${encodeURIComponent(m.map_id)}`, bare(m)),
+  deleteMapping: (id: string, map: string) => checked(mappingDeleted, "DELETE", `${u(id)}/merchant-map/${encodeURIComponent(map)}`),
 
   addTransaction: (id: string, t: TransactionBody) => request<RunPayload>("POST", `${u(id)}/transactions`, t),
   /** `restoreDeleted`: the user reviewed and chose every row (the Import CSV panel), so rows of it they deleted
@@ -220,7 +237,7 @@ export const api = {
   /** Read only: the choices in `b` shape this one answer and are stored nowhere. */
   budgetPlan: (id: string, b: BudgetQuery) => {
     const json = (o: Record<string, string>) => (Object.keys(o).length ? JSON.stringify(o) : undefined);
-    return request<BudgetPlan>("GET", `${u(id)}/budget-plan${q({ target_min: b.target_min, target_max: b.target_max, months: b.months,
+    return checked(budgetPlan, "GET", `${u(id)}/budget-plan${q({ target_min: b.target_min, target_max: b.target_max, months: b.months,
       priority_overrides: json(b.priority_overrides), category_overrides: json(b.category_overrides), exclude_months: b.exclude_months.join(",") })}`);
   },
   configChecks: (id: string) => request<ConfigCheck[]>("GET", `${u(id)}/config-checks`),

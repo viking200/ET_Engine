@@ -287,7 +287,7 @@ describe("a single target, or a range", () => {
     expect(parseTarget("40000", "  ")).toEqual(ONE);
     expect(parseTarget("40000", "40,000.00")).toEqual(ONE);
     const urls: string[] = [];
-    vi.stubGlobal("fetch", vi.fn(async (url: string) => { urls.push(url); return new Response("{}"); }));
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => { urls.push(url); return Response.json(plan("READY", 5)); }));
     await api.budgetPlan("u1", budgetQuery({ ...newDraft(), target: ONE }));
     expect(urls[0]).toMatch(/\/budget-plan\?target_min=4000000&months=3$/);
   });
@@ -335,7 +335,7 @@ describe("a single target, or a range", () => {
 describe("asking for a plan", () => {
   it("sends the choices as one read, and leaves out what is not set", async () => {
     const urls: string[] = [], methods: (string | undefined)[] = [];
-    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => { urls.push(url); methods.push(init?.method); return new Response("{}"); }));
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => { urls.push(url); methods.push(init?.method); return Response.json(plan("READY", 5)); }));
     await api.budgetPlan("my user", budgetQuery(newDraft()));
     await api.budgetPlan("u1", budgetQuery({ ...newDraft(), target: RANGE, months: 6, tiers: { "FOOD & DINING": "LOW" }, moved: { "A=B?": "RENT" }, excluded: ["2026-08", "2026-10"] }));
     expect(urls[0]).toMatch(/\/users\/my%20user\/budget-plan\?months=3$/);

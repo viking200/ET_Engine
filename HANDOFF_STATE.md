@@ -7,6 +7,19 @@ Baseline on `main`: **515 pytest** (509 + 6 from PR G), **595/595 vitest**, `npm
 Sections below headed "uncommitted" were written before their commit; all of that work is now on `main`, except the
 Overview section and the five Budget Plotter sections directly below.
 
+## V3-4: response contracts (2026-12-26, uncommitted, `feat/budget-draft-persistence` on `62f30ef`)
+**641/641 pytest** (620 + 21), **1276/1276 vitest** (1223 + 53), typecheck and web build green. No SQL, request or answer
+change: 20 raw answers are byte for byte what they were. Not checked in a browser.
+- Server: `src/cc_engine/contracts.py`, set as `response_model` on `/budget-plan` and the five `/merchant-map` routes. An
+  answer that does not fit is a 500, never sent.
+- Web: `web/src/contracts.ts`, tied to `types.ts` by the compiler, used in `api.ts` by `budgetPlan` and the four mapping
+  calls. An answer that does not fit is a `ContractError`: nothing is drawn or alerted on. Fields it does not know are
+  ignored; `dataset` and `recorded_categories` stay optional (older API). There is no call for one mapping, on purpose.
+- Both sides are tested against `web/src/contracts/*.json`, real answers written by `python tests/test_contracts.py`
+  (use the `.venv` python). pytest fails on any difference and never writes them.
+- **To change an answer:** `contracts.py`, then `types.ts` and `contracts.ts` (a new field as optional), then write the files again.
+- **Next:** V3-5. The month-window note at the end of the V3-2 section still holds, and the kept answers pin today's behaviour.
+
 ## V3-2: alert records v2 (2026-12-26, uncommitted, `feat/budget-draft-persistence` on `30c7670`)
 **1007/1007 vitest** (963 + 44), typecheck and web build green. No Python, SQL or API change, so pytest not run. The
 screens were not checked in a browser; the write guard was, in headless Edge with its storage full.

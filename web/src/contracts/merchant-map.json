@@ -1,0 +1,401 @@
+{
+ "create": {
+  "mapping": {
+   "map_id": "M1",
+   "match_kind": "CONTAINS",
+   "merchant_pattern": "CORNER CAFE",
+   "canonical_merchant": "CORNER CAFE",
+   "category": "DINING",
+   "mcc_code": "5814",
+   "priority": 10,
+   "is_active": true,
+   "user_id": "sorter"
+  },
+  "lint_warnings": [],
+  "pipeline": null
+ },
+ "list": [
+  {
+   "map_id": "M1",
+   "match_kind": "CONTAINS",
+   "merchant_pattern": "CORNER CAFE",
+   "canonical_merchant": "CORNER CAFE",
+   "category": "DINING",
+   "mcc_code": "5814",
+   "priority": 10,
+   "is_active": true,
+   "user_id": "sorter"
+  },
+  {
+   "map_id": "M2",
+   "match_kind": "PREFIX",
+   "merchant_pattern": "QUICK",
+   "canonical_merchant": "QUICK PUMP",
+   "category": "FUEL",
+   "mcc_code": null,
+   "priority": 20,
+   "is_active": false,
+   "user_id": "sorter"
+  }
+ ],
+ "get": {
+  "map_id": "M1",
+  "match_kind": "CONTAINS",
+  "merchant_pattern": "CORNER CAFE",
+  "canonical_merchant": "CORNER CAFE",
+  "category": "DINING",
+  "mcc_code": "5814",
+  "priority": 10,
+  "is_active": true,
+  "user_id": "sorter"
+ },
+ "update": {
+  "mapping": {
+   "map_id": "M1",
+   "match_kind": "CONTAINS",
+   "merchant_pattern": "CORNER CAFE",
+   "canonical_merchant": "CORNER CAFE",
+   "category": "RESTAURANTS",
+   "mcc_code": null,
+   "priority": 10,
+   "is_active": true,
+   "user_id": "sorter"
+  },
+  "lint_warnings": [],
+  "pipeline": {
+   "run_id": "0123456789abcdef0123456789abcdef",
+   "status": "SUCCESS",
+   "error": null,
+   "as_of": "2026-12-15",
+   "rows": {
+    "bronze": 0,
+    "silver": 2,
+    "gold": 3
+   },
+   "dq_results": [
+    {
+     "user_id": "sorter",
+     "run_id": "0123456789abcdef0123456789abcdef",
+     "check_name": "DUPLICATE_TXN",
+     "layer": "SILVER",
+     "severity": "ERROR",
+     "passed": true,
+     "checked_rows": 2,
+     "failed_rows": 0,
+     "metric_bps": null,
+     "threshold_bps": null,
+     "detail": "ok",
+     "checked_at": "2026-12-15T09:30:00.123456"
+    },
+    {
+     "user_id": "sorter",
+     "run_id": "0123456789abcdef0123456789abcdef",
+     "check_name": "ORPHAN_REFUND",
+     "layer": "SILVER",
+     "severity": "ERROR",
+     "passed": true,
+     "checked_rows": 0,
+     "failed_rows": 0,
+     "metric_bps": null,
+     "threshold_bps": null,
+     "detail": "ok",
+     "checked_at": "2026-12-15T09:30:00.123456"
+    },
+    {
+     "user_id": "sorter",
+     "run_id": "0123456789abcdef0123456789abcdef",
+     "check_name": "REWARD_BOUNDS",
+     "layer": "GOLD",
+     "severity": "ERROR",
+     "passed": true,
+     "checked_rows": 2,
+     "failed_rows": 0,
+     "metric_bps": null,
+     "threshold_bps": null,
+     "detail": "ok",
+     "checked_at": "2026-12-15T09:30:00.123456"
+    },
+    {
+     "user_id": "sorter",
+     "run_id": "0123456789abcdef0123456789abcdef",
+     "check_name": "STATEMENT_RECONCILIATION",
+     "layer": "GOLD",
+     "severity": "ERROR",
+     "passed": true,
+     "checked_rows": 1,
+     "failed_rows": 0,
+     "metric_bps": null,
+     "threshold_bps": null,
+     "detail": "ok",
+     "checked_at": "2026-12-15T09:30:00.123456"
+    },
+    {
+     "user_id": "sorter",
+     "run_id": "0123456789abcdef0123456789abcdef",
+     "check_name": "BRONZE_QUARANTINE",
+     "layer": "BRONZE",
+     "severity": "WARN",
+     "passed": true,
+     "checked_rows": 0,
+     "failed_rows": 0,
+     "metric_bps": null,
+     "threshold_bps": null,
+     "detail": "ok",
+     "checked_at": "2026-12-15T09:30:00.123456"
+    },
+    {
+     "user_id": "sorter",
+     "run_id": "0123456789abcdef0123456789abcdef",
+     "check_name": "REFUND_EXCEEDS_PURCHASE",
+     "layer": "SILVER",
+     "severity": "WARN",
+     "passed": true,
+     "checked_rows": 0,
+     "failed_rows": 0,
+     "metric_bps": null,
+     "threshold_bps": null,
+     "detail": "ok",
+     "checked_at": "2026-12-15T09:30:00.123456"
+    },
+    {
+     "user_id": "sorter",
+     "run_id": "0123456789abcdef0123456789abcdef",
+     "check_name": "SILVER_REJECTS",
+     "layer": "SILVER",
+     "severity": "WARN",
+     "passed": true,
+     "checked_rows": 2,
+     "failed_rows": 0,
+     "metric_bps": null,
+     "threshold_bps": null,
+     "detail": "ok",
+     "checked_at": "2026-12-15T09:30:00.123456"
+    },
+    {
+     "user_id": "sorter",
+     "run_id": "0123456789abcdef0123456789abcdef",
+     "check_name": "UNMAPPED_MERCHANT_RATE",
+     "layer": "SILVER",
+     "severity": "WARN",
+     "passed": true,
+     "checked_rows": 2,
+     "failed_rows": 0,
+     "metric_bps": null,
+     "threshold_bps": null,
+     "detail": "ok",
+     "checked_at": "2026-12-15T09:30:00.123456"
+    }
+   ],
+   "ingest": [
+    {
+     "ingestion_id": "0123456789abcdef0123456789abcdef:1",
+     "file_hash": "d5d3415601d1748d0f6defe6393fa3b5f174f9eb38bf0d8302ad1bbcd84c5823",
+     "source_file": "upload-d5d3415601d1748d.csv",
+     "status": "SKIPPED_DUPLICATE_FILE",
+     "rows_read": 0,
+     "rows_loaded": 0,
+     "rows_quarantined": 0,
+     "rows_duplicate": 0
+    }
+   ],
+   "silver": {
+    "bronze_rows": 2,
+    "unique_rows": 2,
+    "loaded": 2,
+    "rejected": 0,
+    "emi_plans": 0,
+    "emi_installments": 0,
+    "cycles": 1
+   },
+   "gold": {
+    "accruals": 2,
+    "clawbacks": 0,
+    "cap_usage_rows": 0,
+    "cycle_summaries": 1,
+    "rows": 3
+   }
+  }
+ },
+ "update_failed_rebuild": {
+  "mapping": {
+   "map_id": "M2",
+   "match_kind": "PREFIX",
+   "merchant_pattern": "QUICK",
+   "canonical_merchant": "QUICK PUMP",
+   "category": "FUEL",
+   "mcc_code": null,
+   "priority": 20,
+   "is_active": true,
+   "user_id": "sorter"
+  },
+  "lint_warnings": [],
+  "pipeline": {
+   "run_id": "0123456789abcdef0123456789abcdef",
+   "status": "FAILED",
+   "error": "RuntimeError: boom",
+   "as_of": null,
+   "rows": {
+    "bronze": 0,
+    "silver": 0,
+    "gold": 0
+   },
+   "dq_results": []
+  }
+ },
+ "delete": {
+  "deleted": "M1",
+  "pipeline": {
+   "run_id": "0123456789abcdef0123456789abcdef",
+   "status": "SUCCESS",
+   "error": null,
+   "as_of": "2026-12-15",
+   "rows": {
+    "bronze": 0,
+    "silver": 2,
+    "gold": 3
+   },
+   "dq_results": [
+    {
+     "user_id": "sorter",
+     "run_id": "0123456789abcdef0123456789abcdef",
+     "check_name": "DUPLICATE_TXN",
+     "layer": "SILVER",
+     "severity": "ERROR",
+     "passed": true,
+     "checked_rows": 2,
+     "failed_rows": 0,
+     "metric_bps": null,
+     "threshold_bps": null,
+     "detail": "ok",
+     "checked_at": "2026-12-15T09:30:00.123456"
+    },
+    {
+     "user_id": "sorter",
+     "run_id": "0123456789abcdef0123456789abcdef",
+     "check_name": "ORPHAN_REFUND",
+     "layer": "SILVER",
+     "severity": "ERROR",
+     "passed": true,
+     "checked_rows": 0,
+     "failed_rows": 0,
+     "metric_bps": null,
+     "threshold_bps": null,
+     "detail": "ok",
+     "checked_at": "2026-12-15T09:30:00.123456"
+    },
+    {
+     "user_id": "sorter",
+     "run_id": "0123456789abcdef0123456789abcdef",
+     "check_name": "REWARD_BOUNDS",
+     "layer": "GOLD",
+     "severity": "ERROR",
+     "passed": true,
+     "checked_rows": 2,
+     "failed_rows": 0,
+     "metric_bps": null,
+     "threshold_bps": null,
+     "detail": "ok",
+     "checked_at": "2026-12-15T09:30:00.123456"
+    },
+    {
+     "user_id": "sorter",
+     "run_id": "0123456789abcdef0123456789abcdef",
+     "check_name": "STATEMENT_RECONCILIATION",
+     "layer": "GOLD",
+     "severity": "ERROR",
+     "passed": true,
+     "checked_rows": 1,
+     "failed_rows": 0,
+     "metric_bps": null,
+     "threshold_bps": null,
+     "detail": "ok",
+     "checked_at": "2026-12-15T09:30:00.123456"
+    },
+    {
+     "user_id": "sorter",
+     "run_id": "0123456789abcdef0123456789abcdef",
+     "check_name": "BRONZE_QUARANTINE",
+     "layer": "BRONZE",
+     "severity": "WARN",
+     "passed": true,
+     "checked_rows": 0,
+     "failed_rows": 0,
+     "metric_bps": null,
+     "threshold_bps": null,
+     "detail": "ok",
+     "checked_at": "2026-12-15T09:30:00.123456"
+    },
+    {
+     "user_id": "sorter",
+     "run_id": "0123456789abcdef0123456789abcdef",
+     "check_name": "REFUND_EXCEEDS_PURCHASE",
+     "layer": "SILVER",
+     "severity": "WARN",
+     "passed": true,
+     "checked_rows": 0,
+     "failed_rows": 0,
+     "metric_bps": null,
+     "threshold_bps": null,
+     "detail": "ok",
+     "checked_at": "2026-12-15T09:30:00.123456"
+    },
+    {
+     "user_id": "sorter",
+     "run_id": "0123456789abcdef0123456789abcdef",
+     "check_name": "SILVER_REJECTS",
+     "layer": "SILVER",
+     "severity": "WARN",
+     "passed": true,
+     "checked_rows": 2,
+     "failed_rows": 0,
+     "metric_bps": null,
+     "threshold_bps": null,
+     "detail": "ok",
+     "checked_at": "2026-12-15T09:30:00.123456"
+    },
+    {
+     "user_id": "sorter",
+     "run_id": "0123456789abcdef0123456789abcdef",
+     "check_name": "UNMAPPED_MERCHANT_RATE",
+     "layer": "SILVER",
+     "severity": "WARN",
+     "passed": true,
+     "checked_rows": 2,
+     "failed_rows": 0,
+     "metric_bps": null,
+     "threshold_bps": null,
+     "detail": "ok",
+     "checked_at": "2026-12-15T09:30:00.123456"
+    }
+   ],
+   "ingest": [
+    {
+     "ingestion_id": "0123456789abcdef0123456789abcdef:1",
+     "file_hash": "d5d3415601d1748d0f6defe6393fa3b5f174f9eb38bf0d8302ad1bbcd84c5823",
+     "source_file": "upload-d5d3415601d1748d.csv",
+     "status": "SKIPPED_DUPLICATE_FILE",
+     "rows_read": 0,
+     "rows_loaded": 0,
+     "rows_quarantined": 0,
+     "rows_duplicate": 0
+    }
+   ],
+   "silver": {
+    "bronze_rows": 2,
+    "unique_rows": 2,
+    "loaded": 2,
+    "rejected": 0,
+    "emi_plans": 0,
+    "emi_installments": 0,
+    "cycles": 1
+   },
+   "gold": {
+    "accruals": 2,
+    "clawbacks": 0,
+    "cap_usage_rows": 0,
+    "cycle_summaries": 1,
+    "rows": 3
+   }
+  }
+ }
+}

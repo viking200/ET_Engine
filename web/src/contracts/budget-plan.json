@@ -1,0 +1,1500 @@
+{
+ "no_history": {
+  "run": null,
+  "dq_failed": false,
+  "data_state": "NO_HISTORY",
+  "as_of": "2026-12-15",
+  "dataset": {
+   "transaction_months": [],
+   "latest_period_id": null,
+   "merchant_categories": {}
+  },
+  "window": {
+   "months_requested": 3,
+   "complete_months": 0,
+   "used": [],
+   "excluded": []
+  },
+  "months": [],
+  "current_month": {
+   "month": "2026-12",
+   "spent_paise": 0,
+   "emi_paise": 0,
+   "fees_paise": 0
+  },
+  "target": null,
+  "confidence": {
+   "level": "LOW"
+  },
+  "floor": {
+   "state": "NOT_ENOUGH_HISTORY",
+   "paise": null,
+   "months_needed": 4
+  },
+  "totals": {
+   "median_paise": null,
+   "months_over_target": null,
+   "max_month": null
+  },
+  "committed": {
+   "emi_paise": null,
+   "fees_paise": null
+  },
+  "categories": [
+   {
+    "category": "DINING",
+    "tier": null,
+    "suggested_tier": "LOW",
+    "median_paise": null,
+    "lowest_paise": null,
+    "cap_room_paise": null,
+    "suggested_cap_paise": null,
+    "current_paise": 0,
+    "months": []
+   },
+   {
+    "category": "EDUCATION",
+    "tier": null,
+    "suggested_tier": "HIGH",
+    "median_paise": null,
+    "lowest_paise": null,
+    "cap_room_paise": null,
+    "suggested_cap_paise": null,
+    "current_paise": 0,
+    "months": []
+   },
+   {
+    "category": "ENTERTAINMENT",
+    "tier": null,
+    "suggested_tier": "LOW",
+    "median_paise": null,
+    "lowest_paise": null,
+    "cap_room_paise": null,
+    "suggested_cap_paise": null,
+    "current_paise": 0,
+    "months": []
+   },
+   {
+    "category": "FUEL",
+    "tier": null,
+    "suggested_tier": "MEDIUM",
+    "median_paise": null,
+    "lowest_paise": null,
+    "cap_room_paise": null,
+    "suggested_cap_paise": null,
+    "current_paise": 0,
+    "months": []
+   },
+   {
+    "category": "GROCERIES",
+    "tier": null,
+    "suggested_tier": "HIGH",
+    "median_paise": null,
+    "lowest_paise": null,
+    "cap_room_paise": null,
+    "suggested_cap_paise": null,
+    "current_paise": 0,
+    "months": []
+   },
+   {
+    "category": "HEALTH",
+    "tier": null,
+    "suggested_tier": "HIGH",
+    "median_paise": null,
+    "lowest_paise": null,
+    "cap_room_paise": null,
+    "suggested_cap_paise": null,
+    "current_paise": 0,
+    "months": []
+   },
+   {
+    "category": "INSURANCE",
+    "tier": null,
+    "suggested_tier": "HIGH",
+    "median_paise": null,
+    "lowest_paise": null,
+    "cap_room_paise": null,
+    "suggested_cap_paise": null,
+    "current_paise": 0,
+    "months": []
+   },
+   {
+    "category": "OTHER",
+    "tier": null,
+    "suggested_tier": "MEDIUM",
+    "median_paise": null,
+    "lowest_paise": null,
+    "cap_room_paise": null,
+    "suggested_cap_paise": null,
+    "current_paise": 0,
+    "months": []
+   },
+   {
+    "category": "RENT",
+    "tier": null,
+    "suggested_tier": "HIGH",
+    "median_paise": null,
+    "lowest_paise": null,
+    "cap_room_paise": null,
+    "suggested_cap_paise": null,
+    "current_paise": 0,
+    "months": []
+   },
+   {
+    "category": "SHOPPING",
+    "tier": null,
+    "suggested_tier": "LOW",
+    "median_paise": null,
+    "lowest_paise": null,
+    "cap_room_paise": null,
+    "suggested_cap_paise": null,
+    "current_paise": 0,
+    "months": []
+   },
+   {
+    "category": "TRANSPORT",
+    "tier": null,
+    "suggested_tier": "MEDIUM",
+    "median_paise": null,
+    "lowest_paise": null,
+    "cap_room_paise": null,
+    "suggested_cap_paise": null,
+    "current_paise": 0,
+    "months": []
+   },
+   {
+    "category": "TRAVEL",
+    "tier": null,
+    "suggested_tier": "LOW",
+    "median_paise": null,
+    "lowest_paise": null,
+    "cap_room_paise": null,
+    "suggested_cap_paise": null,
+    "current_paise": 0,
+    "months": []
+   },
+   {
+    "category": "UTILITIES",
+    "tier": null,
+    "suggested_tier": "HIGH",
+    "median_paise": null,
+    "lowest_paise": null,
+    "cap_room_paise": null,
+    "suggested_cap_paise": null,
+    "current_paise": 0,
+    "months": []
+   }
+  ],
+  "recorded_categories": [],
+  "merchants": [],
+  "recommended": [
+   {
+    "category": "RENT",
+    "tier": "HIGH"
+   },
+   {
+    "category": "GROCERIES",
+    "tier": "HIGH"
+   },
+   {
+    "category": "UTILITIES",
+    "tier": "HIGH"
+   },
+   {
+    "category": "HEALTH",
+    "tier": "HIGH"
+   },
+   {
+    "category": "INSURANCE",
+    "tier": "HIGH"
+   },
+   {
+    "category": "EDUCATION",
+    "tier": "HIGH"
+   },
+   {
+    "category": "FUEL",
+    "tier": "MEDIUM"
+   },
+   {
+    "category": "TRANSPORT",
+    "tier": "MEDIUM"
+   },
+   {
+    "category": "DINING",
+    "tier": "LOW"
+   },
+   {
+    "category": "SHOPPING",
+    "tier": "LOW"
+   },
+   {
+    "category": "ENTERTAINMENT",
+    "tier": "LOW"
+   },
+   {
+    "category": "TRAVEL",
+    "tier": "LOW"
+   },
+   {
+    "category": "OTHER",
+    "tier": "MEDIUM"
+   }
+  ],
+  "notes": [],
+  "gap": {
+   "total_paise": null,
+   "covered_paise": null,
+   "remaining_uncovered_gap_paise": null,
+   "target_to_close_paise": null,
+   "culprits": []
+  },
+  "savings": {
+   "kind": "PAUSED",
+   "amount_paise": null
+  }
+ },
+ "partial_window": {
+  "run": {
+   "status": "SUCCESS",
+   "finished_at": "2026-12-15T09:30:00.123456"
+  },
+  "dq_failed": false,
+  "data_state": "PARTIAL_WINDOW",
+  "as_of": "2026-12-15",
+  "dataset": {
+   "transaction_months": [
+    "2026-10",
+    "2026-11",
+    "2026-12"
+   ],
+   "latest_period_id": "2026-12",
+   "merchant_categories": {
+    "CORNER CAFE": "DINING",
+    "CITY HOMES": "RENT"
+   }
+  },
+  "window": {
+   "months_requested": 3,
+   "complete_months": 2,
+   "used": [
+    "2026-10",
+    "2026-11"
+   ],
+   "excluded": []
+  },
+  "months": [
+   {
+    "month": "2026-10",
+    "spent_paise": 2320050,
+    "emi_paise": 0,
+    "fees_paise": 0,
+    "included": true
+   },
+   {
+    "month": "2026-11",
+    "spent_paise": 2410000,
+    "emi_paise": 0,
+    "fees_paise": 0,
+    "included": true
+   }
+  ],
+  "current_month": {
+   "month": "2026-12",
+   "spent_paise": 1564000,
+   "emi_paise": 0,
+   "fees_paise": 0
+  },
+  "target": null,
+  "confidence": {
+   "level": "LOW"
+  },
+  "floor": {
+   "state": "NOT_ENOUGH_HISTORY",
+   "paise": null,
+   "months_needed": 4
+  },
+  "totals": {
+   "median_paise": 2365025,
+   "months_over_target": null,
+   "max_month": {
+    "month": "2026-11",
+    "spent_paise": 2410000
+   }
+  },
+  "committed": {
+   "emi_paise": 0,
+   "fees_paise": 0
+  },
+  "categories": [
+   {
+    "category": "RENT",
+    "tier": null,
+    "suggested_tier": "HIGH",
+    "median_paise": 1500000,
+    "lowest_paise": 1500000,
+    "cap_room_paise": null,
+    "suggested_cap_paise": null,
+    "current_paise": 1500000,
+    "months": [
+     {
+      "month": "2026-10",
+      "spent_paise": 1500000
+     },
+     {
+      "month": "2026-11",
+      "spent_paise": 1500000
+     }
+    ]
+   },
+   {
+    "category": "DINING",
+    "tier": null,
+    "suggested_tier": "LOW",
+    "median_paise": 865025,
+    "lowest_paise": 820050,
+    "cap_room_paise": null,
+    "suggested_cap_paise": null,
+    "current_paise": 0,
+    "months": [
+     {
+      "month": "2026-10",
+      "spent_paise": 820050
+     },
+     {
+      "month": "2026-11",
+      "spent_paise": 910000
+     }
+    ]
+   },
+   {
+    "category": "OTHER",
+    "tier": null,
+    "suggested_tier": "MEDIUM",
+    "median_paise": 0,
+    "lowest_paise": 0,
+    "cap_room_paise": null,
+    "suggested_cap_paise": null,
+    "current_paise": 64000,
+    "months": [
+     {
+      "month": "2026-10",
+      "spent_paise": 0
+     },
+     {
+      "month": "2026-11",
+      "spent_paise": 0
+     }
+    ]
+   }
+  ],
+  "recorded_categories": [
+   "DINING",
+   "OTHER",
+   "RENT"
+  ],
+  "merchants": [
+   {
+    "merchant": "CITY HOMES",
+    "category": "RENT",
+    "moved": false,
+    "spent_paise": 3000000,
+    "current_paise": 1500000
+   },
+   {
+    "merchant": "CORNER CAFE",
+    "category": "DINING",
+    "moved": false,
+    "spent_paise": 1730050,
+    "current_paise": 0
+   },
+   {
+    "merchant": "UNKNOWN",
+    "category": "OTHER",
+    "moved": false,
+    "spent_paise": 0,
+    "current_paise": 64000
+   }
+  ],
+  "recommended": [
+   {
+    "category": "RENT",
+    "tier": "HIGH"
+   },
+   {
+    "category": "GROCERIES",
+    "tier": "HIGH"
+   },
+   {
+    "category": "UTILITIES",
+    "tier": "HIGH"
+   },
+   {
+    "category": "HEALTH",
+    "tier": "HIGH"
+   },
+   {
+    "category": "INSURANCE",
+    "tier": "HIGH"
+   },
+   {
+    "category": "EDUCATION",
+    "tier": "HIGH"
+   },
+   {
+    "category": "FUEL",
+    "tier": "MEDIUM"
+   },
+   {
+    "category": "TRANSPORT",
+    "tier": "MEDIUM"
+   },
+   {
+    "category": "DINING",
+    "tier": "LOW"
+   },
+   {
+    "category": "SHOPPING",
+    "tier": "LOW"
+   },
+   {
+    "category": "ENTERTAINMENT",
+    "tier": "LOW"
+   },
+   {
+    "category": "TRAVEL",
+    "tier": "LOW"
+   },
+   {
+    "category": "OTHER",
+    "tier": "MEDIUM"
+   }
+  ],
+  "notes": [],
+  "gap": {
+   "total_paise": null,
+   "covered_paise": null,
+   "remaining_uncovered_gap_paise": null,
+   "target_to_close_paise": null,
+   "culprits": []
+  },
+  "savings": {
+   "kind": "PAUSED",
+   "amount_paise": null
+  }
+ },
+ "ready": {
+  "run": {
+   "status": "SUCCESS",
+   "finished_at": "2026-12-15T09:30:00.123456"
+  },
+  "dq_failed": false,
+  "data_state": "READY",
+  "as_of": "2026-12-15",
+  "dataset": {
+   "transaction_months": [
+    "2026-04",
+    "2026-05",
+    "2026-06",
+    "2026-07",
+    "2026-08",
+    "2026-09",
+    "2026-10",
+    "2026-11",
+    "2026-12"
+   ],
+   "latest_period_id": "2026-12",
+   "merchant_categories": {
+    "TRAVEL DESK": "TRAVEL",
+    "CORNER CAFE": "DINING",
+    "WEEKLY MARKET": "OTHER",
+    "STYLE SHOP": "SHOPPING",
+    "QUICK PUMP": "FUEL",
+    "CITY HOMES": "RENT"
+   }
+  },
+  "window": {
+   "months_requested": 6,
+   "complete_months": 8,
+   "used": [
+    "2026-05",
+    "2026-07",
+    "2026-08",
+    "2026-09",
+    "2026-10",
+    "2026-11"
+   ],
+   "excluded": [
+    "2026-06"
+   ]
+  },
+  "months": [
+   {
+    "month": "2026-05",
+    "spent_paise": 3050000,
+    "emi_paise": 0,
+    "fees_paise": 0,
+    "included": true
+   },
+   {
+    "month": "2026-06",
+    "spent_paise": 2880000,
+    "emi_paise": 0,
+    "fees_paise": 0,
+    "included": false
+   },
+   {
+    "month": "2026-07",
+    "spent_paise": 310000,
+    "emi_paise": 0,
+    "fees_paise": 0,
+    "included": true
+   },
+   {
+    "month": "2026-08",
+    "spent_paise": 4690000,
+    "emi_paise": 0,
+    "fees_paise": 0,
+    "included": true
+   },
+   {
+    "month": "2026-09",
+    "spent_paise": 6709999,
+    "emi_paise": 400000,
+    "fees_paise": 0,
+    "included": true
+   },
+   {
+    "month": "2026-10",
+    "spent_paise": 3649950,
+    "emi_paise": 400000,
+    "fees_paise": 49900,
+    "included": true
+   },
+   {
+    "month": "2026-11",
+    "spent_paise": 3235000,
+    "emi_paise": 400000,
+    "fees_paise": 0,
+    "included": true
+   }
+  ],
+  "current_month": {
+   "month": "2026-12",
+   "spent_paise": 1564000,
+   "emi_paise": 0,
+   "fees_paise": 0
+  },
+  "target": {
+   "min_paise": 1800000,
+   "max_paise": 2000000
+  },
+  "confidence": {
+   "level": "HIGH"
+  },
+  "floor": {
+   "state": "CALIBRATED",
+   "paise": 414950,
+   "months_needed": 4
+  },
+  "totals": {
+   "median_paise": 3442475,
+   "months_over_target": 5,
+   "max_month": {
+    "month": "2026-09",
+    "spent_paise": 6709999
+   }
+  },
+  "committed": {
+   "emi_paise": 200000,
+   "fees_paise": 0
+  },
+  "categories": [
+   {
+    "category": "RENT",
+    "tier": "HIGH",
+    "suggested_tier": "HIGH",
+    "median_paise": 1500000,
+    "lowest_paise": 0,
+    "cap_room_paise": 1500000,
+    "suggested_cap_paise": null,
+    "current_paise": 1500000,
+    "months": [
+     {
+      "month": "2026-05",
+      "spent_paise": 1500000
+     },
+     {
+      "month": "2026-07",
+      "spent_paise": 0
+     },
+     {
+      "month": "2026-08",
+      "spent_paise": 1500000
+     },
+     {
+      "month": "2026-09",
+      "spent_paise": 1500000
+     },
+     {
+      "month": "2026-10",
+      "spent_paise": 1500000
+     },
+     {
+      "month": "2026-11",
+      "spent_paise": 1500000
+     }
+    ]
+   },
+   {
+    "category": "DINING",
+    "tier": "LOW",
+    "suggested_tier": "LOW",
+    "median_paise": 925000,
+    "lowest_paise": 310000,
+    "cap_room_paise": 615000,
+    "suggested_cap_paise": 310000,
+    "current_paise": 0,
+    "months": [
+     {
+      "month": "2026-05",
+      "spent_paise": 940000
+     },
+     {
+      "month": "2026-07",
+      "spent_paise": 310000
+     },
+     {
+      "month": "2026-08",
+      "spent_paise": 1260000
+     },
+     {
+      "month": "2026-09",
+      "spent_paise": 1520000
+     },
+     {
+      "month": "2026-10",
+      "spent_paise": 820050
+     },
+     {
+      "month": "2026-11",
+      "spent_paise": 910000
+     }
+    ]
+   },
+   {
+    "category": "SHOPPING",
+    "tier": "LOW",
+    "suggested_tier": "LOW",
+    "median_paise": 705000,
+    "lowest_paise": 0,
+    "cap_room_paise": 705000,
+    "suggested_cap_paise": 0,
+    "current_paise": 0,
+    "months": [
+     {
+      "month": "2026-05",
+      "spent_paise": 610000
+     },
+     {
+      "month": "2026-07",
+      "spent_paise": 0
+     },
+     {
+      "month": "2026-08",
+      "spent_paise": 770000
+     },
+     {
+      "month": "2026-09",
+      "spent_paise": 3099999
+     },
+     {
+      "month": "2026-10",
+      "spent_paise": 640000
+     },
+     {
+      "month": "2026-11",
+      "spent_paise": 830000
+     }
+    ]
+   },
+   {
+    "category": "FUEL",
+    "tier": "MEDIUM",
+    "suggested_tier": "MEDIUM",
+    "median_paise": 205000,
+    "lowest_paise": 0,
+    "cap_room_paise": 205000,
+    "suggested_cap_paise": null,
+    "current_paise": 0,
+    "months": [
+     {
+      "month": "2026-05",
+      "spent_paise": 0
+     },
+     {
+      "month": "2026-07",
+      "spent_paise": 0
+     },
+     {
+      "month": "2026-08",
+      "spent_paise": 260000
+     },
+     {
+      "month": "2026-09",
+      "spent_paise": 190000
+     },
+     {
+      "month": "2026-10",
+      "spent_paise": 240000
+     },
+     {
+      "month": "2026-11",
+      "spent_paise": 220000
+     }
+    ]
+   },
+   {
+    "category": "OTHER",
+    "tier": null,
+    "suggested_tier": "MEDIUM",
+    "median_paise": 0,
+    "lowest_paise": 0,
+    "cap_room_paise": 0,
+    "suggested_cap_paise": null,
+    "current_paise": 64000,
+    "months": [
+     {
+      "month": "2026-05",
+      "spent_paise": 0
+     },
+     {
+      "month": "2026-07",
+      "spent_paise": 0
+     },
+     {
+      "month": "2026-08",
+      "spent_paise": 0
+     },
+     {
+      "month": "2026-09",
+      "spent_paise": 0
+     },
+     {
+      "month": "2026-10",
+      "spent_paise": 0
+     },
+     {
+      "month": "2026-11",
+      "spent_paise": 0
+     }
+    ]
+   },
+   {
+    "category": "GROCERIES",
+    "tier": null,
+    "suggested_tier": "HIGH",
+    "median_paise": 0,
+    "lowest_paise": 0,
+    "cap_room_paise": 0,
+    "suggested_cap_paise": null,
+    "current_paise": 0,
+    "months": [
+     {
+      "month": "2026-05",
+      "spent_paise": 0
+     },
+     {
+      "month": "2026-07",
+      "spent_paise": 0
+     },
+     {
+      "month": "2026-08",
+      "spent_paise": 0
+     },
+     {
+      "month": "2026-09",
+      "spent_paise": 0
+     },
+     {
+      "month": "2026-10",
+      "spent_paise": 0
+     },
+     {
+      "month": "2026-11",
+      "spent_paise": 275000
+     }
+    ]
+   },
+   {
+    "category": "TRAVEL",
+    "tier": null,
+    "suggested_tier": "LOW",
+    "median_paise": 0,
+    "lowest_paise": 0,
+    "cap_room_paise": 0,
+    "suggested_cap_paise": null,
+    "current_paise": 0,
+    "months": [
+     {
+      "month": "2026-05",
+      "spent_paise": 0
+     },
+     {
+      "month": "2026-07",
+      "spent_paise": 0
+     },
+     {
+      "month": "2026-08",
+      "spent_paise": 900000
+     },
+     {
+      "month": "2026-09",
+      "spent_paise": 0
+     },
+     {
+      "month": "2026-10",
+      "spent_paise": 0
+     },
+     {
+      "month": "2026-11",
+      "spent_paise": -900000
+     }
+    ]
+   }
+  ],
+  "recorded_categories": [
+   "DINING",
+   "FUEL",
+   "OTHER",
+   "RENT",
+   "SHOPPING",
+   "TRAVEL"
+  ],
+  "merchants": [
+   {
+    "merchant": "CITY HOMES",
+    "category": "RENT",
+    "moved": false,
+    "spent_paise": 7500000,
+    "current_paise": 1500000
+   },
+   {
+    "merchant": "STYLE SHOP",
+    "category": "SHOPPING",
+    "moved": false,
+    "spent_paise": 5949999,
+    "current_paise": 0
+   },
+   {
+    "merchant": "CORNER CAFE",
+    "category": "DINING",
+    "moved": false,
+    "spent_paise": 5760050,
+    "current_paise": 0
+   },
+   {
+    "merchant": "QUICK PUMP",
+    "category": "FUEL",
+    "moved": false,
+    "spent_paise": 910000,
+    "current_paise": 0
+   },
+   {
+    "merchant": "WEEKLY MARKET",
+    "category": "GROCERIES",
+    "moved": true,
+    "spent_paise": 275000,
+    "current_paise": 0
+   },
+   {
+    "merchant": "UNKNOWN",
+    "category": "OTHER",
+    "moved": false,
+    "spent_paise": 0,
+    "current_paise": 64000
+   },
+   {
+    "merchant": "TRAVEL DESK",
+    "category": "TRAVEL",
+    "moved": false,
+    "spent_paise": 0,
+    "current_paise": 0
+   }
+  ],
+  "recommended": [
+   {
+    "category": "RENT",
+    "tier": "HIGH"
+   },
+   {
+    "category": "GROCERIES",
+    "tier": "HIGH"
+   },
+   {
+    "category": "UTILITIES",
+    "tier": "HIGH"
+   },
+   {
+    "category": "HEALTH",
+    "tier": "HIGH"
+   },
+   {
+    "category": "INSURANCE",
+    "tier": "HIGH"
+   },
+   {
+    "category": "EDUCATION",
+    "tier": "HIGH"
+   },
+   {
+    "category": "FUEL",
+    "tier": "MEDIUM"
+   },
+   {
+    "category": "TRANSPORT",
+    "tier": "MEDIUM"
+   },
+   {
+    "category": "DINING",
+    "tier": "LOW"
+   },
+   {
+    "category": "SHOPPING",
+    "tier": "LOW"
+   },
+   {
+    "category": "ENTERTAINMENT",
+    "tier": "LOW"
+   },
+   {
+    "category": "TRAVEL",
+    "tier": "LOW"
+   },
+   {
+    "category": "OTHER",
+    "tier": "MEDIUM"
+   }
+  ],
+  "notes": [
+   {
+    "code": "LOW_OUTLIER",
+    "month": "2026-07",
+    "spent_paise": 310000
+   },
+   {
+    "code": "HIGH_SPIKE",
+    "month": "2026-09",
+    "spent_paise": 6709999
+   }
+  ],
+  "gap": {
+   "total_paise": 1442475,
+   "covered_paise": 1320000,
+   "remaining_uncovered_gap_paise": 122475,
+   "target_to_close_paise": 2122475,
+   "culprits": [
+    {
+     "category": "DINING",
+     "median_paise": 925000
+    },
+    {
+     "category": "SHOPPING",
+     "median_paise": 705000
+    },
+    {
+     "category": "FUEL",
+     "median_paise": 205000
+    }
+   ]
+  },
+  "savings": {
+   "kind": "OVER_BUDGET",
+   "amount_paise": 1320000
+  }
+ },
+ "dq_failed": {
+  "run": {
+   "status": "DQ_FAILED",
+   "finished_at": "2026-12-15T09:30:00.123456"
+  },
+  "dq_failed": true,
+  "data_state": "READY",
+  "as_of": "2026-12-15",
+  "dataset": {
+   "transaction_months": [
+    "2026-04",
+    "2026-05",
+    "2026-06",
+    "2026-07",
+    "2026-08",
+    "2026-09",
+    "2026-10",
+    "2026-11",
+    "2026-12"
+   ],
+   "latest_period_id": "2026-12",
+   "merchant_categories": {
+    "TRAVEL DESK": "TRAVEL",
+    "CORNER CAFE": "DINING",
+    "WEEKLY MARKET": "OTHER",
+    "STYLE SHOP": "SHOPPING",
+    "QUICK PUMP": "FUEL",
+    "CITY HOMES": "RENT"
+   }
+  },
+  "window": {
+   "months_requested": 3,
+   "complete_months": 8,
+   "used": [
+    "2026-09",
+    "2026-10",
+    "2026-11"
+   ],
+   "excluded": []
+  },
+  "months": [
+   {
+    "month": "2026-09",
+    "spent_paise": 6709999,
+    "emi_paise": 400000,
+    "fees_paise": 0,
+    "included": true
+   },
+   {
+    "month": "2026-10",
+    "spent_paise": 3649950,
+    "emi_paise": 400000,
+    "fees_paise": 49900,
+    "included": true
+   },
+   {
+    "month": "2026-11",
+    "spent_paise": 3235000,
+    "emi_paise": 400000,
+    "fees_paise": 0,
+    "included": true
+   }
+  ],
+  "current_month": {
+   "month": "2026-12",
+   "spent_paise": 1564000,
+   "emi_paise": 0,
+   "fees_paise": 0
+  },
+  "target": {
+   "min_paise": 6000000,
+   "max_paise": null
+  },
+  "confidence": {
+   "level": "HIGH"
+  },
+  "floor": {
+   "state": "CALIBRATED",
+   "paise": 414950,
+   "months_needed": 4
+  },
+  "totals": {
+   "median_paise": 3649950,
+   "months_over_target": 1,
+   "max_month": {
+    "month": "2026-09",
+    "spent_paise": 6709999
+   }
+  },
+  "committed": {
+   "emi_paise": 400000,
+   "fees_paise": 0
+  },
+  "categories": [
+   {
+    "category": "RENT",
+    "tier": null,
+    "suggested_tier": "HIGH",
+    "median_paise": 1500000,
+    "lowest_paise": 1500000,
+    "cap_room_paise": 0,
+    "suggested_cap_paise": null,
+    "current_paise": 1500000,
+    "months": [
+     {
+      "month": "2026-09",
+      "spent_paise": 1500000
+     },
+     {
+      "month": "2026-10",
+      "spent_paise": 1500000
+     },
+     {
+      "month": "2026-11",
+      "spent_paise": 1500000
+     }
+    ]
+   },
+   {
+    "category": "DINING",
+    "tier": null,
+    "suggested_tier": "LOW",
+    "median_paise": 910000,
+    "lowest_paise": 820050,
+    "cap_room_paise": 89950,
+    "suggested_cap_paise": null,
+    "current_paise": 0,
+    "months": [
+     {
+      "month": "2026-09",
+      "spent_paise": 1520000
+     },
+     {
+      "month": "2026-10",
+      "spent_paise": 820050
+     },
+     {
+      "month": "2026-11",
+      "spent_paise": 910000
+     }
+    ]
+   },
+   {
+    "category": "SHOPPING",
+    "tier": null,
+    "suggested_tier": "LOW",
+    "median_paise": 830000,
+    "lowest_paise": 640000,
+    "cap_room_paise": 190000,
+    "suggested_cap_paise": null,
+    "current_paise": 0,
+    "months": [
+     {
+      "month": "2026-09",
+      "spent_paise": 3099999
+     },
+     {
+      "month": "2026-10",
+      "spent_paise": 640000
+     },
+     {
+      "month": "2026-11",
+      "spent_paise": 830000
+     }
+    ]
+   },
+   {
+    "category": "FUEL",
+    "tier": null,
+    "suggested_tier": "MEDIUM",
+    "median_paise": 220000,
+    "lowest_paise": 190000,
+    "cap_room_paise": 30000,
+    "suggested_cap_paise": null,
+    "current_paise": 0,
+    "months": [
+     {
+      "month": "2026-09",
+      "spent_paise": 190000
+     },
+     {
+      "month": "2026-10",
+      "spent_paise": 240000
+     },
+     {
+      "month": "2026-11",
+      "spent_paise": 220000
+     }
+    ]
+   },
+   {
+    "category": "OTHER",
+    "tier": null,
+    "suggested_tier": "MEDIUM",
+    "median_paise": 0,
+    "lowest_paise": 0,
+    "cap_room_paise": 0,
+    "suggested_cap_paise": null,
+    "current_paise": 64000,
+    "months": [
+     {
+      "month": "2026-09",
+      "spent_paise": 0
+     },
+     {
+      "month": "2026-10",
+      "spent_paise": 0
+     },
+     {
+      "month": "2026-11",
+      "spent_paise": 275000
+     }
+    ]
+   },
+   {
+    "category": "TRAVEL",
+    "tier": null,
+    "suggested_tier": "LOW",
+    "median_paise": 0,
+    "lowest_paise": 0,
+    "cap_room_paise": 0,
+    "suggested_cap_paise": null,
+    "current_paise": 0,
+    "months": [
+     {
+      "month": "2026-09",
+      "spent_paise": 0
+     },
+     {
+      "month": "2026-10",
+      "spent_paise": 0
+     },
+     {
+      "month": "2026-11",
+      "spent_paise": -900000
+     }
+    ]
+   }
+  ],
+  "recorded_categories": [
+   "DINING",
+   "FUEL",
+   "OTHER",
+   "RENT",
+   "SHOPPING",
+   "TRAVEL"
+  ],
+  "merchants": [
+   {
+    "merchant": "STYLE SHOP",
+    "category": "SHOPPING",
+    "moved": false,
+    "spent_paise": 4569999,
+    "current_paise": 0
+   },
+   {
+    "merchant": "CITY HOMES",
+    "category": "RENT",
+    "moved": false,
+    "spent_paise": 4500000,
+    "current_paise": 1500000
+   },
+   {
+    "merchant": "CORNER CAFE",
+    "category": "DINING",
+    "moved": false,
+    "spent_paise": 3250050,
+    "current_paise": 0
+   },
+   {
+    "merchant": "QUICK PUMP",
+    "category": "FUEL",
+    "moved": false,
+    "spent_paise": 650000,
+    "current_paise": 0
+   },
+   {
+    "merchant": "WEEKLY MARKET",
+    "category": "OTHER",
+    "moved": false,
+    "spent_paise": 275000,
+    "current_paise": 0
+   },
+   {
+    "merchant": "UNKNOWN",
+    "category": "OTHER",
+    "moved": false,
+    "spent_paise": 0,
+    "current_paise": 64000
+   },
+   {
+    "merchant": "TRAVEL DESK",
+    "category": "TRAVEL",
+    "moved": false,
+    "spent_paise": -900000,
+    "current_paise": 0
+   }
+  ],
+  "recommended": [
+   {
+    "category": "RENT",
+    "tier": "HIGH"
+   },
+   {
+    "category": "GROCERIES",
+    "tier": "HIGH"
+   },
+   {
+    "category": "UTILITIES",
+    "tier": "HIGH"
+   },
+   {
+    "category": "HEALTH",
+    "tier": "HIGH"
+   },
+   {
+    "category": "INSURANCE",
+    "tier": "HIGH"
+   },
+   {
+    "category": "EDUCATION",
+    "tier": "HIGH"
+   },
+   {
+    "category": "FUEL",
+    "tier": "MEDIUM"
+   },
+   {
+    "category": "TRANSPORT",
+    "tier": "MEDIUM"
+   },
+   {
+    "category": "DINING",
+    "tier": "LOW"
+   },
+   {
+    "category": "SHOPPING",
+    "tier": "LOW"
+   },
+   {
+    "category": "ENTERTAINMENT",
+    "tier": "LOW"
+   },
+   {
+    "category": "TRAVEL",
+    "tier": "LOW"
+   },
+   {
+    "category": "OTHER",
+    "tier": "MEDIUM"
+   }
+  ],
+  "notes": [
+   {
+    "code": "HIGH_SPIKE",
+    "month": "2026-09",
+    "spent_paise": 6709999
+   }
+  ],
+  "gap": {
+   "total_paise": 0,
+   "covered_paise": 0,
+   "remaining_uncovered_gap_paise": 0,
+   "target_to_close_paise": null,
+   "culprits": []
+  },
+  "savings": {
+   "kind": "AVOIDED_OVERRUN",
+   "amount_paise": 709999
+  }
+ },
+ "rebuild_failed": {
+  "run": {
+   "status": "FAILED",
+   "finished_at": "2026-12-15T09:30:00.123456"
+  },
+  "dq_failed": false,
+  "data_state": "REBUILD_FAILED",
+  "as_of": "2026-12-15",
+  "dataset": null,
+  "window": {
+   "months_requested": 3,
+   "complete_months": 0,
+   "used": [],
+   "excluded": []
+  },
+  "months": [],
+  "current_month": {
+   "month": "2026-12",
+   "spent_paise": null,
+   "emi_paise": null,
+   "fees_paise": null
+  },
+  "target": {
+   "min_paise": 6000000,
+   "max_paise": null
+  },
+  "confidence": {
+   "level": "LOW"
+  },
+  "floor": {
+   "state": "NOT_ENOUGH_HISTORY",
+   "paise": null,
+   "months_needed": 4
+  },
+  "totals": {
+   "median_paise": null,
+   "months_over_target": null,
+   "max_month": null
+  },
+  "committed": {
+   "emi_paise": null,
+   "fees_paise": null
+  },
+  "categories": [],
+  "recorded_categories": [],
+  "merchants": [],
+  "recommended": [
+   {
+    "category": "RENT",
+    "tier": "HIGH"
+   },
+   {
+    "category": "GROCERIES",
+    "tier": "HIGH"
+   },
+   {
+    "category": "UTILITIES",
+    "tier": "HIGH"
+   },
+   {
+    "category": "HEALTH",
+    "tier": "HIGH"
+   },
+   {
+    "category": "INSURANCE",
+    "tier": "HIGH"
+   },
+   {
+    "category": "EDUCATION",
+    "tier": "HIGH"
+   },
+   {
+    "category": "FUEL",
+    "tier": "MEDIUM"
+   },
+   {
+    "category": "TRANSPORT",
+    "tier": "MEDIUM"
+   },
+   {
+    "category": "DINING",
+    "tier": "LOW"
+   },
+   {
+    "category": "SHOPPING",
+    "tier": "LOW"
+   },
+   {
+    "category": "ENTERTAINMENT",
+    "tier": "LOW"
+   },
+   {
+    "category": "TRAVEL",
+    "tier": "LOW"
+   },
+   {
+    "category": "OTHER",
+    "tier": "MEDIUM"
+   }
+  ],
+  "notes": [],
+  "gap": {
+   "total_paise": null,
+   "covered_paise": null,
+   "remaining_uncovered_gap_paise": null,
+   "target_to_close_paise": null,
+   "culprits": []
+  },
+  "savings": {
+   "kind": "PAUSED",
+   "amount_paise": null
+  }
+ }
+}

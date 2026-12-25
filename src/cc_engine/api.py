@@ -57,10 +57,11 @@ from .config_loader import (
     ConfigError, ProfileNameTaken, ProfileNotFound, _insert_entities, delete_profile, init_schema, lint_config,
     read_config, register_user, rename_user,
 )
+from .contracts import BudgetPlan, MappingDeleted, MappingSaved
 from .dq import MccMismatch, mcc_mismatches
 from .models import (
-    CardSpec, EntityId, Mcc, MerchantMappingSpec, Name, PositivePaise, RewardRule, RewardRuleSpec, UserConfig, UserId,
-    blank_to_none, split_mccs,
+    CardSpec, EntityId, Mcc, MerchantMapping, MerchantMappingSpec, Name, PositivePaise, RewardRule, RewardRuleSpec,
+    UserConfig, UserId, blank_to_none, split_mccs,
 )
 from .pipeline import (
     DEFAULT_DB, DEFAULT_SQL_DIR, PROJECT_ROOT, DeleteRefused, PipelineError, PipelineResult, connect,
@@ -932,8 +933,8 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 (flat route table)
                     "previous_mcc_code": old.mcc_code, "added": [c for c in after if c not in before],
                     "removed": [c for c in before if c not in after], "purchases": cleared}
 
-    # -- merchant mappings --
-    @app.post("/users/{user_id}/merchant-map", status_code=201)
+    # -- merchant mappings (answers: contracts.py) --
+    @app.post("/users/{user_id}/merchant-map", status_code=201, response_model=MappingSaved, response_model_exclude_unset=True)
     def create_mapping(store: StoreDep, user_id: UserPath, body: MerchantMappingSpec, rebuild: bool = True) -> dict[str, Any]:
         with store.session() as con:
             _require_user(con, user_id)
@@ -945,19 +946,19 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 (flat route table)
             _insert_entities(con, user_id, [], [], [m])
             return _config_response(store, con, user_id, m, new, rebuild, "mapping", m.map_id)
 
-    @app.get("/users/{user_id}/merchant-map")
+    @app.get("/users/{user_id}/merchant-map", response_model=list[MerchantMapping])
     def list_mappings(store: StoreDep, user_id: UserPath) -> list[dict[str, Any]]:
         with store.session() as con:
             _require_user(con, user_id)
             return [_dump(m) for m in read_config(con, user_id).mappings]
 
-    @app.get("/users/{user_id}/merchant-map/{map_id}")
+    @app.get("/users/{user_id}/merchant-map/{map_id}", response_model=MerchantMapping)
     def get_mapping(store: StoreDep, user_id: UserPath, map_id: IdPath) -> dict[str, Any]:
         with store.session() as con:
             _require_user(con, user_id)
             return _dump(_find(read_config(con, user_id).mappings, "map_id", map_id, "mapping"))
 
-    @app.put("/users/{user_id}/merchant-map/{map_id}")
+    @app.put("/users/{user_id}/merchant-map/{map_id}", response_model=MappingSaved, response_model_exclude_unset=True)
     def update_mapping(store: StoreDep, user_id: UserPath, map_id: IdPath, body: MerchantMappingSpec, rebuild: bool = True) -> dict[str, Any]:
         if body.map_id != map_id:
             raise HTTPException(422, "map_id in the body must match the path")
@@ -974,7 +975,7 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 (flat route table)
                  m.is_active, user_id, map_id]))
             return _config_response(store, con, user_id, m, new, rebuild, "mapping", map_id)
 
-    @app.delete("/users/{user_id}/merchant-map/{map_id}")
+    @app.delete("/users/{user_id}/merchant-map/{map_id}", response_model=MappingDeleted, response_model_exclude_unset=True)
     def delete_mapping(store: StoreDep, user_id: UserPath, map_id: IdPath, rebuild: bool = True) -> dict[str, Any]:
         with store.session() as con:
             _require_user(con, user_id)
@@ -1043,7 +1044,7 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 (flat route table)
                                   {"reason_code": reason_code}, limit, offset)
 
     # -- advice --
-    @app.get("/users/{user_id}/budget-plan")
+    @app.get("/users/{user_id}/budget-plan", response_model=BudgetPlan)
     def budget_plan(store: StoreDep, user_id: UserPath, target_min: str | None = None, target_max: str | None = None,
                     months: str | None = None, priority_overrides: str | None = None,
                     category_overrides: str | None = None, exclude_months: str | None = None) -> dict[str, Any]:
