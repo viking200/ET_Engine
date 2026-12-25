@@ -1,12 +1,18 @@
-"""The answers of /budget-plan and /merchant-map, as one contract for both sides.
+"""The answers of /budget-plan and /merchant-map, and names, as one contract for both sides.
 
-``web/src/contracts/*.json`` are real answers of the real API. Here they are built again and any difference fails;
-``web/src/contracts.test.ts`` holds the same files against what the web app relies on. So neither side can change an
-answer without a test on the other side seeing it.
+``budget-plan.json`` and ``merchant-map.json`` in ``web/src/contracts`` are real answers of the real API. Here they are
+built again and any difference fails; ``web/src/contracts.test.ts`` holds the same files against what the web app relies
+on. So neither side can change an answer without a test on the other side seeing it.
 
-After a wanted change, write the files again and look at what changed in them:
+After a wanted change, write those two again and look at what changed in them:
 
     python tests/test_contracts.py
+
+``names.json`` is written by hand. Each row is two names and what it shows:
+  * ``stored``: a name as typed, and as ``normalize_text`` stores it. That alone says which names are one.
+  * ``alike`` / ``different``: two stored names, so always two categories. The web app words its question about a category
+    that changed its name by whether they are one name written in two ways (``plain`` in budgetBaseline.ts).
+Both sides run every row; the web app does in budgetBaseline.test.ts and mcc.test.ts.
 """
 
 from __future__ import annotations
@@ -31,9 +37,12 @@ from cc_engine import api as api_module, contracts
 from cc_engine.api import create_app
 from cc_engine.budget_advisor import TIERS
 from cc_engine.contracts import BudgetPlan
+from cc_engine.parsing import normalize_text
 from conftest import ROOT, SQL_DIR
 
 CONTRACTS_DIR = ROOT / "web" / "src" / "contracts"
+NAMES_FILE = CONTRACTS_DIR / "names.json"
+NAMES: dict[str, list[list[str]]] = json.loads(NAMES_FILE.read_text(encoding="utf-8"))
 REWRITE = "python tests/test_contracts.py"
 PLANNER, SORTER, RENAMER = "/users/planner", "/users/sorter", "/users/renamer"
 HEADER = "card_id,txn_date,amount,txn_type,merchant,category,txn_ref,ref_txn_id,is_emi_converted,emi_tenure_months"
@@ -191,7 +200,9 @@ def test_the_files_are_what_the_api_answers(sent, name):
 
 
 def test_there_is_no_file_that_is_not_checked(sent):
-    assert sorted(p.name for p in CONTRACTS_DIR.iterdir()) == sorted(f"{name}.json" for name in sent)
+    built = [f"{name}.json" for name in sent]
+    assert sorted(p.name for p in CONTRACTS_DIR.iterdir()) == sorted([*built, NAMES_FILE.name])
+    assert list(NAMES) == ["stored", "alike", "different"]  # nor a group of names: these are run below
 
 
 def test_the_cases_are_the_ones_worth_keeping(sent):
@@ -215,6 +226,38 @@ def test_the_cases_are_the_ones_worth_keeping(sent):
     ran = {"ingest", "silver", "gold"}
     assert maps["create"]["pipeline"] is None and ran <= set(maps["update"]["pipeline"]) and ran <= set(maps["delete"]["pipeline"])
     assert maps["update_failed_rebuild"]["pipeline"]["status"] == "FAILED" and not ran & set(maps["update_failed_rebuild"]["pipeline"])
+
+
+# --- names: the same rows run in the web app's tests -------------------------------------------------------------------
+def _rows(*groups: str) -> list:
+    return [pytest.param(a, b, id=f"{group}: {shows}") for group in groups for a, b, shows in NAMES[group]]
+
+
+@pytest.mark.parametrize("typed, stored", _rows("stored"))
+def test_a_name_is_stored_as_the_file_says(typed, stored):
+    assert normalize_text(typed) == stored
+    assert normalize_text(stored) == stored  # sent back by the web app, it is still that name
+
+
+@pytest.mark.parametrize("a, b", _rows("alike", "different"))
+def test_two_names_stay_two_however_alike(a, b):
+    """``row_hash`` is made with this rule too: were it to take two ways to write a name for one, rows that were imported
+    before would no longer be recognised, and would come in a second time."""
+    assert a != b and (normalize_text(a), normalize_text(b)) == (a, b)
+
+
+def test_a_priority_lands_on_the_name_it_was_given_to_and_on_none_like_it():
+    """The same names as the real API has them: typed in a statement, named in its answers, and sent back to it."""
+    names = {name: name for group in ("alike", "different") for a, b, _ in NAMES[group] for name in (a, b)}
+    names |= {typed: stored for typed, stored, _ in NAMES["stored"]}
+    with _api() as client:
+        rows = [f"C1,2026-12-01,100,PURCHASE,Shop {i},{typed},n{i},,," for i, typed in enumerate(names)]
+        assert _import(client, SORTER, *rows) == "SUCCESS"
+        for typed, stored in names.items():
+            plan = _ok(client.get(f"{SORTER}/budget-plan", params={"priority_overrides": json.dumps({typed: "LOW"})}))
+            assert plan["recorded_categories"] == sorted(set(names.values()))
+            assert plan["dataset"]["merchant_categories"] == {f"SHOP {i}": name for i, name in enumerate(names.values())}
+            assert [c["category"] for c in plan["categories"] if c["tier"]] == [stored]
 
 
 # --- an answer that breaks the contract is not sent -------------------------------------------------------------------

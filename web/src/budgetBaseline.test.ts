@@ -6,6 +6,7 @@ import {
   type BudgetActions, BUDGET_LIST, budgetQuery, budgetView, type Draft, newDraft, reviewNote, withAnswer, withRaisedTarget, withSuggested,
   withTier,
 } from "./budgetView";
+import names from "./contracts/names.json";
 import type { KeyValueStore } from "./dismissals";
 import { all, type El, h, press, tags, text } from "./fakeEl";
 import type { BudgetCategory, BudgetPlan, BudgetState, BudgetTier } from "./types";
@@ -490,17 +491,34 @@ describe("a name that is only written another way", () => {
     expect(withAnswer(d, after, "APP_ORDER", "LOW").tiers).toEqual({ RENT: "HIGH", APP_ORDER: "LOW" });
   });
 
-  it.each([["TAKEAWAY", "TAKE AWAY"], ["APP ORDERS", "APP-ORDERS"], ["APP_ORDERS", "APP ORDERS"], ["APP ORDERS", "APPORDERS"],
-    ["FOOD & DINING", "FOOD/DINING"], ["BILLS", "BILL"]])("%s -> %s is never called a rename, a merge or a split", (from, to) => {
-    const { q } = change(from, to), words = questionText(q);
-    expect(words).toBe(`Category formatting changed (${from} -> ${to}). Prior tier was Low - confirm if you want to keep it.`);
-    expect(words).not.toMatch(/renamed|merged|split|merchants/);
+  // The names are the rows of contracts/names.json: tests/test_contracts.py runs them on the server's side.
+  const bothWays = (a: string, b: string): [string, string][] => [[a, b], [b, a]];
+  /** As `change`, with one merchant left under the old name: only a name that is alike has a priority to suggest then. */
+  const part = (from: string, to: string) =>
+    questions(saved(with_({ [from]: "LOW" }), plan({ SWIGGY: from, ZOMATO: from })), plan({ SWIGGY: to, ZOMATO: from })).get(to)!;
+
+  it.each(names.alike)("%s -> %s is never called a rename, a merge or a split (%s)", (a, b) => {
+    for (const [from, to] of bothWays(a, b)) {
+      const { q } = change(from, to), words = questionText(q);
+      expect(words).toBe(`Category formatting changed (${from} -> ${to}). Prior tier was Low - confirm if you want to keep it.`);
+      expect(words).not.toMatch(/renamed|merged|split|merchants/);
+      expect(part(from, to)).toMatchObject({ reformatted: true, tier: "LOW" });
+    }
   });
 
-  it.each([["DINING", "RESTAURANTS"], ["GAS", "GA"], ["GLASS", "GLAS"], ["FOOD & DINING", "FOOD AND DINING"], ["GROCERIES", "GROCERY"]])(
-    "%s -> %s is another name, told by its merchants", (from, to) => {
+  it.each(names.different)("%s -> %s is another name, told by its merchants (%s)", (a, b) => {
+    for (const [from, to] of bothWays(a, b)) {
       expect(questionText(change(from, to).q)).toMatch(/^Looks renamed from .+, going by its merchants\./);
-    });
+      expect(part(from, to)).toMatchObject({ reformatted: false, tier: null });
+      expect(questionText(part(from, to))).toMatch(/^.+ looks split, and part of it is now here, .+ assign a tier for this part\.$/);
+    }
+  });
+
+  it.each(names.alike)("%s and %s are two categories all the same, each with the priority it was given (%s)", (a, b) => {
+    const d = saved(with_({ [a]: "LOW", [b]: "HIGH" }), plan({ SWIGGY: a, ZOMATO: b }));
+    expect(asked(d, plan({ SWIGGY: b, ZOMATO: b }))).toEqual({});
+    expect(budgetQuery(d).priority_overrides).toEqual({ [a]: "LOW", [b]: "HIGH" });
+  });
 
   it("with rows left under the old spelling, the new one is still only a confirmation, and the old keeps its priority", () => {
     const d = saved(with_({ "APP ORDERS": "LOW" }), plan({ SWIGGY: "APP ORDERS", ZOMATO: "APP ORDERS" }));

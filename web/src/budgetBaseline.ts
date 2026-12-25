@@ -51,10 +51,15 @@ export interface Question {
   reformatted: boolean;
 }
 
-/** A name with what only changes how it is written taken out: case, spaces, punctuation and a final plural "s". Names
- *  alike under this read as one category, so they are never told apart as a rename. A short name keeps its "s" (GAS). */
+/** A name with what only changes how it is written taken out: case, spaces, punctuation, symbols and a final plural "s"
+ *  (a short name keeps it: GAS). Names alike under this read as one category, so they are never told apart as a rename.
+ *  It only shapes what is asked and suggested: which names are one category is the server's to say (`normalize_text`),
+ *  and here they are compared as they are stored.
+ *    - Vowel signs and accents stay: they make another name (दाल, दिल). NFC gives each one form, however it was typed.
+ *    - Invisible characters go, also those Unicode counts as such signs, like the one that makes "☕" an emoji.
+ *    - "&" and "/" leave nothing. An empty result is like no other name, not even like another empty one. */
 const plain = (name: string): string => {
-  const key = name.toUpperCase().replace(/[^\p{L}\p{N}]+/gu, "");
+  const key = name.toUpperCase().replace(/[^\p{L}\p{N}\p{Mn}\p{Mc}]|\p{Default_Ignorable_Code_Point}/gu, "").normalize("NFC");
   return key.length > 3 ? key.replace(/S$/, "") : key;
 };
 
@@ -95,7 +100,7 @@ export function questions(d: Draft, p: BudgetPlan): Map<string, Question> {
   for (const { from, tier, whole, into } of moves(d, p)) {
     for (const c of into) {
       if (at(d.tiers, c)) continue;
-      const other = out.get(c), alike = plain(from) === plain(c);
+      const other = out.get(c), key = plain(from), alike = key !== "" && key === plain(c);
       // its priority is suggested when it is the same category: written another way, or renamed as a whole to this one
       const same = (alike || (whole && into.length === 1)) && (!other || other.tier === tier);
       out.set(c, { to: c, from: [...(other?.from ?? []), { category: from, tier }], tier: same ? tier : null,

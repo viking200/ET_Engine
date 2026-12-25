@@ -7,6 +7,29 @@ Baseline on `main`: **515 pytest** (509 + 6 from PR G), **595/595 vitest**, `npm
 Sections below headed "uncommitted" were written before their commit; all of that work is now on `main`, except the
 Overview section and the five Budget Plotter sections directly below.
 
+## V3-6: name matching, with samples both sides run (2026-12-26, uncommitted, `feat/budget-draft-persistence` on `ccd8b59`)
+**692/692 pytest** (648 + 44), **1335/1335 vitest** (1287 + 48), typecheck and web build green. No SQL, API or answer
+change: the only production file is `web/src/budgetBaseline.ts`. Checked in headless Edge, old build against new.
+- **Was** (reproduced in the browser): `plain()` dropped vowel signs, so "दाल" -> "दिल" read "Category formatting changed", and so
+  did "&" -> "/". With only some merchants moved, the old priority was offered for what is another category.
+- **Fix:** vowel signs and accents stay, in one form however they were typed (NFC), and an empty result is like no other
+  name. Invisible characters go. One of them, the mark that makes a sign an emoji, is of the same Unicode class as some vowel
+  signs: with it kept, "❤️" and "☀️" would still be one name, and "☕ COFFEE" two (with the mark and without it).
+- `normalize_text` is as it was and stays the only rule of which names are one; `plain()` only shapes what is asked and
+  suggested. Two names that are alike are still two categories, each with its own priority.
+- **Shared samples:** `web/src/contracts/names.json`, written by hand. `tests/test_contracts.py` runs every row on the server's
+  side (also through the real API), `budgetBaseline.test.ts` and `mcc.test.ts` on the web app's. For a new case add a row;
+  `python tests/test_contracts.py` does not write this file. Any other new file there still fails a test.
+- **Limit:** the final "s" is the only plural it knows, so कपड़ा -> कपड़े now reads "Looks renamed" (it was "formatting changed").
+  The old priority is still suggested when the whole category moved.
+- **Found, not fixed:** a merchant mapping's category is only trimmed and upper-cased (`models.MatchKey`), so one with two spaces
+  inside is stored with both. A priority given to it lands on the name with one space (`budget_advisor._names`).
+- **Next:** V3-7, the target limit. From the V3 plan:
+  - The web app takes over the server's limit of 10^13 paise (`MAX_TARGET_PAISE`), which it does not know today, so a target the
+    server always refuses can be saved. An older draft above it keeps its priorities and shows the "too large" message.
+  - Files: `budgetView.ts` and `budgetDraft.ts`. Cases: exactly 10^13 paise, and one paisa above.
+  - Still open from V3-5: the merchant cap (see there).
+
 ## V3-5: a renamed category gets one question in every view (2026-12-26, uncommitted, `feat/budget-draft-persistence` on `2cf6e25`)
 **648/648 pytest** (641 + 7), **1287/1287 vitest** (1276 + 11), typecheck and web build green. No SQL, request or field
 change. The fix is in the API alone: the built web app is byte for byte that of `2cf6e25`. Checked in headless Edge.

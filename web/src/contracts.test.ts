@@ -1,5 +1,6 @@
-// contracts/*.json are real answers of the real API: tests/test_contracts.py builds them and fails when the API answers
-// anything else. Here the same files are held against what the web app relies on, and put through the code that uses them.
+// contracts/budget-plan.json and merchant-map.json are real answers of the real API: tests/test_contracts.py builds them
+// and fails when the API answers anything else. Here the same files are held against what the web app relies on, and put
+// through the code that uses them. (names.json is no answer: budgetBaseline.test.ts and mcc.test.ts run it.)
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, ContractError, describeError } from "./api";
 import { type Held, peekBudgetAlerts, writeOptIn } from "./budgetAlerts";
