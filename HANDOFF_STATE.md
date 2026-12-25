@@ -7,6 +7,32 @@ Baseline on `main`: **515 pytest** (509 + 6 from PR G), **595/595 vitest**, `npm
 Sections below headed "uncommitted" were written before their commit; all of that work is now on `main`, except the
 Overview section and the five Budget Plotter sections directly below.
 
+## V3-5: a renamed category gets one question in every view (2026-12-26, uncommitted, `feat/budget-draft-persistence` on `2cf6e25`)
+**648/648 pytest** (641 + 7), **1287/1287 vitest** (1276 + 11), typecheck and web build green. No SQL, request or field
+change. The fix is in the API alone: the built web app is byte for byte that of `2cf6e25`. Checked in headless Edge.
+- **Was** (reproduced through the API and in the browser): the same data asked "Confirm" in the 3-month view and "Assign
+  tier", or nothing, in the 6-month one. Leaving a month out changed it too. An answer given in the 3-month view also
+  dropped the old name's own priority, which the 6-month view still used.
+- **Fix:** `recorded_categories` (`budget_advisor.plan_budget`) is the stored categories with spending in the latest six
+  complete months or the month in progress, whatever is asked. Before, it was those in the months on screen. This closes
+  the V3-5 note at the end of the V3-2 section, and replaces "the months on screen" in the Phase 2 polish section.
+- So an old name is in use until it has had no spending for six complete months. Until then the new name reads "Assign
+  tier", or is not asked about if it was there before; after that, "Confirm".
+- No new field, so `contracts.py` and `contracts.ts` are as they were. `budget-plan.json` has two more real answers, one
+  renamed category in both windows (`renamed_3_months`, `renamed_6_months`); the other five did not change.
+- **Limit:** with months left out, a view can reach back further than six complete months and still show the old name's
+  row while the question calls it renamed.
+- **Not done:** the other half of V3-5 in the V3 plan, the merchant cap, which the brief did not list.
+  `dataset.merchant_categories` has the 1,000 merchants used last and does not say when it was cut, so a move by one that
+  was left out can go unnoticed. It needs a new `dataset` field, and a limit on how many of those a saved draft may keep.
+- **Next:** V3-6, name matching. Its notes:
+  - Shared name samples are to run in both Python and TypeScript.
+  - `normalize_text` stays the only identity rule; `plain()` only shapes suggestions.
+  - `plain()` treats "दाल" and "दिल" as the same name, and also "&" and "/". The planned fix is to keep vowel signs and
+    never match empty results.
+  - If the samples go into `web/src/contracts/`, extend `test_there_is_no_file_that_is_not_checked`, which allows only the
+    two files there now.
+
 ## V3-4: response contracts (2026-12-26, uncommitted, `feat/budget-draft-persistence` on `62f30ef`)
 **641/641 pytest** (620 + 21), **1276/1276 vitest** (1223 + 53), typecheck and web build green. No SQL, request or answer
 change: 20 raw answers are byte for byte what they were. Not checked in a browser.

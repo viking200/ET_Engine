@@ -68,9 +68,10 @@ interface Move {
 /** Names come from storage and from statements: one like "constructor" must not find the object's own. */
 const at = <T>(o: Record<string, T>, name: string): T | undefined => (Object.hasOwn(o, name) ? o[name] : undefined);
 
-/** Categories with a merchant, or with stored spending in the months on screen. Not `p.categories`: that list is as this
- *  visit's merchant sorting shows it, so a category that only the sorting put there would pass for one that exists, and
- *  a real move into it later would not be asked about. */
+/** Categories with a merchant, or with stored spending in the last six complete months or this one. Both are the same
+ *  whichever months are on screen, so the 3- and the 6-month view ask the same questions. Not `p.categories`: that list is
+ *  as this visit's window and merchant sorting show it, so a category that only the sorting put there would pass for one
+ *  that exists, and a real move into it later would not be asked about. */
 const inUse = (p: BudgetPlan): Set<string> => new Set([...Object.values(p.dataset?.merchant_categories ?? {}),
   ...(p.recorded_categories ?? [])]);
 

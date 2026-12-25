@@ -423,10 +423,26 @@ def test_recorded_categories_are_the_stored_ones_whatever_this_request_sorts():
     assert p["recorded_categories"] == plan(BASKET, months=6)["recorded_categories"] == stored
 
 
-def test_recorded_categories_cover_the_months_on_screen_only():
-    txns = [spend(month_key(8), 1, "TRAVEL", "AIR"), *history(1, 1, 1), spend("2026-12", 1, "FUEL", "PUMP"),
-            spend("2026-12", 1, "HEALTH", "CLINIC", day=16)]  # after AS_OF
-    assert plan(txns)["recorded_categories"] == ["DINING", "FUEL"]  # TRAVEL is older than the window
+VIEWS = {
+    "3 months": {}, "6 months": {"months": 6}, "a month left out": {"exclude_months": [month_key(2)]},
+    "6 months, two left out": {"months": 6, "exclude_months": [month_key(1), month_key(4)]},
+    "only months older than six on screen": {"exclude_months": [month_key(back) for back in range(1, 7)]},
+    "a merchant sorted elsewhere": {"category_overrides": {"SHOP 5": "TRAVEL"}},
+    "a target and priorities": {"target_min": 100, "priority_overrides": {"C5": "LOW"}},
+}
+
+
+@pytest.mark.parametrize("asked", VIEWS.values(), ids=VIEWS.keys())
+def test_recorded_categories_are_the_same_in_every_view(asked):
+    """The web app reads off them whether a category is gone, i.e. renamed. While they followed the months on screen, the
+    same data read "Confirm" in the 3-month view and "Assign tier", or no question, in the 6-month one."""
+    one_a_month = [spend(month_key(back), 1, f"C{back}", f"SHOP {back}") for back in range(9)]  # 0 is the month in progress
+    assert plan(one_a_month, **asked)["recorded_categories"] == ["C0", "C1", "C2", "C3", "C4", "C5", "C6"]
+
+
+def test_recorded_categories_have_stored_spending_up_to_today():
+    later = spend("2026-12", 1, "HEALTH", "CLINIC", day=16)  # after AS_OF
+    assert plan([*history(1, 1, 1), later])["recorded_categories"] == ["DINING"]
     assert plan([EMI_BUY], EMI_PLAN)["recorded_categories"] == []  # instalments have no category
     assert plan([])["recorded_categories"] == []  # the names suggested to start with are not stored ones
 

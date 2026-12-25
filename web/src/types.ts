@@ -310,7 +310,8 @@ export interface BudgetPlan {
   totals: { median_paise: number | null; months_over_target: number | null; max_month: { month: string; spent_paise: number } | null };
   committed: { emi_paise: number | null; fees_paise: number | null };
   categories: BudgetCategory[]; merchants: BudgetMerchant[];
-  /** Categories with stored spending in the months on screen, whatever this request's merchant sorting shows. */
+  /** Categories with stored spending in the latest six complete months or the one in progress. Like `dataset`, it is the
+   *  same whatever is asked: 3 or 6 months, months left out, merchants sorted elsewhere. */
   recorded_categories?: string[];
   recommended: { category: string; tier: BudgetTier }[];
   notes: BudgetNote[];

@@ -32,8 +32,10 @@ Windows and guards:
 
 ``dataset`` is what the web app compares a saved draft with (drafts live in the browser only): the months that have a
 transaction, the latest of them, and the category each merchant is recorded under now. It has nothing to do with how many
-complete months there are, and no choice in the request changes it. ``recorded_categories`` goes with it: the categories
-that have stored spending in the months on screen, whatever the request sorts its merchants into.
+complete months there are, and no choice in the request changes it. ``recorded_categories`` goes with it, and nothing in
+the request changes that either: the categories with stored spending in the latest six complete months (the longest
+window) or the month in progress. Were it only the months on screen, a category renamed four months ago would be gone in
+the 3-month view and still in use in the 6-month one, and the web app would ask a different question in each.
 
 Money is ``int`` paise throughout: medians and percentiles are taken here, because DuckDB's return DOUBLE.
 """
@@ -279,6 +281,7 @@ def plan_budget(txns: Collection[SpendTxn], instalments: Collection[Instalment],
     complete = _month_span(min(past), cycle_key_add(now, -1)) if past else []
     left_out = [m for m in complete if m in set(exclude_months)]
     used = [m for m in complete if m not in left_out][-months:]
+    recent = cycle_key_add(now, -max(WINDOWS))  # for recorded_categories: never ``used``, which differs between views
     ready = len(complete) >= MIN_CALIBRATED_MONTHS and len(used) >= MIN_WINDOW_MONTHS
     state = ("REBUILD_FAILED" if rebuild_failed else "NO_HISTORY" if not complete else "READY" if ready else "PARTIAL_WINDOW")
 
@@ -332,7 +335,7 @@ def plan_budget(txns: Collection[SpendTxn], instalments: Collection[Instalment],
         "committed": {"emi_paise": median_paise([lines["EMI"][m] for m in used]) if used else None,
                       "fees_paise": median_paise([lines["FEES"][m] for m in used]) if used else None},
         "categories": categories,
-        "recorded_categories": sorted({e.recorded for e in entries if e.line == "CATEGORY" and e.month in {*used, now}}),
+        "recorded_categories": sorted({e.recorded for e in entries if e.line == "CATEGORY" and e.month >= recent}),
         "merchants": [{"merchant": m, "category": category_of[m], "moved": m in moved,
                        "spent_paise": sum(by_merchant[m][k] for k in used), "current_paise": by_merchant[m][now]}
                       for m in sorted(by_merchant, key=lambda m: (-sum(by_merchant[m][k] for k in used), -by_merchant[m][now], m))

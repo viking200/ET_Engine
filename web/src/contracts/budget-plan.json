@@ -1496,5 +1496,435 @@
    "kind": "PAUSED",
    "amount_paise": null
   }
+ },
+ "renamed_3_months": {
+  "run": {
+   "status": "SUCCESS",
+   "finished_at": "2026-12-15T09:30:00.123456"
+  },
+  "dq_failed": false,
+  "data_state": "READY",
+  "as_of": "2026-12-15",
+  "dataset": {
+   "transaction_months": [
+    "2026-07",
+    "2026-08",
+    "2026-09",
+    "2026-10",
+    "2026-11"
+   ],
+   "latest_period_id": "2026-11",
+   "merchant_categories": {
+    "CORNER CAFE": "RESTAURANTS"
+   }
+  },
+  "window": {
+   "months_requested": 3,
+   "complete_months": 5,
+   "used": [
+    "2026-09",
+    "2026-10",
+    "2026-11"
+   ],
+   "excluded": []
+  },
+  "months": [
+   {
+    "month": "2026-09",
+    "spent_paise": 790000,
+    "emi_paise": 0,
+    "fees_paise": 0,
+    "included": true
+   },
+   {
+    "month": "2026-10",
+    "spent_paise": 860000,
+    "emi_paise": 0,
+    "fees_paise": 0,
+    "included": true
+   },
+   {
+    "month": "2026-11",
+    "spent_paise": 830000,
+    "emi_paise": 0,
+    "fees_paise": 0,
+    "included": true
+   }
+  ],
+  "current_month": {
+   "month": "2026-12",
+   "spent_paise": 0,
+   "emi_paise": 0,
+   "fees_paise": 0
+  },
+  "target": null,
+  "confidence": {
+   "level": "MEDIUM"
+  },
+  "floor": {
+   "state": "CALIBRATED",
+   "paise": 30000,
+   "months_needed": 4
+  },
+  "totals": {
+   "median_paise": 830000,
+   "months_over_target": null,
+   "max_month": {
+    "month": "2026-10",
+    "spent_paise": 860000
+   }
+  },
+  "committed": {
+   "emi_paise": 0,
+   "fees_paise": 0
+  },
+  "categories": [
+   {
+    "category": "RESTAURANTS",
+    "tier": null,
+    "suggested_tier": "LOW",
+    "median_paise": 830000,
+    "lowest_paise": 790000,
+    "cap_room_paise": 40000,
+    "suggested_cap_paise": null,
+    "current_paise": 0,
+    "months": [
+     {
+      "month": "2026-09",
+      "spent_paise": 790000
+     },
+     {
+      "month": "2026-10",
+      "spent_paise": 860000
+     },
+     {
+      "month": "2026-11",
+      "spent_paise": 830000
+     }
+    ]
+   }
+  ],
+  "recorded_categories": [
+   "DINING",
+   "RESTAURANTS"
+  ],
+  "merchants": [
+   {
+    "merchant": "CORNER CAFE",
+    "category": "RESTAURANTS",
+    "moved": false,
+    "spent_paise": 2480000,
+    "current_paise": 0
+   }
+  ],
+  "recommended": [
+   {
+    "category": "RENT",
+    "tier": "HIGH"
+   },
+   {
+    "category": "GROCERIES",
+    "tier": "HIGH"
+   },
+   {
+    "category": "UTILITIES",
+    "tier": "HIGH"
+   },
+   {
+    "category": "HEALTH",
+    "tier": "HIGH"
+   },
+   {
+    "category": "INSURANCE",
+    "tier": "HIGH"
+   },
+   {
+    "category": "EDUCATION",
+    "tier": "HIGH"
+   },
+   {
+    "category": "FUEL",
+    "tier": "MEDIUM"
+   },
+   {
+    "category": "TRANSPORT",
+    "tier": "MEDIUM"
+   },
+   {
+    "category": "DINING",
+    "tier": "LOW"
+   },
+   {
+    "category": "SHOPPING",
+    "tier": "LOW"
+   },
+   {
+    "category": "ENTERTAINMENT",
+    "tier": "LOW"
+   },
+   {
+    "category": "TRAVEL",
+    "tier": "LOW"
+   },
+   {
+    "category": "OTHER",
+    "tier": "MEDIUM"
+   }
+  ],
+  "notes": [],
+  "gap": {
+   "total_paise": null,
+   "covered_paise": null,
+   "remaining_uncovered_gap_paise": null,
+   "target_to_close_paise": null,
+   "culprits": []
+  },
+  "savings": {
+   "kind": "PAUSED",
+   "amount_paise": null
+  }
+ },
+ "renamed_6_months": {
+  "run": {
+   "status": "SUCCESS",
+   "finished_at": "2026-12-15T09:30:00.123456"
+  },
+  "dq_failed": false,
+  "data_state": "READY",
+  "as_of": "2026-12-15",
+  "dataset": {
+   "transaction_months": [
+    "2026-07",
+    "2026-08",
+    "2026-09",
+    "2026-10",
+    "2026-11"
+   ],
+   "latest_period_id": "2026-11",
+   "merchant_categories": {
+    "CORNER CAFE": "RESTAURANTS"
+   }
+  },
+  "window": {
+   "months_requested": 6,
+   "complete_months": 5,
+   "used": [
+    "2026-07",
+    "2026-08",
+    "2026-09",
+    "2026-10",
+    "2026-11"
+   ],
+   "excluded": []
+  },
+  "months": [
+   {
+    "month": "2026-07",
+    "spent_paise": 740000,
+    "emi_paise": 0,
+    "fees_paise": 0,
+    "included": true
+   },
+   {
+    "month": "2026-08",
+    "spent_paise": 810000,
+    "emi_paise": 0,
+    "fees_paise": 0,
+    "included": true
+   },
+   {
+    "month": "2026-09",
+    "spent_paise": 790000,
+    "emi_paise": 0,
+    "fees_paise": 0,
+    "included": true
+   },
+   {
+    "month": "2026-10",
+    "spent_paise": 860000,
+    "emi_paise": 0,
+    "fees_paise": 0,
+    "included": true
+   },
+   {
+    "month": "2026-11",
+    "spent_paise": 830000,
+    "emi_paise": 0,
+    "fees_paise": 0,
+    "included": true
+   }
+  ],
+  "current_month": {
+   "month": "2026-12",
+   "spent_paise": 0,
+   "emi_paise": 0,
+   "fees_paise": 0
+  },
+  "target": null,
+  "confidence": {
+   "level": "MEDIUM"
+  },
+  "floor": {
+   "state": "CALIBRATED",
+   "paise": 30000,
+   "months_needed": 4
+  },
+  "totals": {
+   "median_paise": 810000,
+   "months_over_target": null,
+   "max_month": {
+    "month": "2026-10",
+    "spent_paise": 860000
+   }
+  },
+  "committed": {
+   "emi_paise": 0,
+   "fees_paise": 0
+  },
+  "categories": [
+   {
+    "category": "RESTAURANTS",
+    "tier": null,
+    "suggested_tier": "LOW",
+    "median_paise": 790000,
+    "lowest_paise": 0,
+    "cap_room_paise": 790000,
+    "suggested_cap_paise": null,
+    "current_paise": 0,
+    "months": [
+     {
+      "month": "2026-07",
+      "spent_paise": 0
+     },
+     {
+      "month": "2026-08",
+      "spent_paise": 0
+     },
+     {
+      "month": "2026-09",
+      "spent_paise": 790000
+     },
+     {
+      "month": "2026-10",
+      "spent_paise": 860000
+     },
+     {
+      "month": "2026-11",
+      "spent_paise": 830000
+     }
+    ]
+   },
+   {
+    "category": "DINING",
+    "tier": null,
+    "suggested_tier": "LOW",
+    "median_paise": 0,
+    "lowest_paise": 0,
+    "cap_room_paise": 0,
+    "suggested_cap_paise": null,
+    "current_paise": 0,
+    "months": [
+     {
+      "month": "2026-07",
+      "spent_paise": 740000
+     },
+     {
+      "month": "2026-08",
+      "spent_paise": 810000
+     },
+     {
+      "month": "2026-09",
+      "spent_paise": 0
+     },
+     {
+      "month": "2026-10",
+      "spent_paise": 0
+     },
+     {
+      "month": "2026-11",
+      "spent_paise": 0
+     }
+    ]
+   }
+  ],
+  "recorded_categories": [
+   "DINING",
+   "RESTAURANTS"
+  ],
+  "merchants": [
+   {
+    "merchant": "CORNER CAFE",
+    "category": "RESTAURANTS",
+    "moved": false,
+    "spent_paise": 4030000,
+    "current_paise": 0
+   }
+  ],
+  "recommended": [
+   {
+    "category": "RENT",
+    "tier": "HIGH"
+   },
+   {
+    "category": "GROCERIES",
+    "tier": "HIGH"
+   },
+   {
+    "category": "UTILITIES",
+    "tier": "HIGH"
+   },
+   {
+    "category": "HEALTH",
+    "tier": "HIGH"
+   },
+   {
+    "category": "INSURANCE",
+    "tier": "HIGH"
+   },
+   {
+    "category": "EDUCATION",
+    "tier": "HIGH"
+   },
+   {
+    "category": "FUEL",
+    "tier": "MEDIUM"
+   },
+   {
+    "category": "TRANSPORT",
+    "tier": "MEDIUM"
+   },
+   {
+    "category": "DINING",
+    "tier": "LOW"
+   },
+   {
+    "category": "SHOPPING",
+    "tier": "LOW"
+   },
+   {
+    "category": "ENTERTAINMENT",
+    "tier": "LOW"
+   },
+   {
+    "category": "TRAVEL",
+    "tier": "LOW"
+   },
+   {
+    "category": "OTHER",
+    "tier": "MEDIUM"
+   }
+  ],
+  "notes": [],
+  "gap": {
+   "total_paise": null,
+   "covered_paise": null,
+   "remaining_uncovered_gap_paise": null,
+   "target_to_close_paise": null,
+   "culprits": []
+  },
+  "savings": {
+   "kind": "PAUSED",
+   "amount_paise": null
+  }
  }
 }

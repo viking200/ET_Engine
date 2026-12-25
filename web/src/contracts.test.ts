@@ -203,6 +203,17 @@ describe("the real plans in use", () => {
     expect(said.length).toBeGreaterThan(80);
   });
 
+  it("a renamed category is asked about in the same way in the 3- and the 6-month view", () => {
+    // Corner Cafe was under Dining until August and is under Restaurants since: only the longer view has Dining on screen
+    const views = [plans.renamed_3_months, plans.renamed_6_months];
+    expect(views.map((p) => p.categories.map((c) => c.category))).toEqual([["RESTAURANTS"], ["RESTAURANTS", "DINING"]]);
+    const asked = (categories: string[]) => views.map((p) => [...questions({ ...newDraft(), tiers: { DINING: "LOW" },
+      baseline: { latestPeriodId: "2026-08", categories, merchants: { DINING: ["CORNER CAFE"] } } }, p).values()]);
+    const assign = { to: "RESTAURANTS", from: [{ category: "DINING", tier: "LOW" }], tier: null, known: false, reformatted: false };
+    expect(asked(["DINING"])).toEqual([[assign], [assign]]); // "Assign tier" in both, "Confirm" in neither
+    expect(asked(["DINING", "RESTAURANTS"])).toEqual([[], []]); // Restaurants was there before: no question in either
+  });
+
   it("alerts go out on good figures, and are held back by the server's own DQ_FAILED and FAILED answers", () => {
     const { api: notifier } = fakeNotifier(), store = memoryStore();
     writeOptIn("u1", true, store);

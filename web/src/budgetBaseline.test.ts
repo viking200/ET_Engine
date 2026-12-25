@@ -376,6 +376,40 @@ describe("a split category", () => {
   });
 });
 
+describe("the 3- and the 6-month view of the same data", () => {
+  // Dining's last rows are four months old, so only the longer view has them on screen; `recorded_categories` is the
+  // same in both (tests/test_budget_advisor.py), and so must be everything that is read off it
+  const views = (merchants: Record<string, string>): BudgetPlan[] => [["RESTAURANTS", "RENT", "FUEL"], ["RESTAURANTS", "RENT", "FUEL", "DINING"]]
+    .map((onScreen) => plan(merchants, undefined, { categories: onScreen.map((c) => cat(c)), recorded_categories: ["DINING", "FUEL", "RENT", "RESTAURANTS"] }));
+  const renamed = views({ CAFE: "RESTAURANTS", PIZZA: "RESTAURANTS", LANDLORD: "RENT", PUMP: "FUEL" });
+  const opened = () => saved(with_(TIERS), BEFORE);
+
+  it("asks the same, with the same badge: a priority to assign, none to confirm", () => {
+    for (const p of renamed) {
+      expect(asked(opened(), p)).toEqual({ RESTAURANTS: { from: ["DINING"], tier: null } });
+      expect(badges(row(view(opened(), p), "Restaurants"))).toEqual(["Assign tier"]);
+    }
+  });
+
+  it("asks nothing in either about a merchant that went into a category that was already there", () => {
+    for (const p of views({ CAFE: "FUEL", PIZZA: "FUEL", LANDLORD: "RENT", PUMP: "FUEL" })) expect(asked(opened(), p)).toEqual({});
+  });
+
+  it("an answer given in one leaves the other as it was: Dining keeps its priority, and nothing is asked again", () => {
+    for (const p of renamed) for (const other of renamed) {
+      const d = withAnswer(opened(), p, "RESTAURANTS", "MEDIUM");
+      expect(d.tiers).toEqual({ ...TIERS, RESTAURANTS: "MEDIUM" });
+      expect(asked(saved(d, p), other)).toEqual({});
+    }
+  });
+
+  it("a draft saved in either is based on the same data", () => {
+    const [short, long] = renamed.map((p) => saved(opened(), p).baseline);
+    expect(short).toEqual(long);
+    expect(short!.categories).toEqual(["DINING", "FUEL", "RENT"]); // not Restaurants, which is still asked about
+  });
+});
+
 describe("when there is nothing to go by", () => {
   it("a category without spending is not a renamed one: its priority waits in the draft", () => {
     const d = saved(with_(TIERS), BEFORE), quiet = plan({ LANDLORD: "RENT", PUMP: "FUEL", SHOE: "SHOPPING" });

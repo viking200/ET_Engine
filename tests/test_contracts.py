@@ -35,7 +35,7 @@ from conftest import ROOT, SQL_DIR
 
 CONTRACTS_DIR = ROOT / "web" / "src" / "contracts"
 REWRITE = "python tests/test_contracts.py"
-PLANNER, SORTER = "/users/planner", "/users/sorter"
+PLANNER, SORTER, RENAMER = "/users/planner", "/users/sorter", "/users/renamer"
 HEADER = "card_id,txn_date,amount,txn_type,merchant,category,txn_ref,ref_txn_id,is_emi_converted,emi_tenure_months"
 
 
@@ -59,11 +59,11 @@ def _import(client: TestClient, user: str, *rows: str) -> str:
 
 @contextmanager
 def _api() -> Iterator[TestClient]:
-    """The app on an empty database, with two profiles that have a card each, on a fixed day."""
+    """The app on an empty database, with three profiles that have a card each, on a fixed day."""
     with tempfile.TemporaryDirectory() as inbox:
         app = create_app(":memory:", sql_dir=SQL_DIR, inbox_dir=inbox)  # before the day is fixed: routes read their annotations
         with patch("cc_engine.api.date", _Today), patch("cc_engine.pipeline.date", _Today), TestClient(app) as client:
-            for user in (PLANNER, SORTER):
+            for user in (PLANNER, SORTER, RENAMER):
                 name = user.rsplit("/", 1)[1]
                 _ok(client.post("/users", json={"user_id": name, "display_name": name.title()}), 201)
                 _ok(client.post(f"{user}/cards", json={
@@ -79,9 +79,9 @@ def _broken_rebuild() -> Iterator[None]:
 
 
 def _budget_plans(client: TestClient) -> dict[str, Any]:
-    """Every ``data_state``, and a run that failed its data quality checks."""
-    def plan(**query: Any) -> Any:
-        return _ok(client.get(f"{PLANNER}/budget-plan", params={
+    """Every ``data_state``, a run that failed its data quality checks, and a renamed category in both windows."""
+    def plan(user: str = PLANNER, **query: Any) -> Any:
+        return _ok(client.get(f"{user}/budget-plan", params={
             k: json.dumps(v) if isinstance(v, dict) else v for k, v in query.items()}))
 
     out = {"no_history": plan()}
@@ -113,6 +113,12 @@ def _budget_plans(client: TestClient) -> dict[str, Any]:
     with _broken_rebuild():
         assert client.post(f"{PLANNER}/pipeline/run").status_code == 500
     out["rebuild_failed"] = plan(target_min=6_000_000)
+
+    # the statements say Dining until August and Restaurants after it: only the 6-month view still shows the old name
+    cafe = ((7, 7400, "Dining"), (8, 8100, "Dining"), (9, 7900, "Restaurants"), (10, 8600, "Restaurants"), (11, 8300, "Restaurants"))
+    assert _import(client, RENAMER, *(f"C1,2026-{m:02}-09,{a},PURCHASE,Corner Cafe,{c},cafe-{m},,," for m, a, c in cafe)) == "SUCCESS"
+    for months in (3, 6):
+        out[f"renamed_{months}_months"] = plan(RENAMER, months=months)
     return out
 
 
@@ -193,13 +199,18 @@ def test_the_cases_are_the_ones_worth_keeping(sent):
     assert {p["data_state"] for p in plans.values()} == {"NO_HISTORY", "PARTIAL_WINDOW", "READY", "REBUILD_FAILED"}
     assert {name: p["run"] and (p["run"]["status"], p["dq_failed"]) for name, p in plans.items()} == {
         "no_history": None, "partial_window": ("SUCCESS", False), "ready": ("SUCCESS", False),
-        "dq_failed": ("DQ_FAILED", True), "rebuild_failed": ("FAILED", False)}
+        "dq_failed": ("DQ_FAILED", True), "rebuild_failed": ("FAILED", False),
+        "renamed_3_months": ("SUCCESS", False), "renamed_6_months": ("SUCCESS", False)}
     assert plans["dq_failed"]["data_state"] == "READY"  # flagged, never hidden
     assert plans["rebuild_failed"]["dataset"] is None and plans["no_history"]["dataset"]["transaction_months"] == []
     # one figure, or a range; a gap the caps do not close; a category below zero after a late refund
     assert (plans["dq_failed"]["target"]["max_paise"], plans["ready"]["target"]["max_paise"]) == (None, 2_000_000)
     assert plans["ready"]["gap"]["target_to_close_paise"] > plans["ready"]["target"]["max_paise"]
     assert any(m["spent_paise"] < 0 for c in plans["ready"]["categories"] for m in c["months"])
+    # the old name of a renamed category: on screen in the longer window only, and in use in both
+    short, long = plans["renamed_3_months"], plans["renamed_6_months"]
+    assert [[c["category"] for c in p["categories"]] for p in (short, long)] == [["RESTAURANTS"], ["RESTAURANTS", "DINING"]]
+    assert short["recorded_categories"] == long["recorded_categories"] == ["DINING", "RESTAURANTS"]
     # nothing to rebuild, a rebuild, and one that failed: that run never got as far as the last three fields
     ran = {"ingest", "silver", "gold"}
     assert maps["create"]["pipeline"] is None and ran <= set(maps["update"]["pipeline"]) and ran <= set(maps["delete"]["pipeline"])
