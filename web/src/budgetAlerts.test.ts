@@ -8,7 +8,7 @@ import { NOTIFY_NEEDS_DRAFT, NOTIFY_NEEDS_TARGET, NOTIFY_PAUSED } from "./budget
 import { type El, h, tags, text } from "./fakeEl";
 import { fakeNotifier, latestRun, memoryStore } from "./fakeNotify";
 import mainSrc from "./main.ts?raw";
-import { type NotifyEnv, pauseFor, sentKey } from "./notify";
+import { MAX_AGAIN, MAX_SENT, type NotifyEnv, pauseFor, type Sent, sentKey, v1SentKey } from "./notify";
 import pageSrc from "./pages/budget.ts?raw";
 import { users } from "./state";
 import type { BudgetPlan, BudgetTarget } from "./types";
@@ -24,7 +24,7 @@ const saved = (targetAmount: BudgetTarget | null = TARGET): StoredDraft => ({
 function plan(final: number | null, now: number | null, o: Partial<BudgetPlan> = {}): BudgetPlan {
   const row = (month: string, spent_paise: number) => ({ month, spent_paise, emi_paise: 0, fees_paise: 0, included: true });
   return {
-    ...latestRun("SUCCESS"), data_state: "READY", target: null,
+    ...latestRun("SUCCESS"), data_state: "READY", target: null, as_of: "2026-12-15",
     months: final === null ? [] : [row("2026-10", 9_900_000), row("2026-11", final)],
     current_month: { month: "2026-12", spent_paise: now, emi_paise: 0, fees_paise: 0 }, ...o,
   } as BudgetPlan;
@@ -37,6 +37,9 @@ function setup(permission: "default" | "granted" | "denied" = "granted", optedIn
   return { fake, store, env, check: (p: BudgetPlan | null, d: StoredDraft = saved()) => checkBudgetAlerts("u1", p, d, env) };
 }
 const over = (s: NotifyState) => s.lines.filter((l) => l.over).map((l) => l.text);
+/** The latest run, finished `minute` minutes past ten. */
+const ran = (minute: number, status = "SUCCESS") => latestRun(status, `2026-12-15T10:${String(minute).padStart(2, "0")}:00`);
+const records = (store: ReturnType<typeof memoryStore>) => (JSON.parse(store.data.get(sentKey("u1"))!) as { alerts: Sent[] }).alerts;
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -173,7 +176,7 @@ describe("held back by the latest update", () => {
     const { check, fake, store } = setup();
     expect(check(after(status))).toMatchObject({ pause: null, fallback: null });
     expect(fake.shown).toHaveLength(2);
-    expect(JSON.parse(store.data.get(sentKey("u1"))!)).toHaveLength(2);
+    expect(records(store)).toHaveLength(2);
   });
 
   it("DQ_FAILED: the lines stay, with why nothing is sent or remembered", () => {
@@ -214,6 +217,117 @@ describe("held back by the latest update", () => {
   it("the browser's answer is still reported while paused", () => {
     const { check } = setup("denied");
     expect(check(after("DQ_FAILED"))).toMatchObject({ pause: "data", fallback: "denied" });
+  });
+});
+
+describe("sent again only after it was seen back within the target", () => {
+  const MTD = "budget:mtd:2026-12";
+  /** Month-to-date spend as one newer run after another reports it, on `day`. */
+  function visits() {
+    const s = setup();
+    let minute = 0;
+    return { ...s, visit: (spent: number, day = "2026-12-15") => s.check(plan(100, spent, { ...ran(++minute), as_of: day })) };
+  }
+
+  it("no spend is part of a key, so more of it is the same alert", () => {
+    const { visit, fake, store } = visits();
+    for (const spent of [4_600_000, 4_700_000, 9_000_000]) visit(spent);
+    expect(fake.shown.map((n) => n.tag)).toEqual([`u1:${MTD}`]);
+    expect(records(store)).toEqual([{ key: MTD, against: "4500000-", live: true }]);
+  });
+
+  it("a refund that brings it back arms it again", () => {
+    const { visit, fake } = visits();
+    for (const spent of [4_600_000, 4_400_000, 4_600_000]) visit(spent);
+    expect(fake.shown.map((n) => n.tag)).toEqual([`u1:${MTD}`, `u1:${MTD}:1`]);
+  });
+
+  it("the cap: 1 first send + MAX_AGAIN (2) repeats, one repeat a day", () => {
+    const { visit, fake } = visits();
+    const again = (day: string) => { visit(4_400_000, day); visit(4_600_000, day); };
+    visit(4_600_000);
+    again("2026-12-15");
+    again("2026-12-15"); // held: one a day
+    expect(fake.shown).toHaveLength(1 + 1);
+    visit(4_600_000, "2026-12-16"); // still over the next day: the held one goes out
+    expect(fake.shown).toHaveLength(1 + MAX_AGAIN);
+    again("2026-12-17");
+    expect(fake.shown).toHaveLength(1 + MAX_AGAIN);
+  });
+
+  it("a recovery on a flagged, failed or older run arms nothing, and an older run repeats nothing", () => {
+    const { check, fake } = setup();
+    check(plan(100, 4_600_000, ran(5)));
+    for (const status of ["DQ_FAILED", "FAILED", "RUNNING"]) check(plan(100, 4_400_000, ran(6, status)));
+    check(plan(100, 4_400_000, ran(4))); // a tab showing older figures
+    check(plan(100, 4_600_000, ran(7)));
+    expect(fake.shown).toHaveLength(1);
+    check(plan(100, 4_400_000, ran(8))); // now it is armed
+    check(plan(100, 4_600_000, ran(7)));
+    expect(fake.shown).toHaveLength(1);
+    check(plan(100, 4_600_000, ran(9)));
+    expect(fake.shown).toHaveLength(2);
+  });
+
+  it("orphan-refund recovery: only a run that passes the data check can arm it again", () => {
+    const { check, fake } = setup();
+    check(plan(100, 4_600_000, ran(1)));
+    // a refund without its purchase fails the check, and the month looks back within the target
+    expect(check(plan(100, 4_400_000, ran(2, "DQ_FAILED"))).pause).toBe("data");
+    check(plan(100, 4_600_000, ran(3))); // removed again: nothing was ever seen to clear
+    expect(fake.shown).toHaveLength(1);
+    expect(check(plan(100, 4_400_000, ran(4))).pause).toBeNull(); // booked against its purchase
+    check(plan(100, 4_600_000, ran(5)));
+    expect(fake.shown).toHaveLength(2);
+  });
+
+  it("switching the target away and back sends nothing again; the same ceiling as a range is still another alert", () => {
+    const { check, fake } = setup();
+    for (const target of [TARGET, RANGE, TARGET, RANGE]) check(plan(100, 5_000_000), saved(target));
+    expect(fake.shown.map((n) => n.tag)).toEqual([`u1:${MTD}`, `u1:${MTD}:1`]);
+  });
+});
+
+describe("upgrade from version 1", () => {
+  const v1 = (kind: string, month: string) => `budget:${kind}:${month}:4500000-`;
+
+  it("what it sent stays sent, and is armed again like any other", () => {
+    const { check, fake, store } = setup();
+    store.data.set(v1SentKey("u1"), JSON.stringify([v1("final", "2026-11"), v1("mtd", "2026-12")]));
+    check(plan(4_800_000, 4_600_000, ran(1)));
+    expect(fake.shown).toEqual([]);
+    expect(records(store)).toEqual([
+      { key: "budget:final:2026-11", against: "4500000-", live: true }, { key: "budget:mtd:2026-12", against: "4500000-", live: true }]);
+    check(plan(4_800_000, 4_400_000, ran(2)));
+    check(plan(4_800_000, 4_600_000, ran(3)));
+    expect(fake.shown.map((n) => n.title)).toEqual(["Budget: month to date (Dec 2026)"]);
+  });
+
+  it("what it never sent still goes out, and a key it does not know is left alone", () => {
+    const { check, fake, store } = setup();
+    store.data.set(v1SentKey("u1"), JSON.stringify([v1("mtd", "2026-12"), "not one of ours"]));
+    check(plan(4_800_000, 4_600_000));
+    expect(fake.shown.map((n) => n.title)).toEqual(["Budget: Final Nov 2026"]);
+    expect(records(store).map((a) => a.key)).toEqual(["budget:mtd:2026-12", "not one of ours", "budget:final:2026-11"]);
+  });
+});
+
+describe("what is kept on record", () => {
+  it("all of the two months being read, however many targets were tried; once those are over they make room", () => {
+    const { check, fake, store } = setup();
+    const target = (i: number) => saved({ min_paise: 1_000 + i, max_paise: null });
+    for (let i = 0; i < MAX_SENT; i++) check(plan(5_000_000, 5_000_000, ran(1)), target(i)); // two alerts each
+    check(plan(5_000_000, 5_000_000, ran(1)), target(0));
+    expect([records(store).length, fake.shown.length]).toEqual([2 * MAX_SENT, 2 * MAX_SENT]); // the first is still known
+    check(plan(100, 5_000_000, ran(1)), target(0)); // back within that target: only this one has cleared
+    expect(records(store)).toHaveLength(2 * MAX_SENT - 1);
+    const row = (month: string) => ({ month, spent_paise: 5_000_000, emi_paise: 0, fees_paise: 0, included: true });
+    const february = plan(null, null, { ...ran(2), as_of: "2027-02-10", months: [row("2027-01")], current_month: row("2027-02") });
+    check(february);
+    check(february);
+    expect(records(store)).toHaveLength(MAX_SENT);
+    expect(records(store).slice(-2).map((a) => a.key)).toEqual(["budget:final:2027-01", "budget:mtd:2027-02"]);
+    expect(fake.shown).toHaveLength(2 * MAX_SENT + 2);
   });
 });
 
@@ -298,9 +412,9 @@ describe("kept apart, and dropped with the profile", () => {
 
   it("a deleted profile keeps neither the choice nor what was sent", () => {
     const store = memoryStore();
-    for (const id of ["gone", "stays"]) { writeOptIn(id, true, store); store.data.set(sentKey(id), "[]"); }
+    for (const id of ["gone", "stays"]) { writeOptIn(id, true, store); store.data.set(sentKey(id), "[]"); store.data.set(v1SentKey(id), "[]"); }
     forgetBudgetAlerts("gone", store);
-    expect([...store.data.keys()]).toEqual([budgetNotifyKey("stays"), sentKey("stays")]);
+    expect([...store.data.keys()]).toEqual([budgetNotifyKey("stays"), sentKey("stays"), v1SentKey("stays")]);
     vi.stubGlobal("localStorage", store);
     users.remove("stays");
     expect([...store.data.keys()].filter((k) => k.startsWith("cc.budgetNotify.") || k.startsWith("cc.notified."))).toEqual([]);

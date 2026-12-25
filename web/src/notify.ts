@@ -1,7 +1,8 @@
 // Browser notifications for opt-in alerts, whatever they are about. Permission is asked for by `askPermission` alone,
-// which belongs in a click handler; everything else only reads it. What was sent is remembered per scope (a profile) in
-// this browser's storage, so a reload does not send it again. Nothing here throws: the caller is told what happened and
-// shows the alert on the page when the browser would not. Pure (no DOM).
+// which belongs in a click handler; everything else only reads it. What was sent is kept on record per scope (a profile)
+// in this browser's storage, so a reload does not send it again: an alert goes out again only after it was seen to
+// clear. Nothing here throws: the caller is told what happened and shows the alert on the page when the browser would
+// not. Pure (no DOM).
 import { browserStore, type KeyValueStore } from "./dismissals";
 
 export type NotifyPermission = "default" | "granted" | "denied" | "unsupported";
@@ -34,45 +35,151 @@ export async function askPermission(api: Notifier | null): Promise<NotifyPermiss
   return permissionState(api);
 }
 
-export interface Message {
-  /** What makes this the same alert again. */
+/** A key from its parts. ":" and "%" inside a part are escaped, so two keys are equal only when every part is, and an
+ *  ordinary ID reads as it is. Keys are only ever compared, never split. A missing date is a part like any other. */
+export const joinKey = (...parts: string[]): string =>
+  parts.map((part) => String(part).replace(/[%:]/g, encodeURIComponent)).join(":");
+
+export interface AlertId {
+  /** What makes this the same alert again (`joinKey`). No amounts: a figure that moves would make every change a new
+   *  alert. */
   key: string;
+  /** What the user set it against (a budget target, a credit limit): against another one it is another alert. */
+  against?: string;
+}
+
+export interface Message extends AlertId {
   title: string;
   body: string;
+  /** Alerts announced together as this one (a card's statements), by key, oldest first; `key` is the newest. It goes
+   *  out when any of them is news, so one dropping off sends nothing. */
+  covers?: string[];
+  /** Their group, for a version 1 record that stood for all of them (`Sent.upTo`). */
+  group?: string;
 }
 
-/** "sent" and "duplicate" are delivered. "unrecorded": storage would not keep the key, so nothing was shown, as it
- *  would be shown again on every load. "unsupported" also covers a browser that has `Notification` but refuses to
- *  construct one from a page (Chrome on Android). */
+/** An alert on record as sent. */
+export interface Sent extends AlertId {
+  /** Not seen to clear since. Nothing is sent for such a record, and it is not dropped until it is history. */
+  live: boolean;
+  /** Repeats so far, and the day of the last of them. Going along with another statement of its group counts too. */
+  again?: number;
+  day?: string;
+  /** From version 1, which sent one alert for a card's statements under the newest: the group it stood for. */
+  upTo?: string;
+}
+
+/** Where the figures of a check come from. */
+export interface RunAt {
+  /** When their run finished ("" before the first). One older than the last one used arms and repeats nothing. */
+  run: string;
+  /** The date (YYYY-MM-DD), for the daily limit. */
+  day: string;
+}
+
+export interface Check extends RunAt {
+  /** What is worth an alert now. */
+  messages: Message[];
+  /** What was seen not to be: the next time it is, that is news. */
+  cleared: AlertId[];
+  /** Every key these figures could still bring up, alert or not. A record under any other is history: its month, cycle or
+   *  due date is over, or its statement is gone. Left out or empty, nothing is. */
+  watched?: string[];
+  /** A version 1 key as it is recorded now. */
+  fromV1: (key: string) => AlertId & { upTo?: string };
+}
+
+/** "sent" and "duplicate" are delivered; "duplicate" also covers a repeat held by the limits. "unrecorded": storage
+ *  would not keep the key, so nothing was shown, as it would be shown again on every load. "unsupported" also covers a
+ *  browser that has `Notification` but refuses to construct one from a page (Chrome on Android). */
 export type NotifyResult = { status: "sent" | "duplicate" | "unrecorded" | "default" | "denied" | "unsupported" };
 
-export const sentKey = (scope: string): string => `cc.notified.v1.${scope}`;
-/** Most alerts remembered per scope; the oldest go first. */
+export const sentKey = (scope: string): string => `cc.notified.v2.${scope}`;
+/** Version 1 kept bare keys. They are taken over once, and left for a tab still running that version. */
+export const v1SentKey = (scope: string): string => `cc.notified.v1.${scope}`;
+/** Most records kept per scope, unless more than that are active (`trim`). */
 export const MAX_SENT = 100;
+/** The repeat cap. One record (an alert, or one statement of a group) causes at most 1 first send + MAX_AGAIN repeats, so
+ *  3 sends. A repeat needs it seen to clear since the last send, and only one goes out a day: another waits for a later
+ *  day, if it is still true then. */
+export const MAX_AGAIN = 2;
 
-function sentList(store: KeyValueStore, scope: string): string[] {
+interface Ledger {
+  /** The newest run used. */
+  run: string;
+  alerts: Sent[];
+}
+
+function get(store: KeyValueStore, key: string): string | null {
+  try { return store.getItem(key); } catch { return null; }
+}
+
+/** Null removes. False when storage would not keep it. */
+function put(store: KeyValueStore, key: string, text: string | null): boolean {
   try {
-    const data: unknown = JSON.parse(store.getItem(sentKey(scope)) ?? "[]");
-    return Array.isArray(data) ? data.filter((k): k is string => typeof k === "string") : [];
-  } catch { return []; }
+    if (text === null) store.removeItem(key); else store.setItem(key, text);
+    return store.getItem(key) === text;
+  } catch { return false; }
 }
 
-function remember(store: KeyValueStore, scope: string, keys: string[]): boolean {
-  const text = JSON.stringify(keys.slice(-MAX_SENT));
-  try { store.setItem(sentKey(scope), text); return store.getItem(sentKey(scope)) === text; } catch { return false; }
+function parse(text: string | null): unknown {
+  try { return JSON.parse(text ?? "null"); } catch { return null; }
 }
 
-/** Shows `message` unless it was shown before. */
-export function notifyOnce(scope: string, message: Message, { api, store }: NotifyEnv): NotifyResult {
+/** A damaged record is started over. */
+function load(store: KeyValueStore, scope: string): Ledger {
+  const data = parse(get(store, sentKey(scope))) as Partial<Ledger> | null;
+  return {
+    run: typeof data?.run === "string" ? data.run : "",
+    alerts: Array.isArray(data?.alerts) ? data.alerts.filter((a) => typeof a?.key === "string") : [],
+  };
+}
+
+const same = (a: AlertId, b: AlertId): boolean => a.key === b.key && a.against === b.against;
+const find = (ledger: Ledger, id: AlertId): Sent | undefined => ledger.alerts.find((a) => same(a, id));
+const idsOf = ({ key, against, covers }: Message): AlertId[] => (covers ?? [key]).map((k) => ({ key: k, against }));
+
+/** Whether a record is history: nothing can bring its alert up again, so forgetting it sends nothing. */
+type IsHistory = (a: Sent) => boolean;
+const noHistory: IsHistory = () => false;
+
+/** What a check says is history. One on figures older than the `newest` used, or that looked at nothing, cannot say. */
+function historyOf({ messages, watched, run }: Check, newest: string): IsHistory {
+  if (!watched?.length || run < newest) return noHistory;
+  const keys = new Set([...watched, ...messages.flatMap(idsOf).map(({ key }) => key)]);
+  return (a) => !keys.has(a.key);
+}
+
+/** False when storage would not keep the record; what was there before then stays as it was. A refused write (storage is
+ *  full) is tried once more without history. Nothing else is given up for room: it could be sent again. */
+function save(store: KeyValueStore, scope: string, { run, alerts }: Ledger, history: IsHistory): boolean {
+  const write = (kept: Sent[]) => put(store, sentKey(scope), JSON.stringify({ run, alerts: kept }));
+  if (write(alerts)) return true;
+  const kept = alerts.filter((a) => !history(a));
+  return kept.length < alerts.length && write(kept);
+}
+
+/** Shows `message` unless it is on record: sent and not seen to clear since, or repeated as often as is allowed. */
+export function notifyOnce(scope: string, message: Message, { api, store }: NotifyEnv, { run, day }: RunAt = { run: "", day: "" },
+  history: IsHistory = noHistory): NotifyResult {
   const state = permissionState(api);
   if (state !== "granted") return { status: state };
-  const sent = sentList(store, scope);
-  if (sent.includes(message.key)) return { status: "duplicate" };
-  if (!remember(store, scope, [...sent, message.key])) return { status: "unrecorded" };
+  const ledger = load(store, scope), ids = idsOf(message), fresh = run >= ledger.run;
+  const news = (a: Sent | undefined) => !a || (!a.live && fresh && (a.again ?? 0) < MAX_AGAIN && a.day !== day);
+  if (!ids.some((id) => news(find(ledger, id)))) return { status: "duplicate" };
+  for (const id of ids) {
+    const a = find(ledger, id);
+    if (!a) ledger.alerts.push({ ...id, live: true });
+    else if (!a.live && fresh) Object.assign(a, { live: true, again: (a.again ?? 0) + 1, day });
+  }
+  // a repeat, or the same alert against something else, needs its own tag: the browser would swap it in without a sound
+  const repeats = ledger.alerts.filter((a) => ids.some((id) => id.key === a.key)).reduce((n, a) => n + 1 + (a.again ?? 0), -ids.length);
+  const before = get(store, sentKey(scope));
+  if (!save(store, scope, { run: fresh ? run : ledger.run, alerts: ledger.alerts }, history)) return { status: "unrecorded" };
   try {
-    new api!(message.title,{ body: message.body, tag: `${scope}:${message.key}` });
+    new api!(message.title, { body: message.body, tag: `${scope}:${message.key}${repeats ? `:${repeats}` : ""}` });
   } catch {
-    remember(store, scope, sent); // it was not shown after all
+    put(store, sentKey(scope), before); // it was not shown after all
     return { status: "unsupported" };
   }
   return { status: "sent" };
@@ -81,14 +188,52 @@ export function notifyOnce(scope: string, message: Message, { api, store }: Noti
 /** Why alerts show on the page only. */
 export type Fallback = Exclude<NotifyPermission, "granted"> | "unrecorded";
 
-/** Sends each message not sent before. Says why the page has to show them instead; null while the browser shows them. */
-export function deliver(scope: string, messages: Message[], env: NotifyEnv): Fallback | null {
+function v1Keys(store: KeyValueStore, scope: string): string[] {
+  const data = parse(get(store, v1SentKey(scope)));
+  return Array.isArray(data) ? data.filter((k): k is string => typeof k === "string") : [];
+}
+
+/** Before anything is sent: takes over the version 1 record, and arms again what was seen to clear. False when storage
+ *  would not keep that. */
+function observe(scope: string, { messages, cleared, run, fromV1 }: Check, store: KeyValueStore, history: IsHistory): boolean {
+  const ledger = load(store, scope), before = JSON.stringify(ledger);
+  if (get(store, sentKey(scope)) === null) ledger.alerts = v1Keys(store, scope).map((key) => ({ ...fromV1(key), live: true }));
+  // version 1 sent one alert for a card's statements, under the newest: the older ones count as sent too, this once
+  for (const old of ledger.alerts.filter((a) => a.upTo)) {
+    const covers = messages.find((m) => m.group === old.upTo)?.covers ?? [];
+    for (const key of covers) if (key < old.key && !find(ledger, { key })) ledger.alerts.push({ key, live: true });
+    if (covers.length || cleared.some((id) => same(id, old))) delete old.upTo;
+  }
+  if (run >= ledger.run && ledger.alerts.length) {
+    for (const id of cleared) { const a = find(ledger, id); if (a) a.live = false; }
+    ledger.run = run;
+  }
+  return JSON.stringify(ledger) === before || save(store, scope, ledger, history);
+}
+
+/** Over `MAX_SENT`, drops history first, then what has cleared (its repeats are then forgotten too), each oldest first.
+ *  What is active stays however many: live and not history, or true right now. */
+function trim(scope: string, current: AlertId[], store: KeyValueStore, history: IsHistory): void {
+  const ledger = load(store, scope), excess = ledger.alerts.length - MAX_SENT;
+  if (excess <= 0) return;
+  const cleared = ledger.alerts.filter((a) => !a.live && !history(a) && !current.some((id) => same(a, id)));
+  const gone = new Set([...ledger.alerts.filter(history), ...cleared].slice(0, excess));
+  if (gone.size) save(store, scope, { run: ledger.run, alerts: ledger.alerts.filter((a) => !gone.has(a)) }, history);
+}
+
+/** Records what the check saw and sends what is news. Says why the page has to show the alerts instead; null while the
+ *  browser shows them. */
+export function deliver(scope: string, check: Check, env: NotifyEnv): Fallback | null {
   const permission = permissionState(env.api);
   let fallback: Fallback | null = permission === "granted" ? null : permission;
-  for (const message of messages) {
-    const { status } = notifyOnce(scope, message, env);
+  const history = historyOf(check, load(env.store, scope).run);
+  // nothing goes out over a record that could not be brought up to date: what version 1 sent would go out again
+  if (!observe(scope, check, env.store, history) && check.messages.length) return fallback ?? "unrecorded";
+  for (const message of check.messages) {
+    const { status } = notifyOnce(scope, message, env, check, history);
     if (status !== "sent" && status !== "duplicate") fallback = status;
   }
+  trim(scope, check.messages.flatMap(idsOf), env.store, history);
   return fallback;
 }
 
@@ -128,5 +273,5 @@ export async function setFlag(key: string, on: boolean, changed: () => void, { a
 
 /** Drops what was remembered for a scope (its profile was deleted). */
 export function forgetSent(scope: string, store: KeyValueStore = browserStore): void {
-  try { store.removeItem(sentKey(scope)); } catch { /* blocked */ }
+  for (const key of [sentKey(scope), v1SentKey(scope)]) put(store, key, null);
 }

@@ -1,12 +1,14 @@
 // Budget Plotter "Notify me": opt-in, per profile, and only with a saved draft that has a target. The server's net spend
 // for a month (refunds already taken off, future-dated rows left out) is held against the SAVED target, never the one
 // being typed: the month in progress ("mtd", month to date) and the latest complete month ("final"). Alerts are checked
-// when the plan is on screen; nothing runs in the background. Pure (no DOM); the wording is in budgetText.ts.
+// when the plan is on screen; nothing runs in the background. A month seen back within the target is armed again.
+// Pure (no DOM); the wording is in budgetText.ts.
 import type { StoredDraft } from "./budgetDraft";
 import { alertLine, alertTitle, NOTIFY_NEEDS_DRAFT, NOTIFY_NEEDS_TARGET } from "./budgetText";
 import { browserStore, type KeyValueStore } from "./dismissals";
 import {
-  browserNotifyEnv, deliver, type Fallback, forgetSent, type NotifyEnv, type Pause, pauseFor, readFlag, setFlag, writeFlag,
+  type AlertId, browserNotifyEnv, deliver, type Fallback, forgetSent, joinKey, type NotifyEnv, type Pause, pauseFor, readFlag,
+  setFlag, writeFlag,
 } from "./notify";
 import type { BudgetPlan, BudgetTarget } from "./types";
 
@@ -40,9 +42,15 @@ export function readings(p: BudgetPlan, target: BudgetTarget): Reading[] {
   ];
 }
 
-/** One alert per month, kind and target. */
-export const alertKey = ({ kind, month }: Reading, { min_paise, max_paise }: BudgetTarget): string =>
-  `budget:${kind}:${month}:${min_paise}-${max_paise ?? ""}`;
+/** One alert per month and kind. The spend is never in it. */
+export const alertKey = ({ kind, month }: Pick<Reading, "kind" | "month">): string => joinKey("budget", kind, month);
+/** Held against the target as entered, so another target is another alert (the same ceiling as a range too). */
+const targetId = ({ min_paise, max_paise }: BudgetTarget): string => `${min_paise}-${max_paise ?? ""}`;
+/** A version 1 key as it is recorded now: it ended with the target. */
+const fromV1 = (v1: string): AlertId => {
+  const m = /^budget:(mtd|final):([^:]+):([^:]+)$/.exec(v1);
+  return m ? { key: alertKey({ kind: m[1] as AlertKind, month: m[2] }), against: m[3] } : { key: v1 };
+};
 
 // --- the opt-in: kept apart from the draft, which it does not change --------------------------------------------------
 export const budgetNotifyKey = (userId: string): string => `cc.budgetNotify.v1.${userId}`;
@@ -72,7 +80,8 @@ export interface NotifyState {
 }
 
 /** The control as things stand, sending whatever is over target and has not been sent, unless the latest update holds
- *  alerts back. Safe to call as often as the page changes: it never asks for permission, and an alert goes out once. */
+ *  alerts back. Safe to call as often as the page changes: it never asks for permission, and an alert goes out once, and
+ *  again only after its month was seen back within the target. */
 export function checkBudgetAlerts(userId: string, plan: BudgetPlan | null, stored: StoredDraft, env: NotifyEnv = browserNotifyEnv()): NotifyState {
   const target = stored.status === "saved" ? stored.saved.targetAmount : null;
   const blocked = stored.status !== "saved" ? NOTIFY_NEEDS_DRAFT : target ? null : NOTIFY_NEEDS_TARGET;
@@ -80,9 +89,16 @@ export function checkBudgetAlerts(userId: string, plan: BudgetPlan | null, store
   const pause = plan ? pauseFor(plan.run, plan.dq_failed) : null;
   const read = (plan && pause !== "update" ? readings(plan, target) : [])
     .map((r) => ({ r, text: alertLine(r, targetCeiling(target), target.max_paise !== null) }));
-  // delivering nothing still says whether the browser would show alerts
-  const fallback = deliver(userId, (pause ? [] : read.filter(({ r }) => r.over))
-    .map(({ r, text }) => ({ key: alertKey(r, target), title: alertTitle(r), body: text })), env);
+  // while paused nothing is sent or seen to clear; delivering nothing still says whether the browser would show alerts
+  const seen = pause ? [] : read, against = targetId(target);
+  const fallback = deliver(userId, {
+    messages: seen.filter(({ r }) => r.over).map(({ r, text }) => ({ key: alertKey(r), against, title: alertTitle(r), body: text })),
+    cleared: seen.filter(({ r }) => !r.over).map(({ r }) => ({ key: alertKey(r), against })),
+    watched: seen.map(({ r }) => alertKey(r)), // an earlier month is not read again
+    run: (!pause && plan?.run?.finished_at) || "",
+    day: plan?.as_of ?? "",
+    fromV1,
+  }, env);
   return { blocked: null, on: true, pause, fallback, lines: read.map(({ r, text }) => ({ over: r.over, text })) };
 }
 

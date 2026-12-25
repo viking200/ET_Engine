@@ -6,8 +6,8 @@ import type { Notifier } from "./notify";
 type Permission = Notifier["permission"];
 
 /** `run` and `dq_failed` as the API sends them for the latest run's `status`; null is before the first run. */
-export const latestRun = (status: string | null) => ({
-  run: status === null ? null : { status, finished_at: null }, dq_failed: status === "DQ_FAILED",
+export const latestRun = (status: string | null, finished_at: string | null = null) => ({
+  run: status === null ? null : { status, finished_at }, dq_failed: status === "DQ_FAILED",
 });
 
 /** `answer` is what the user picks in the prompt. `broken` refuses construction, as Chrome on Android does. */

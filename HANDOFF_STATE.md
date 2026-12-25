@@ -7,13 +7,49 @@ Baseline on `main`: **515 pytest** (509 + 6 from PR G), **595/595 vitest**, `npm
 Sections below headed "uncommitted" were written before their commit; all of that work is now on `main`, except the
 Overview section and the five Budget Plotter sections directly below.
 
-## V3-1: "Notify me" held back by the latest run (2026-12-26, uncommitted, `feat/budget-draft-persistence` on `4cc3a79`)
+## V3-2: alert records v2 (2026-12-26, uncommitted, `feat/budget-draft-persistence` on `30c7670`)
+**1007/1007 vitest** (963 + 44), typecheck and web build green. No Python, SQL or API change, so pytest not run. The
+screens were not checked in a browser; the write guard was, in headless Edge with its storage full.
+- `cc.notified.v2.<scope>` holds `{run, alerts: [{key, against?, live, again?, day?, upTo?}]}`. No amounts in keys: the
+  budget target and credit limit sit in `against`, so changing either is still a new alert.
+- **Keys** are made only by `joinKey` (`web/src/notify.ts`), which escapes `%` and `:` inside each part, so no ID can run
+  into the next part; ordinary IDs look as before. v2 keys are compared, never split. Each screen's `fromV1` reads a v1
+  key once, from the end, so a card ID with a `:` would upgrade in silence too (the API allows none today).
+- **Repeat cap**, per record: at most 1 first send + `MAX_AGAIN` (2) repeats = 3 sends, with at most one repeat a day (a
+  second one waits for a later day). A repeat needs the alert seen cleared on a healthy run no older than the last used.
+  - One record is: a statement, for due soon and for overdue; a statement and month, for carry; a month, kind and target,
+    for budget; a card, cycle, level and limit, for utilization, which never re-arms within a cycle and so sends once.
+  - A card's overdue or carried statements share one alert. It goes out when any of them may send, and counts as a repeat
+    for each of them that had cleared.
+- **Retention:** at most `MAX_SENT` (100) records per scope. Over that, history goes first, then cleared records, each
+  oldest first. History is what no check can bring up again (`Check.watched`): its month, cycle or due date is over, or
+  its statement is gone. Active records stay however many: live and not history, or true right now. A cleared record
+  that was dropped starts its cap over.
+- **Write guard:** a write the storage refuses is tried once more without history; active and cleared records are never
+  given up for it. Refused again, nothing is written, the old record stays, and the alert shows on the page only.
+- v1 keys are taken over in silence at the first check and left in place; profile deletion removes both.
+- `deliver` in `web/src/notify.ts` is the one synchronous read, decide and write: V3-3 puts its lock around it.
+- **Two audit findings left as they are**, in neither V3-2's rules nor its preserve list. They come from the read-only
+  audit of `4cc3a79`, whose report is not in the repo. Both were reproduced on this code on 2026-12-26 with a scratch
+  test; the suite covers only the credit limit half of the first.
+  1. Settings edits: changing a card's credit limit (utilization) or its due-date offset, `due_days_after_cycle_end`
+     (due soon, overdue), sends a new alert for the same condition. Carry-forward does not: its key has no due date.
+  2. Improvement: going from over the limit down to high use sends "High utilization", once, if it was not sent before
+     in that cycle.
+- **Found, not fixed:** a card's overdue or carried statements can reuse a notification tag (`repeats` in `notifyOnce`):
+  an older statement turning up after the newest was sent, or another one's repeat. If the earlier notification is still
+  showing, the browser replaces it without a sound.
+- **Next:** V3-3. For V3-4: `api.ts` has list, create, update and delete mapping wrappers and no get; keep get
+  schema/endpoint-only, add no wrapper for the test. For V3-5: `recorded_categories` covers only the months on screen
+  (`budget_advisor.py:335`, read by `inUse` in `budgetBaseline.ts`), so a rename can show "Confirm" in the 3-month view
+  and "Assign tier", or no question, in the 6-month view. Read from the code, not reproduced.
+
+## V3-1: "Notify me" held back by the latest run (2026-12-26, committed `30c7670`)
 **963/963 vitest** (941 + 22), typecheck and web build green. No Python, SQL or API change, so pytest not run. Not
 checked in a browser.
 - `pauseFor(run, dq_failed)` in `web/src/notify.ts`, used by both screens: sends for SUCCESS, WARN or no run.
   DQ_FAILED keeps the lines and adds a data-quality note; FAILED, RUNNING or an unknown status shows the pause note only.
   While held, nothing is sent and no key is recorded, so the alert goes out after the next good run.
-- **Next:** V3-2 onwards, not started.
 
 ## Overview Phase 3.2: "Notify me" (2026-12-26, uncommitted, `feat/budget-draft-persistence` on `84ca3c1`)
 **941/941 vitest** (892 + 49), typecheck and web build green, `tests/test_budget_advisor.py` 105/105. Full pytest not

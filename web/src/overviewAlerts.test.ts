@@ -4,7 +4,7 @@ import { NOTIFY_FALLBACK, NOTIFY_PAUSED } from "./budgetText";
 import { type El, h, tags, text } from "./fakeEl";
 import { fakeNotifier, latestRun, memoryStore } from "./fakeNotify";
 import mainSrc from "./main.ts?raw";
-import { type NotifyEnv, sentKey } from "./notify";
+import { MAX_AGAIN, MAX_SENT, type NotifyEnv, type Sent, sentKey, v1SentKey } from "./notify";
 import { DUE_OFF, OVERVIEW_WHEN } from "./overviewAlertText";
 import {
   type AlertKind, checkOverviewAlerts, findings, forgetOverviewAlerts, KINDS, type OverviewNotifyState, overviewNotifyKey, overviewScope,
@@ -47,6 +47,14 @@ afterEach(() => vi.unstubAllGlobals());
 
 // Everything that could alert at once: an overdue statement, one due in three days, and a card nearly at its limit.
 const BUSY = [statement("2026-10", "2026-11-20", 100_000), statement("2026-11", "2026-12-28", 200_000), running(500_000)];
+
+// Two overdue statements and one still to fall due, and the same with nothing left to pay.
+const SEP = statement("2026-09", "2026-10-20", 50_000), OCT = BUSY[0]!, NOV = BUSY[1]!;
+const paid = (r: CycleSummary): CycleSummary => ({ ...r, outstanding_paise: 0 });
+/** The latest run, finished `minute` minutes past ten. */
+const ran = (minute: number, status = "SUCCESS") => latestRun(status, `2026-12-25T10:${String(minute).padStart(2, "0")}:00`);
+const records = (store: ReturnType<typeof memoryStore>) =>
+  (JSON.parse(store.data.get(sentKey(overviewScope("u1")))!) as { alerts: Sent[] }).alerts;
 
 describe("off by default", () => {
   it("has every switch off, sends nothing and asks for nothing", () => {
@@ -93,6 +101,8 @@ describe("payment due-date reminders", () => {
     expect(found).toHaveLength(1);
     expect(found[0]!.text).toBe("Card A: ₹4,000.00 is overdue across 4 statements, the oldest due 20 Aug 2026.");
     expect(found[0]!.alert!.key).toBe("due:overdue:c1:2026-10:2026-11-20");
+    // every statement the one alert speaks for, oldest first
+    expect(found[0]!.alert!.covers).toEqual(months.map((m, i) => `due:overdue:c1:${m}:2026-${String(i + 8).padStart(2, "0")}-20`));
     expect(texts("due", snap(rows.slice(0, 1)))).toEqual(["Card A: ₹1,000.00 is overdue (due 20 Aug 2026)."]);
   });
 
@@ -143,6 +153,12 @@ describe("missing due date or limit: said plainly, never an alert", () => {
   it("a date that cannot be read today finds nothing rather than guessing", () => {
     expect(findings("due", snap(BUSY, { today: "" }))).toEqual([]);
   });
+
+  it.each([0, 100_000])("a statement without one does not stop the check (left to pay: %d)", (left) => {
+    const { check, fake } = setup([...KINDS]);
+    check(snap([statement("2026-10", null as unknown as string, left), NOV, running()]));
+    expect(fake.shown.map((n) => n.title)).toEqual(["Payment due in 3 days: Card A"]);
+  });
 });
 
 describe("high utilization / limit breach", () => {
@@ -150,13 +166,13 @@ describe("high utilization / limit breach", () => {
 
   it("starts at 80% of the limit", () => {
     expect(at(2_000_001)).toEqual({ text: "Card A: 79% of the credit limit used (₹79,999.99 of ₹1,00,000.00)." });
-    expect(at(2_000_000).alert).toEqual({ key: `util:high:c1:2026-12:${LIMIT}`, title: "High utilization: Card A" });
+    expect(at(2_000_000).alert).toEqual({ key: "util:high:c1:2026-12", against: String(LIMIT), title: "High utilization: Card A" });
     expect(at(0).alert!.key).toContain("util:high:"); // all of it used, not beyond
   });
 
   it("over the limit is its own alert", () => {
     const over = at(-50_000);
-    expect(over.alert).toEqual({ key: `util:over:c1:2026-12:${LIMIT}`, title: "Over credit limit: Card A" });
+    expect(over.alert).toEqual({ key: "util:over:c1:2026-12", against: String(LIMIT), title: "Over credit limit: Card A" });
     expect(over.text).toBe("Card A is over its credit limit: ₹1,00,500.00 used of ₹1,00,000.00.");
   });
 });
@@ -167,7 +183,8 @@ describe("unpaid carry-forward", () => {
       statement("2026-11", "2026-12-28", 70_000), running()];
     expect(findings("carry", snap(rows))).toEqual([{
       text: "Card A: ₹1,500.00 left unpaid past its due date has carried forward.",
-      alert: { key: "carry:c1:2026-10:2026-12", title: "Balance carried forward: Card A" },
+      alert: { key: "carry:c1:2026-12:2026-10", covers: ["carry:c1:2026-12:2026-09", "carry:c1:2026-12:2026-10"],
+        group: "carry:c1:2026-12", title: "Balance carried forward: Card A" },
     }]);
   });
 
@@ -257,7 +274,7 @@ describe("held back by the latest update", () => {
     const { check, fake, store } = setup([...KINDS]);
     expect(check(after(status))).toMatchObject({ pause: null, fallback: null });
     expect(fake.shown).toHaveLength(4);
-    expect(JSON.parse(store.data.get(record)!)).toHaveLength(4);
+    expect(records(store)).toHaveLength(4);
   });
 
   it("DQ_FAILED: the lines stay, with why nothing is sent or remembered", () => {
@@ -290,6 +307,194 @@ describe("held back by the latest update", () => {
 
   it("the page hands over the run and the data flag that came with the statement rows", () => {
     expect(pageSrc).toContain("run: summary.run, dq_failed: summary.dq_failed");
+  });
+});
+
+describe("each statement is on record by itself", () => {
+  /** Overview after one newer run after another; `titles` takes what has gone out since it was last asked. */
+  function visits(on: AlertKind[]) {
+    const s = setup(on);
+    let minute = 0;
+    return {
+      ...s,
+      visit: (rows: CycleSummary[], today = TODAY) => s.check(snap(rows, { today, ...ran(++minute) })),
+      titles: () => s.fake.shown.splice(0).map((n) => n.title),
+    };
+  }
+  const BOTH = ["Payment overdue: Card A", "Balance carried forward: Card A"];
+
+  it("paying the newest overdue or carried statement is not news about the older ones", () => {
+    const { visit, titles } = visits(["due", "carry"]);
+    visit([SEP, OCT]);
+    expect(titles()).toEqual(BOTH);
+    visit([SEP, paid(OCT)]);
+    expect(titles()).toEqual([]);
+  });
+
+  it("a paid statement that comes back is news again, once, under a tag of its own", () => {
+    const { visit, fake, titles } = visits(["due", "carry"]);
+    visit([SEP, OCT]);
+    titles();
+    visit([SEP, paid(OCT)]);
+    visit([SEP, OCT]); // the payment was taken back
+    expect(fake.shown.map((n) => n.tag)).toEqual([
+      "overview.u1:due:overdue:c1:2026-10:2026-11-20:1", "overview.u1:carry:c1:2026-12:2026-10:1"]);
+    expect(titles()).toEqual(BOTH);
+    visit([SEP, OCT]);
+    expect(titles()).toEqual([]);
+  });
+
+  it("the cap: 1 first send + MAX_AGAIN (2) repeats, one repeat a day", () => {
+    const { visit, fake } = visits(["due"]);
+    const again = (today: string) => { visit([paid(NOV)], today); visit([NOV], today); };
+    visit([NOV]);
+    again(TODAY);
+    again(TODAY); // held: one a day
+    expect(fake.shown).toHaveLength(1 + 1);
+    again("2026-12-26");
+    again("2026-12-27"); // two repeats made: no more
+    expect(fake.shown).toHaveLength(1 + MAX_AGAIN);
+  });
+
+  it.each(["due", "carry"] as const)("the cap is per statement (%s): using up one's repeats leaves another's", (kind) => {
+    const { visit, fake } = visits([kind]);
+    visit([SEP, OCT]); // one first send for both
+    for (const day of [25, 26, 27]) { visit([SEP, paid(OCT)], `2026-12-${day}`); visit([SEP, OCT], `2026-12-${day}`); }
+    expect(fake.shown).toHaveLength(1 + MAX_AGAIN);
+    for (const day of [28, 29, 30]) { visit([paid(SEP), OCT], `2026-12-${day}`); visit([SEP, OCT], `2026-12-${day}`); }
+    expect(fake.shown).toHaveLength(1 + MAX_AGAIN + MAX_AGAIN);
+  });
+
+  it("utilization back over the line in the same cycle is not news", () => {
+    const { visit, titles } = visits(["utilization"]);
+    visit([running(500_000)]);
+    expect(titles()).toEqual(["High utilization: Card A"]);
+    visit([running(LIMIT)]);
+    visit([running(500_000)]);
+    expect(titles()).toEqual([]);
+  });
+
+  it("another limit is another alert, with the limit beside the key and not in it", () => {
+    const { visit, fake, store } = visits(["utilization"]);
+    for (const limit of [LIMIT, LIMIT * 2, LIMIT]) visit([running(500_000, { credit_limit_paise: limit })]);
+    expect(fake.shown).toHaveLength(2);
+    expect(records(store).map((a) => [a.key, a.against])).toEqual(
+      [["util:high:c1:2026-12", String(LIMIT)], ["util:high:c1:2026-12", String(LIMIT * 2)]]);
+  });
+
+  it("orphan-refund recovery: only a run that passes the data check can arm a statement again", () => {
+    const { check, fake } = setup(["due"]);
+    check(snap([OCT], ran(1)));
+    // a refund without its purchase fails the check, and October looks paid
+    expect(check(snap([paid(OCT)], ran(2, "DQ_FAILED"))).pause).toBe("data");
+    check(snap([OCT], ran(3))); // removed again: it was owed all along
+    expect(fake.shown).toHaveLength(1);
+    check(snap([paid(OCT)], ran(4))); // booked against its purchase
+    check(snap([OCT], ran(5)));
+    expect(fake.shown).toHaveLength(2);
+  });
+});
+
+describe("upgrade from version 1", () => {
+  // what version 1 recorded: one key per card for all that was overdue or carried, under the newest statement
+  const OVERDUE = "due:overdue:c1:2026-10:2026-11-20", CARRY = "carry:c1:2026-10:2026-12";
+  function upgrade(keys: string[], on: AlertKind[] = [...KINDS]) {
+    const s = setup(on);
+    s.store.data.set(v1SentKey(overviewScope("u1")), JSON.stringify(keys));
+    return s;
+  }
+
+  it("shows nothing again, older statements included", () => {
+    const { check, fake, store } = upgrade([OVERDUE, "due:soon:c1:2026-11:2026-12-28", `util:high:c1:2026-12:${LIMIT}`, CARRY]);
+    check(snap([SEP, ...BUSY], ran(1)));
+    expect(records(store).map((a) => a.key)).toEqual([OVERDUE, "due:soon:c1:2026-11:2026-12-28", "util:high:c1:2026-12",
+      "carry:c1:2026-12:2026-10", "due:overdue:c1:2026-09:2026-10-20", "carry:c1:2026-12:2026-09"]);
+    expect(records(store).some((a) => a.upTo)).toBe(false);
+    check(snap([SEP, paid(OCT), ...BUSY.slice(1)], ran(2))); // and they are told apart from here on
+    expect(fake.shown).toEqual([]);
+  });
+
+  it("the newest paid before the upgrade still stands for the older ones", () => {
+    const { check, fake } = upgrade([OVERDUE, CARRY]);
+    check(snap([SEP, paid(OCT), running()]));
+    expect(fake.shown).toEqual([]);
+  });
+
+  it("a statement gone overdue since version 1 last looked is still news", () => {
+    const { check, fake } = upgrade(["due:overdue:c1:2026-09:2026-10-20"], ["due"]);
+    check(snap([SEP, OCT]));
+    expect(fake.shown.map((n) => n.title)).toEqual(["Payment overdue: Card A"]);
+  });
+
+  it("the newest stands for older ones at the upgrade only", () => {
+    const { check, fake } = upgrade([OVERDUE], ["due"]);
+    check(snap([OCT]));
+    check(snap([SEP, OCT])); // September turns up later
+    expect(fake.shown).toHaveLength(1);
+  });
+
+  it.each(["c1", "a:b", "a:2026-10", "50%:x"])("is silent for card ID %s, and leaves a key it does not know alone", (card_id) => {
+    const { check, fake, store } = upgrade([`due:overdue:${card_id}:2026-10:2026-11-20`, `due:soon:${card_id}:2026-11:2026-12-28`,
+      `util:high:${card_id}:2026-12:${LIMIT}`, `carry:${card_id}:2026-10:2026-12`, "not one of ours"]);
+    const rows = [SEP, ...BUSY].map((r) => ({ ...r, card_id }));
+    check(snap(rows, { cards: [card({ card_id })] }));
+    expect(fake.shown).toEqual([]);
+    expect(records(store)).toHaveLength(7); // the five, and September's two
+    expect(records(store).map((a) => a.key)).toContain("not one of ours");
+  });
+});
+
+describe("what is kept on record", () => {
+  const month = (i: number) => `${2022 + Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, "0")}`;
+
+  // what the switched-off kinds sent is not history for being off
+  it.each(["due", "utilization"] as const)("history goes first: past cycles, months and due dates, and statements gone (only %s on)", (kind) => {
+    const { check, fake, store } = setup([kind]);
+    // a second card with nothing but overdue statements, up to the limit together with the first card's five
+    const late = Array.from({ length: MAX_SENT - 5 }, (_, i) => statement(`${1900 + i}-01`, `${1900 + i}-02-20`, 100, { card_id: "c2" }));
+    const active = ["util:high:c1:2026-12", "util:over:c1:2026-12", "carry:c1:2026-12:2026-10", "due:overdue:c1:2026-10:2026-11-20",
+      "due:soon:c1:2026-11:2026-12-28", ...late.map((r) => `due:overdue:c2:${r.billing_cycle}:${r.due_date}`)];
+    const past = ["util:high:c1:2026-11", "util:over:c1:2026-10", "carry:c1:2026-11:2026-10", "due:soon:c1:2026-10:2026-11-20",
+      "due:overdue:c1:2026-10:2026-11-18", "due:overdue:gone:2026-10:2026-11-20"];
+    const alerts = [...active, ...past].map((key) => ({ key, live: true, ...(key.startsWith("util:") ? { against: String(LIMIT) } : {}) }));
+    store.data.set(sentKey(overviewScope("u1")), JSON.stringify({ run: "", alerts }));
+    const kept = (status: string) => {
+      check(snap([...BUSY, ...late], { cards: [card(), card({ card_id: "c2", display_name: "Card B" })], ...ran(1, status) }));
+      return records(store).map((a) => a.key);
+    };
+    expect(kept("DQ_FAILED")).toEqual([...active, ...past]); // figures that may be wrong make nothing history
+    expect(kept("SUCCESS")).toEqual(active);
+    expect(fake.shown).toEqual([]);
+  });
+
+  it("over years of use it stays within the limit, sends nothing twice, and still holds the cap", () => {
+    const { fake, store, env } = setup([...KINDS]);
+    const cards = ["a", "b", "c"].map((card_id) => card({ card_id, display_name: card_id }));
+    let run = 0;
+    const visit = (rows: CycleSummary[], today: string) =>
+      checkOverviewAlerts("u1", { cards, rows, today, ...latestRun("SUCCESS", String(++run).padStart(6, "0")) }, env);
+    const rows: CycleSummary[] = [];
+    for (let i = 1; i <= 60; i++) {
+      // last month's statement is reminded about, goes overdue, carries and is paid; this month's cycle runs high
+      const at = (cycle: string, due: string, left: number, o: Partial<CycleSummary> = {}) =>
+        cards.map(({ card_id }) => statement(cycle, due, left, { card_id, as_of_date: `${month(i)}-28`, ...o }));
+      const open = at(month(i), `${month(i + 1)}-20`, 0, { cycle_status: "OPEN", available_credit_paise: 500_000 });
+      const owed = at(month(i - 1), `${month(i)}-20`, 50_000), before = [...rows];
+      visit([...before, ...owed, ...open], `${month(i)}-15`);
+      visit([...before, ...owed, ...open], `${month(i)}-25`);
+      rows.push(...owed.map(paid));
+      visit([...rows, ...open], `${month(i)}-26`);
+      expect(records(store).length).toBeLessThanOrEqual(MAX_SENT);
+    }
+    expect(fake.shown).toHaveLength(60 * cards.length * 4); // high use, due, overdue and carried
+    expect(new Set(fake.shown.map((n) => n.tag)).size).toBe(fake.shown.length);
+    fake.shown.length = 0;
+    const last = rows.at(-1)!; // paid, and owed again and again: each time overdue and carried
+    for (const day of [27, 28, 29, 30]) {
+      visit([...rows.slice(0, -1), { ...last, outstanding_paise: 50_000 }], `${month(60)}-${day}`);
+      visit(rows, `${month(60)}-${day}`);
+    }
+    expect(fake.shown).toHaveLength(2 * MAX_AGAIN);
   });
 });
 
@@ -380,12 +585,13 @@ describe("dropped with the profile", () => {
     for (const id of ["gone", "stays"]) {
       for (const kind of KINDS) store.data.set(overviewNotifyKey(id, kind), "on");
       store.data.set(sentKey(overviewScope(id)), "[]");
+      store.data.set(v1SentKey(overviewScope(id)), "[]");
       writeOptIn(id, true, store);
     }
     forgetOverviewAlerts("gone", store);
     forgetBudgetAlerts("gone", store);
     expect([...store.data.keys()].filter((k) => k.includes("gone"))).toEqual([]);
-    expect([...store.data.keys()].filter((k) => k.includes("stays"))).toHaveLength(5);
+    expect([...store.data.keys()].filter((k) => k.includes("stays"))).toHaveLength(6);
     vi.stubGlobal("localStorage", store);
     users.remove("stays");
     expect([...store.data.keys()].filter((k) => /Notify|notified/.test(k))).toEqual([]);
