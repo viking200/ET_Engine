@@ -111,6 +111,50 @@ export function cycleFacts(r: CycleSummary, isCurrent: boolean): Fact[] {
   return facts;
 }
 
+/** Which generated statements (newest first) are listed at once: the `recent` newest and every one not fully paid, however
+ *  old. Only paid ones older than that are `olderPaid`. Both keep their order. */
+export function splitStatements(statements: CycleSummary[], recent: number): { listed: CycleSummary[]; olderPaid: CycleSummary[] } {
+  const isOlderPaid = (r: CycleSummary, i: number) => i >= recent && r.payment_status === "PAID";
+  return { listed: statements.filter((r, i) => !isOlderPaid(r, i)), olderPaid: statements.filter(isOlderPaid) };
+}
+
+/** The figure a row leads with: the first of these it has. */
+const LEAD = ["Left to pay", "Spent so far", "Closing", "Billed"];
+const DATES = ["Statement date", "Due date"];
+
+export interface RowFacts { lead: Fact; dates: Fact[]; rest: Fact[] }
+
+/** `cycleFacts` in reading order: the figure that matters, its dates, then what is behind it. Billed or Closing is left
+ *  out where it only repeats the leading figure (Statement details has every column). */
+export function rowFacts(facts: Fact[]): RowFacts {
+  const label = LEAD.find((l) => facts.some((f) => f.label === l));
+  const lead = facts.find((f) => f.label === label)!; // every row has Spent so far or Billed
+  return {
+    lead,
+    dates: facts.filter((f) => DATES.includes(f.label)),
+    rest: facts.filter((f) => f !== lead && !DATES.includes(f.label)
+      && !(f.value === lead.value && (f.label === "Billed" || f.label === "Closing"))),
+  };
+}
+
+/** Its due date has gone by, as of the build. */
+export const pastDue = (r: CycleSummary): boolean => !!r.due_date && r.due_date < r.as_of_date;
+
+/** The colour family of a row or figure (`.tone-*` in style.css); "" is neutral. Never the only sign: the words say it too. */
+export type Tone = "late" | "due" | "clear" | "reward" | "now" | "";
+
+export function cycleTone(r: CycleSummary): Tone {
+  if (r.cycle_status === "OPEN") return "now";
+  if (r.payment_status === "PAID") return "clear";
+  return pastDue(r) ? "late" : "due";
+}
+
+export function amountDueTone(g: CardCycles): Tone {
+  if (g.amountDuePaise < 0) return "clear";
+  if (g.amountDuePaise > 0) return g.oldestUnpaid && pastDue(g.oldestUnpaid) ? "late" : "due";
+  return g.statements.length && !g.oldestUnpaid ? "clear" : "";
+}
+
 /** What "Mark cleared" on `cycle` settles: everything outstanding up to and including it (the API pays oldest first). */
 export function payOffAmount(rows: CycleSummary[], cycle: CycleSummary): number {
   return rows.filter((r) => r.card_id === cycle.card_id && r.cycle_status !== "OPEN" && r.billing_cycle <= cycle.billing_cycle)

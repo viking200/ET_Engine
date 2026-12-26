@@ -35,7 +35,8 @@ export function extraSwitches<N>(h: MakeEl<N>, s: OverviewNotifyState, toggle: T
 /** Where the cards stand, and why that shows here when the browser would not. Null while everything is off. */
 export function overviewNote<N>(h: MakeEl<N>, s: OverviewNotifyState): N | null {
   if (!Object.values(s.on).some(Boolean)) return null;
-  return h("div", { class: "note" },
+  const tone = s.pause || s.fallback ? "due" : s.lines.some((line) => line.alert) ? "late" : "now";
+  return h("div", { class: `note alert-note tone-${tone}` },
     s.pause ? h("p", null, NOTIFY_PAUSED[s.pause]) : null,
     s.fallback ? h("p", null, NOTIFY_FALLBACK[s.fallback]) : null,
     s.lines.map((line) => h("p", { class: line.alert ? "budget-over" : "" }, line.text)),

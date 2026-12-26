@@ -26,6 +26,23 @@ before their commit; all of that work is on `main`.
   that alert may go out again.
 - **Commit title:** `01dbf6b` (V3-6) keeps its original remote subject, `<commit-message>`. Deferred to PR/merge cleanup.
 
+## Overview rebuild: layers, tones, motion (2026-12-26, uncommitted)
+**1386/1386 vitest** (1364 + 22 in `overviewView.test.ts`, no existing test changed), typecheck and web build green. pytest not
+run: no Python, SQL, contract or API change. Checked in headless Edge, old build against new.
+- **Layers** (`pages/overview.ts`): one hero panel per card (Amount due, Available credit, Cashback; Current Cycle and EMI
+  principal in a quiet line), the alert bar, one Statements panel per card, EMI instalments in a panel of its own.
+- **Rows** lead with one figure (`rowFacts` in `cycleView.ts`): left to pay, else spent so far, closing, billed. Billed and
+  Closing are left out where they only repeat it. Past the due date a row says "Overdue since".
+- **Older statements** (`splitStatements`): past the newest three only paid ones go behind "Show N older paid statements"; one
+  with anything left to pay is always listed.
+- **Tones** (`cycleTone`, `amountDueTone`; tokens on `:root`): late coral, due amber, clear teal, reward violet. Every rule is
+  under `.overview`; the other pages render as before. A test holds the contrast (4.5:1 words, 3:1 rails) in both themes.
+- **Motion:** `--motion-fast/base/slow` (150/180/220 ms ease-out). Disclosures animate `::details-content`; a browser without
+  it opens them at once. The alert callout opens, closes and resizes through `slide.ts`. `*` in the reduced-motion rule does
+  not reach `::details-content`, so it has a line of its own there.
+- **Theme switch:** where the browser has View Transitions the app-wide circle still plays; elsewhere tiles, panels and the
+  two backdrop washes cross-fade.
+
 ## After V3: names in mappings and reward rules (2026-12-26, committed `defc179`)
 **756/756 pytest** (694 + 62, no existing test changed), **1364/1364 vitest** (no web file changed). No SQL, `row_hash`,
 contract or API schema change.

@@ -1,17 +1,23 @@
 import { done } from "../actionToast";
 import { ApiError, api } from "../api";
-import { balanceView, canMarkCleared, CREDIT_NOTE, cycleFacts, cycleLabel, cycleStatusLabel, groupCycles, payOffAmount, shortDate } from "../cycleView";
+import {
+  amountDueTone, balanceView, canMarkCleared, type CardCycles, CREDIT_NOTE, cycleFacts, cycleLabel, cycleStatusLabel, cycleTone, type Fact,
+  groupCycles, pastDue, payOffAmount, rowFacts, shortDate, splitStatements, type Tone,
+} from "../cycleView";
 import { formatPaise } from "../money";
 import { firstState } from "../notify";
 import { MORE_ALERTS } from "../overviewAlertText";
 import { checkOverviewAlerts, type OverviewNotifyState, peekOverviewAlerts, setOverviewNotify, type Snapshot } from "../overviewAlerts";
 import { dueSwitch, extraSwitches, notSavedNote, overviewNote } from "../overviewNotifyView";
+import { createSlide } from "../slide";
 import type { Ctx } from "../state";
 import type { Card, CycleSummary, EmiRow } from "../types";
 import { badge, busy, confirmDialog, disclosure, empty, h, table, toast, toastError, toastRun, todayIso } from "../ui";
 
+/** The newest statements are listed whatever their status; older ones only while something is left to pay. */
 const STATEMENTS_SHOWN = 3;
 
+/** In layers: where each card stands, the alerts, the statements behind it, then the EMI instalments. */
 export async function renderOverview(ctx: Ctx): Promise<HTMLElement> {
   const uid = ctx.user.user_id;
   const [cards, summary, emi] = await Promise.all([api.listCards(uid), api.cycleSummary(uid), api.emiSchedules(uid)]);
@@ -28,34 +34,54 @@ export async function renderOverview(ctx: Ctx): Promise<HTMLElement> {
       h("button", { class: "btn primary", onclick: () => ctx.go("transactions") }, "Add transactions"))), notify);
     return root;
   }
-  root.append(notify);
 
   const byCard = new Map<string, CycleSummary[]>();
   for (const r of summary.data) (byCard.get(r.card_id) ?? byCard.set(r.card_id, []).get(r.card_id)!).push(r);
-  for (const [cardId, rows] of byCard) root.append(cardPanel(ctx, cards.find((c) => c.card_id === cardId), cardId, rows));
+  const heroes: HTMLElement[] = [], statements: HTMLElement[] = [];
+  for (const [cardId, rows] of byCard) {
+    const card = cards.find((c) => c.card_id === cardId), name = card?.display_name ?? cardId, cycles = groupCycles(rows);
+    heroes.push(heroPanel(card, name, cycles));
+    statements.push(statementsPanel(ctx, card, byCard.size > 1 ? name : null, cycles, rows));
+  }
 
   const nameOf = (id: string) => cards.find((c) => c.card_id === id)?.display_name ?? "Card";
-  root.append(emiSection(emi.data, nameOf));
+  root.append(...heroes, notify, ...statements, emiSection(emi.data, nameOf));
   return root;
+}
+
+// --- alerts ----------------------------------------------------------------------------------------------------------
+/** Puts the switches up, or brings the ones already there up to date: the one being used keeps the focus and its motion. */
+function showSwitches(host: HTMLElement, rows: HTMLElement[]): void {
+  if (host.children.length !== rows.length) { host.replaceChildren(...rows); return; }
+  rows.forEach((row, i) => {
+    const shown = host.children[i]!, words = shown.querySelectorAll("span");
+    shown.querySelector("input")!.checked = row.querySelector("input")!.checked;
+    row.querySelectorAll("span").forEach((s, n) => { words[n]!.textContent = s.textContent; });
+  });
+}
+
+/** Room under the switches that opens, closes and resizes smoothly (slide.ts). */
+function slideRoom(attrs: Record<string, unknown> | null = null) {
+  const inner = h("div", attrs), el = h("div", { class: "slide" }, inner);
+  return { el, ...createSlide<Node>(el, inner) };
 }
 
 /** "Notify me" (overviewAlerts.ts). Permission is asked for only when a switch is clicked. */
 async function notifySection(uid: string, snapshot: Snapshot): Promise<HTMLElement> {
   const main = h("div", null), extras = h("div", null);
   const more = disclosure(MORE_ALERTS, extras) as HTMLDetailsElement;
-  const problem = h("div", null), status = h("div", { role: "status" });
-  const section = h("section", { class: "panel compact", "aria-label": "Payment notifications" }, main, more, problem, status);
+  const problem = slideRoom(), status = slideRoom({ role: "status" });
+  const section = h("section", { class: "panel compact alert-bar", "aria-label": "Payment notifications" },
+    h("div", { class: "alert-switches" }, main, more), problem.el, status.el);
   let showing = "";
   const draw = (state: OverviewNotifyState): void => {
     const now = JSON.stringify(state);
     if (now === showing) return; // the same words are not read out again
     showing = now;
-    const focused = section.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.kind : undefined;
-    main.replaceChildren(dueSwitch<HTMLElement>(h, state, toggle));
-    extras.replaceChildren(...extraSwitches<HTMLElement>(h, state, toggle));
+    showSwitches(main, [dueSwitch<HTMLElement>(h, state, toggle)]);
+    showSwitches(extras, extraSwitches<HTMLElement>(h, state, toggle));
     const note = overviewNote<HTMLElement>(h, state);
     status.replaceChildren(...(note ? [note] : []));
-    if (focused) section.querySelector<HTMLElement>(`input[data-kind="${focused}"]`)?.focus({ preventScroll: true });
   };
   const sync = async (): Promise<void> => draw(await checkOverviewAlerts(uid, snapshot));
   const toggle: Parameters<typeof dueSwitch>[2] = (kind, wanted) => {
@@ -70,70 +96,83 @@ async function notifySection(uid: string, snapshot: Snapshot): Promise<HTMLEleme
   return section;
 }
 
-function cardPanel(ctx: Ctx, card: Card | undefined, cardId: string, rows: CycleSummary[]): HTMLElement {
-  const g = groupCycles(rows);
-  const started = [...(g.current ? [g.current] : []), ...g.statements]; // newest first
-  const latest = started[0];
+// --- where a card stands ---------------------------------------------------------------------------------------------
+/** The cycle in progress, then the generated statements, newest first. */
+const startedCycles = (g: CardCycles): CycleSummary[] => [...(g.current ? [g.current] : []), ...g.statements];
+
+/** The three figures a card is opened for, then the quieter ones. */
+function heroPanel(card: Card | undefined, name: string, g: CardCycles): HTMLElement {
+  const started = startedCycles(g);
   const points = card?.reward_unit === "POINTS";
   const netReward = started.reduce((a, r) => a + (points ? r.net_reward_units : r.net_rewards_paise), 0);
-  const emiLeft = latest?.emi_outstanding_principal_paise ?? 0;
+  const emiLeft = started[0]?.emi_outstanding_principal_paise ?? 0;
+  const quiet = [
+    g.current ? kpi("Current Cycle", formatPaise(g.current.billed_paise)) : null,
+    emiLeft > 0 ? kpi("EMI principal left", formatPaise(emiLeft)) : null,
+  ].filter((el) => el !== null);
 
-  const list = h("ul", { class: "cycles" });
-  if (g.current) list.append(cycleItem(ctx, g.current, rows, true));
-  g.statements.forEach((r, i) => {
-    const li = cycleItem(ctx, r, rows, false);
-    if (i >= STATEMENTS_SHOWN) li.hidden = true;
-    list.append(li);
-  });
-  const older = g.statements.length - STATEMENTS_SHOWN;
-  const more = older > 0
-    ? h("button", { type: "button", class: "btn ghost sm show-more", onclick: (e: Event) => {
-      list.querySelectorAll<HTMLElement>("li[hidden]").forEach((li) => { li.hidden = false; });
-      (e.currentTarget as HTMLElement).remove();
-    } }, `Show ${older} older statement${older === 1 ? "" : "s"}`)
-    : null;
-
-  return h("section", { class: "panel card-panel" },
+  return h("section", { class: "panel hero" },
     h("div", { class: "card-head" },
-      h("h2", null, card?.display_name ?? cardId),
+      h("h2", null, name),
       card && !card.is_active ? badge("Inactive", "open") : null),
     h("div", { class: "kpi-grid" },
       kpi("Amount due", formatPaise(g.amountDuePaise),
         g.amountDuePaise < 0 ? null
           : !g.oldestUnpaid ? (g.statements.length ? "All statements paid" : "No statement yet")
-            : g.oldestUnpaid.due_date < g.oldestUnpaid.as_of_date ? `Overdue since ${shortDate(g.oldestUnpaid.due_date)}`
+            : pastDue(g.oldestUnpaid) ? `Overdue since ${shortDate(g.oldestUnpaid.due_date)}`
               : `Due date ${shortDate(g.oldestUnpaid.due_date)}`,
-        g.amountDuePaise > 0 ? "due" : g.amountDuePaise < 0 ? "credit" : "",
+        amountDueTone(g),
         g.amountDuePaise < 0 ? CREDIT_NOTE : null),
-      g.current ? kpi("Current Cycle", formatPaise(g.current.billed_paise)) : null,
       g.creditLimitPaise !== null && g.availableCreditPaise !== null
-        ? kpi("Available credit", formatPaise(g.availableCreditPaise), `of ${formatPaise(g.creditLimitPaise)} limit`, g.availableCreditPaise < 0 ? "due" : "")
+        ? kpi("Available credit", formatPaise(g.availableCreditPaise), `of ${formatPaise(g.creditLimitPaise)} limit`, g.availableCreditPaise < 0 ? "late" : "clear")
         : null,
-      emiLeft > 0 ? kpi("EMI principal left", formatPaise(emiLeft)) : null,
-      kpi(points ? "Reward points" : "Cashback (net)", points ? String(netReward) : formatPaise(netReward))),
-    list,
-    more,
-    g.upcoming.length ? h("p", { class: "muted" },
-      `Not started yet: ${g.upcoming.map((r) => `${cycleLabel(r.billing_cycle)} (from ${shortDate(r.cycle_start_date)})`).join(", ")}.`) : null,
-    started.length ? breakdown(started, points) : null);
+      kpi(points ? "Reward points" : "Cashback (net)", points ? String(netReward) : formatPaise(netReward), null, "reward")),
+    quiet.length ? h("div", { class: "kpi-quiet" }, quiet) : null);
 }
 
+function kpi(label: string, value: string, sub?: string | null, tone: Tone = "", note?: string | null): HTMLElement {
+  return h("div", { class: `kpi${tone ? ` tone-${tone}` : ""}` }, h("div", { class: "kpi-label" }, label), h("div", { class: "kpi-value" }, value),
+    sub ? h("div", { class: "kpi-sub" }, sub) : null, note ? h("div", { class: "credit-note" }, note) : null);
+}
+
+// --- the statements behind it ----------------------------------------------------------------------------------------
+/** `name` says whose statements these are, when there is more than one card. */
+function statementsPanel(ctx: Ctx, card: Card | undefined, name: string | null, g: CardCycles, rows: CycleSummary[]): HTMLElement {
+  const started = startedCycles(g), { listed, olderPaid } = splitStatements(g.statements, STATEMENTS_SHOWN);
+  const list = (cycles: CycleSummary[]) => h("ul", { class: "cycles" }, cycles.map((r) => cycleItem(ctx, r, rows, r === g.current)));
+  return h("section", { class: "panel statements" },
+    h("div", { class: "card-head" }, h("h2", null, "Statements"), name ? h("span", { class: "muted" }, name) : null),
+    started.length ? list([...(g.current ? [g.current] : []), ...listed]) : null,
+    olderPaid.length ? h("details", { class: "disclosure show-all" },
+      h("summary", null,
+        h("span", { class: "when-closed" }, `Show ${olderPaid.length} older paid statement${olderPaid.length === 1 ? "" : "s"}`),
+        h("span", { class: "when-open" }, "Hide older paid statements")),
+      h("div", { class: "disclosure-body" }, list(olderPaid))) : null,
+    g.upcoming.length ? h("p", { class: "muted" },
+      `Not started yet: ${g.upcoming.map((r) => `${cycleLabel(r.billing_cycle)} (from ${shortDate(r.cycle_start_date)})`).join(", ")}.`) : null,
+    started.length ? breakdown(started, card?.reward_unit === "POINTS") : null);
+}
+
+/** One cycle: when it was, where it stands, the figure that matters, what is behind that and, apart from it all, the action. */
 function cycleItem(ctx: Ctx, r: CycleSummary, all: CycleSummary[], isCurrent: boolean): HTMLLIElement {
-  const st = cycleStatusLabel(r);
-  return h("li", { class: `cycle${isCurrent ? " current" : ""}` },
-    h("div", { class: "cycle-head" },
-      h("div", { class: "cycle-title" },
-        h("strong", null, cycleLabel(r.billing_cycle)),
-        isCurrent ? h("span", { class: "tag" }, "Current cycle") : null,
-        h("div", { class: "muted" }, `${shortDate(r.cycle_start_date, false)} – ${shortDate(r.cycle_end_date)}`)),
-      badge(st.text, st.kind)),
-    h("dl", { class: "facts cycle-facts" }, cycleFacts(r, isCurrent).map((f) => fact(f.label, f.value, f.cls))),
+  const st = cycleStatusLabel(r), tone = cycleTone(r), { lead, dates, rest } = rowFacts(cycleFacts(r, isCurrent));
+  const dateText = (f: Fact) => (tone === "late" && f.label === "Due date" ? `Overdue since ${f.value}` : `${f.label} ${f.value}`);
+  return h("li", { class: `cycle tone-${tone}` },
+    h("div", { class: "cycle-when" },
+      h("strong", null, cycleLabel(r.billing_cycle)),
+      isCurrent ? h("span", { class: "tag" }, "Current cycle") : null,
+      h("div", { class: "muted" }, `${shortDate(r.cycle_start_date, false)} – ${shortDate(r.cycle_end_date)}`)),
+    h("div", { class: "cycle-state" }, badge(st.text, st.kind), dates.length ? h("div", { class: "cycle-dates" }, dates.map((f) => h("span", null, dateText(f)))) : null),
+    h("dl", { class: "cycle-lead" }, fact(lead)),
+    rest.length ? h("dl", { class: "cycle-more" }, rest.map(fact)) : null,
     !isCurrent && canMarkCleared(r) ? clearButton(ctx, r, all) : null);
 }
 
+const fact = (f: Fact): HTMLElement => h("div", { class: `fact${f.cls ? ` ${f.cls}` : ""}` }, h("dt", null, f.label), h("dd", null, f.value));
+
 function clearButton(ctx: Ctx, r: CycleSummary, all: CycleSummary[]): HTMLElement {
   const label = cycleLabel(r.billing_cycle);
-  return h("div", { class: "cycle-actions" }, h("button", { type: "button", class: "btn sm", onclick: (e: Event) => {
+  return h("div", { class: "cycle-act" }, h("button", { type: "button", class: "btn sm", "aria-label": `Mark cleared: ${label}`, onclick: (e: Event) => {
     void busy(e.currentTarget as HTMLButtonElement, async () => {
       const amount = payOffAmount(all, r);
       const earlier = amount > r.outstanding_paise ? " Older unpaid statements are settled first." : "";
@@ -174,7 +213,7 @@ function balanceCell(paise: number): HTMLElement {
 
 function emiSection(rows: EmiRow[], nameOf: (cardId: string) => string): HTMLElement {
   const upcoming = rows.filter((r) => !r.is_posted).length;
-  return disclosure(`EMI instalments (${rows.length - upcoming} billed, ${upcoming} upcoming)`, rows.length
+  return h("section", { class: "panel compact" }, disclosure(`EMI instalments (${rows.length - upcoming} billed, ${upcoming} upcoming)`, rows.length
     ? table<EmiRow>([
       { head: "Card", cell: (r) => nameOf(r.card_id) },
       { head: "Instalment", cell: (r) => `${r.installment_no} of ${r.tenure_months}` },
@@ -183,14 +222,5 @@ function emiSection(rows: EmiRow[], nameOf: (cardId: string) => string): HTMLEle
       { head: "Principal left", cls: "num", cell: (r) => formatPaise(r.remaining_principal_paise) },
       { head: "Status", cell: (r) => (r.is_posted ? badge("Billed", "ok") : badge(`Bills ${shortDate(r.posts_on)}`, "open")) },
     ], rows)
-    : h("p", { class: "muted" }, "No EMI conversions yet."));
-}
-
-function kpi(label: string, value: string, sub?: string | null, kind = "", note?: string | null): HTMLElement {
-  return h("div", { class: `kpi${kind ? ` ${kind}` : ""}` }, h("div", { class: "kpi-label" }, label), h("div", { class: "kpi-value" }, value),
-    sub ? h("div", { class: "muted" }, sub) : null, note ? h("div", { class: "credit-note" }, note) : null);
-}
-
-function fact(label: string, value: string, cls = ""): HTMLElement {
-  return h("div", { class: `fact${cls ? ` ${cls}` : ""}` }, h("dt", null, label), h("dd", null, value));
+    : h("p", { class: "muted" }, "No EMI conversions yet.")));
 }
