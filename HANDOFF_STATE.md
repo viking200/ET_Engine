@@ -26,6 +26,26 @@ before their commit; all of that work is on `main`.
   that alert may go out again.
 - **Commit title:** `01dbf6b` (V3-6) keeps its original remote subject, `<commit-message>`. Deferred to PR/merge cleanup.
 
+## Rewards: strip, cap meters, ledger (2026-12-26, uncommitted)
+Rebuilt, revamped and polished the same day; this describes how it is now. **1494/1494 vitest** (1462 + 32), typecheck and web build
+green. pytest not run: no Python, SQL, contract or API change. Checked in headless Edge against the build before it.
+- **Cap meter** (`capMeter` in `rewardsView.ts`): three zones that part at 75% and 90%. In words: Near cap, Almost used up, Cap
+  reached (only when nothing is left). The bar is solid boxes on purpose: drawn with gradients, 17 of them stalled the page.
+- **Periods** (`splitPeriods`): the newest window of each cap (card + cap group + window type) is shown, the others are behind "Show
+  older periods". Window keys of every type sort by time as text, so no type is special-cased. No window is merged or dropped.
+- **Strip:** the violet figure is marked "All time", with whose rewards and since which month. It is the whole ledger, not the
+  filters below it. Earned, zero, reversed and unsettled are counted by what an entry gave, so they match the lists and tags.
+- **Ledger:** newest first, 25 at a time. A dot and a word for accrual or reversal; tags only for capped, partly capped and
+  unsettled. Entries that gave nothing are in a closed fold (`splitEntries`), paged on their own. "Clawback" reads "Reversal" on
+  this page; the API value is unchanged.
+- **Left for a detail view:** the rate and eligible spend of an entry are no longer on the page (the API still sends them).
+- **Light mode** has values of its own here (`:root:not([data-theme="dark"]) .rewards-page`): canvas, hairlines, small print,
+  shadows, tints, and dark marks on the meter. Dark mode uses those of `:root`.
+- **Filters:** a chip per set dropdown takes it back; "Clear all" from two on.
+- **Open, for the backend session:** fixes to how several cards are queried and added up. Nothing was changed for it here.
+- **Reads:** ledger and caps are read past the server's 1,000 rows per answer (a rolling 90-day cap has a window per purchase day).
+- **Shared look:** dropdown and pill rules moved from `.txn-page` to `.layered`. Transactions renders as before.
+
 ## Transactions: merchant casing, removal toasts (2026-12-26)
 **1462/1462 vitest** (1458 + 4), web build green. pytest not run: no Python, SQL, contract or API change.
 - **Merchant list** (`combo.ts`): options read as they are then entered; names all in capitals are shown in normal casing
@@ -40,10 +60,10 @@ before their commit; all of that work is on `main`.
 - **Delete question:** coral whatever is deleted; Delete filled, Cancel outlined and focused first.
 - **Toast:** teal, amber, coral or blue rail and title. It is one component, so every page shows it so.
 
-## Transactions polish: dropdowns, calendar, details, delete (2026-12-26, uncommitted)
+## Transactions polish: dropdowns, calendar, details, delete (2026-12-26, committed `86da210`)
 **1455/1455 vitest** (1432 + 23), typecheck and web build green. pytest not run: no Python, SQL, contract or API change. Checked in
 headless Edge, old build against new.
-- **Dropdowns** are still real `<select>` elements, drawn by CSS (`appearance: base-select`, all under `.txn-page`). A browser
+- **Dropdowns** are still real `<select>` elements, drawn by CSS (`appearance: base-select`, under `.layered` since the Rewards rebuild). A browser
   without it shows its own list. Drawn so, an arrow key on a closed one would open it; `selectKeys.ts` keeps it stepping.
 - **Calendar** (`datePicker.ts`, arithmetic in `calendar.ts`): the boxes stay `<input type="date">`, so display, typing and ISO
   value are the browser's. Only its popup is replaced, and only where it can be switched off (Chromium, Safari).
@@ -52,7 +72,7 @@ headless Edge, old build against new.
 - **Limit:** a value picked in the calendar, or stepped with an arrow key, reaches the page as a scripted event. The CardLedger
   mark's "unsaved edits" question (`createDirtyTracker`) counts only trusted ones, so such a pick alone does not raise it.
 
-## Transactions rebuild: tones, input warnings, motion (2026-12-26, uncommitted)
+## Transactions rebuild: tones, input warnings, motion (2026-12-26, committed `86da210`)
 **1432/1432 vitest** (1386 + 46), typecheck and web build green. pytest not run: no Python, SQL, contract or API change. Checked
 in headless Edge, old build against new.
 - **Layout** (`pages/transactions.ts`): Add a transaction (blue band) and Record a card payment (teal band), side by side from

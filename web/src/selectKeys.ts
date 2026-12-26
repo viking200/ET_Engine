@@ -1,4 +1,4 @@
-// The Transactions dropdowns are real <select> elements whose list style.css draws (`appearance: base-select`, where the
+// The dropdowns of Transactions and Rewards are real <select> elements whose list style.css draws (`appearance: base-select`, where the
 // browser has it; the browser's own list elsewhere). Drawn so, an arrow key on a closed one opens the list. Before, it
 // stepped to the next choice, which is how one goes through the sort orders without opening anything: this keeps that.
 

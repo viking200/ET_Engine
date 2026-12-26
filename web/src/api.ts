@@ -217,7 +217,7 @@ export const api = {
   cycleSummary: (id: string) => request<Envelope<CycleSummary>>("GET", `${u(id)}/gold/cycle-summary${q({ limit: 1000 })}`),
   rewardLedger: (id: string, f: { card_id?: string; entry_type?: string; cap_status?: string; offset?: number } = {}) =>
     request<Envelope<LedgerRow>>("GET", `${u(id)}/gold/reward-ledger${q({ ...f, limit: 1000 })}`),
-  capUsage: (id: string) => request<Envelope<CapUsage>>("GET", `${u(id)}/gold/cap-usage${q({ limit: 1000 })}`),
+  capUsage: (id: string, offset = 0) => request<Envelope<CapUsage>>("GET", `${u(id)}/gold/cap-usage${q({ limit: 1000, offset })}`),
   emiSchedules: (id: string, f: { txn_id?: string } = {}) =>
     request<Envelope<EmiRow>>("GET", `${u(id)}/silver/emi-schedules${q({ ...f, limit: 1000 })}`),
   cycleStatus: (id: string) => request<Envelope<CycleStatusRow>>("GET", `${u(id)}/silver/cycle-status${q({ limit: 1000 })}`),

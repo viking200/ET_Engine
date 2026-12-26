@@ -87,14 +87,14 @@ describe("wiring and styling", () => {
   });
 
   it("the dropdowns are the same selects as before, drawn by CSS", () => {
-    expect(css).toContain("@supports (appearance: base-select) {\n  .txn-page select, .txn-page select::picker(select) { appearance: base-select; }");
+    expect(css).toContain("@supports (appearance: base-select) {\n  .layered select, .layered select::picker(select) { appearance: base-select; }");
     expect(pageSrc).toContain("keepArrowStep(root);");
   });
 
   it("both open in 150ms from the shared token, and at once with reduced motion", () => {
     expect(rule(".txn-page .cal")).toContain("transition: opacity var(--motion-fast)");
     expect(css).toMatch(/select::picker\(select\) \{ min-width[^}]*transition: opacity var\(--motion-fast\)/);
-    expect(media("(prefers-reduced-motion: reduce)")).toContain(".txn-page select::picker(select) { transition: none !important; }");
+    expect(media("(prefers-reduced-motion: reduce)")).toContain(".layered select::picker(select) { transition: none !important; }");
   });
 
   it.each([["light", rule(":root")], ["dark", rule(':root[data-theme="dark"]')]])("%s: chosen, today, muted and Delete all reach 4.5:1", (_, block) => {

@@ -239,7 +239,6 @@ th, td { text-align: left; padding: .5rem .6rem; border-bottom: 1px solid var(--
 .badge.open { background: var(--off-bg); color: var(--off); }
 
 .kpis { display: flex; gap: 1.25rem; flex-wrap: wrap; } .kpi-label { color: var(--muted); font-size: .8em; } .kpi-value { font-size: 1.25rem; font-weight: 700; font-variant-numeric: tabular-nums; }
-.bar { width: 120px; height: 8px; background: var(--off-bg); border-radius: 4px; overflow: hidden; } .bar .fill { height: 100%; background: var(--accent); transform-origin: left; transform: scaleX(calc(var(--pct, 0) / 100)); } .bar .fill.full { background: var(--err); }
 .disclosure { margin: .75rem 0 0; } .disclosure > summary { cursor: pointer; color: var(--accent); font-weight: 600; } .disclosure-body { padding-top: .5rem; }
 .dl { display: grid; grid-template-columns: max-content 1fr; gap: .15rem .75rem; margin: 0; font-size: .9em; } .dl dt { color: var(--muted); } .dl dd { margin: 0; overflow-wrap: anywhere; }
 .empty { text-align: center; padding: 1.5rem 1rem; color: var(--muted); }
@@ -301,8 +300,8 @@ dialog.dlg.wide { width: min(760px, calc(100vw - 1.5rem)); max-height: 92vh; } d
 .txn-page .band { border-color: var(--tone-line); box-shadow: inset 3px 0 0 var(--tone), var(--lift); }
 .txn-page .band-head { margin: -1rem -1rem .9rem; padding: .7rem 1rem .75rem 1.15rem; border-bottom: 1px solid var(--tone-line); border-radius: calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0 0; background: var(--tone-bg); box-shadow: inset 3px 0 0 var(--tone); }
 .txn-page .band-head h2 { margin: 0; } .txn-page .band-head p { margin: .1rem 0 0; color: var(--tone-text); font-size: .88em; }
-.txn-page .tone-badge { display: inline-flex; align-items: center; gap: .4rem; padding: .1rem .6rem; border: 1px solid var(--tone-line); background: var(--tone-bg); color: var(--tone-text); }
-.txn-page .tone-badge::before { content: ""; width: .42rem; height: .42rem; border-radius: 50%; background: var(--tone); }
+:is(.layered, .txn-page) .tone-badge { display: inline-flex; align-items: center; gap: .4rem; padding: .1rem .6rem; border: 1px solid var(--tone-line); background: var(--tone-bg); color: var(--tone-text); }
+:is(.layered, .txn-page) .tone-badge::before { content: ""; width: .42rem; height: .42rem; border-radius: 50%; background: var(--tone); }
 .txn-page .band-head .tone-badge { background: var(--panel); }
 .txn-page .tone-clear .btn.primary { background: var(--clear-cta); border-color: var(--clear-cta); color: var(--clear-cta-text); }
 .txn-page .band :is(input, select):focus-visible { outline-color: var(--tone); border-color: var(--tone); }
@@ -398,25 +397,25 @@ dialog.slip.open::backdrop { opacity: 1; }
 .focus-cue .date-box:focus-within input { box-shadow: inset 0 -2px 0 var(--cue), 0 0 0 4px color-mix(in srgb, var(--cue) 14%, transparent); }
 /* FOCUS CUE, end */
 
-/* Dropdowns: the page's selects are real ones; where the browser lets a page draw their list, it is drawn like the other
+/* Dropdowns: the selects of the layered pages are real ones; where the browser lets a page draw their list, it is drawn like the other
    menus here. Elsewhere the closed box looks the same and the list is the browser's. */
 @supports (appearance: base-select) {
-  .txn-page select, .txn-page select::picker(select) { appearance: base-select; }
-  .txn-page select { display: flex; align-items: center; justify-content: space-between; gap: .5rem; cursor: pointer; }
-  .txn-page select:disabled { cursor: not-allowed; }
-  .txn-page select::picker-icon { content: ""; flex: none; width: .42rem; height: .42rem; margin: -.2rem .15rem 0 0; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform var(--motion-fast); }
-  .txn-page select:open::picker-icon { transform: translateY(.2rem) rotate(-135deg); }
-  .txn-page select::picker(select) { min-width: anchor-size(self-inline); max-width: calc(100vw - 1rem); max-height: min(20rem, 60vh); margin-block: 4px; padding: .3rem; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius);
+  .layered select, .layered select::picker(select) { appearance: base-select; }
+  .layered select { display: flex; align-items: center; justify-content: space-between; gap: .5rem; cursor: pointer; }
+  .layered select:disabled { cursor: not-allowed; }
+  .layered select::picker-icon { content: ""; flex: none; width: .42rem; height: .42rem; margin: -.2rem .15rem 0 0; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform var(--motion-fast); }
+  .layered select:open::picker-icon { transform: translateY(.2rem) rotate(-135deg); }
+  .layered select::picker(select) { min-width: anchor-size(self-inline); max-width: calc(100vw - 1rem); max-height: min(20rem, 60vh); margin-block: 4px; padding: .3rem; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius);
     background: var(--panel); color: var(--text); box-shadow: var(--pop-shadow); opacity: 0; transform: translateY(-4px);
     transition: opacity var(--motion-fast), transform var(--motion-fast), overlay var(--motion-fast) allow-discrete, display var(--motion-fast) allow-discrete; }
-  .txn-page select:open::picker(select) { opacity: 1; transform: none; }
-  @starting-style { .txn-page select:open::picker(select) { opacity: 0; transform: translateY(-4px); } }
-  .txn-page option { display: flex; align-items: center; gap: .75rem; min-height: 2.1rem; padding: .4rem .6rem; border-radius: 6px; white-space: normal; overflow-wrap: anywhere; cursor: pointer; }
-  .txn-page option:is(:hover, :focus-visible):not(:disabled) { outline: none; background: var(--off-bg); }
-  .txn-page option:focus-visible { box-shadow: inset 0 0 0 1.5px var(--accent); }
-  .txn-page option:checked { background: var(--spend-bg); color: var(--spend-text); font-weight: 600; }
-  .txn-page option:disabled { color: var(--muted); cursor: not-allowed; }
-  .txn-page option::checkmark { content: "✓" / ""; order: 1; margin-left: auto; }
+  .layered select:open::picker(select) { opacity: 1; transform: none; }
+  @starting-style { .layered select:open::picker(select) { opacity: 0; transform: translateY(-4px); } }
+  .layered option { display: flex; align-items: center; gap: .75rem; min-height: 2.1rem; padding: .4rem .6rem; border-radius: 6px; white-space: normal; overflow-wrap: anywhere; cursor: pointer; }
+  .layered option:is(:hover, :focus-visible):not(:disabled) { outline: none; background: var(--off-bg); }
+  .layered option:focus-visible { box-shadow: inset 0 0 0 1.5px var(--accent); }
+  .layered option:checked { background: var(--spend-bg); color: var(--spend-text); font-weight: 600; }
+  .layered option:disabled { color: var(--muted); cursor: not-allowed; }
+  .layered option::checkmark { content: "✓" / ""; order: 1; margin-left: auto; }
 }
 
 /* The calendar of a date box (datePicker.ts). The box is the browser's own; its button and popup are replaced. */
@@ -455,7 +454,7 @@ dialog.slip.open::backdrop { opacity: 1; }
 .emi-sched li.upcoming { color: var(--muted); }
 .list-count { margin: .25rem 0 0; }
 
-/* The layered look, shared by the pages whose root has .layered (Overview, Transactions); no other page changes. A tone (what a figure means, see the tokens) sets four properties that
+/* The layered look, shared by the pages whose root has .layered (Overview, Transactions, Rewards); no other page changes. A tone (what a figure means, see the tokens) sets four properties that
    rails, tints and pills are drawn from. Panels are opaque: the backdrop never shows behind a table or an input. */
 .layered { --tone: var(--border-hover); --tone-text: var(--off); --tone-bg: var(--off-bg); --tone-line: var(--border); }
 .layered .tone-late, .txn-page.tone-late { --tone: var(--late); --tone-text: var(--late-text); --tone-bg: var(--late-bg); --tone-line: var(--late-line); }
@@ -526,6 +525,65 @@ dialog.slip.open::backdrop { opacity: 1; }
 .overview .surplus { color: var(--clear-text); font-size: .85em; font-weight: 400; }
 .overview td .badge.ok { background: var(--clear-bg); color: var(--clear-text); }
 
+/* Rewards: at a glance, then the latest period of each cap (older ones on demand), then the ledger. */
+.rewards-page { font-variant-numeric: tabular-nums; }
+/* Light mode, on this page only: a greyer canvas, darker hairlines and small print, deeper shadows, fuller tints, and dark
+   marks on the cap meter that stand out of the bar. Dark mode keeps the values of :root. */
+:root:not([data-theme="dark"]) .rewards-page { --canvas: #e8edf4; --border: #bcc8d6; --border-hover: #8494a8; --field-border: #a5b3c4; --field-border-hover: #64748b; --muted: #475569;
+  --lift: inset 0 1px 0 #fff, 0 1px 3px rgba(15, 23, 42, .12), 0 18px 32px -20px rgba(15, 23, 42, .5); --row-lift: 0 1px 2px rgba(15, 23, 42, .1), 0 8px 14px -10px rgba(15, 23, 42, .3);
+  --clear-bg: #e0f5f1; --clear-line: #7cc4b8; --due-bg: #fff1d6; --due-line: #dcab4e; --late-bg: #ffe7e2; --late-line: #ea9586; --reward-bg: #ebe7ff; --reward-line: #ada0f0; --spend-line: #8fb3f7;
+  --track-line: 38%; --tick: #1e293b; --tick-out: -3px; --tick-halo: 0 0 0 1px #fff; }
+.rewards-page::before { background-color: var(--canvas, transparent); }
+.rewards-page .rw-tiles { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1.1fr) minmax(0, 1fr); gap: .75rem; }
+.rewards-page .rw-tile { min-width: 0; padding: .7rem .9rem .75rem 1.1rem; border: 1px solid var(--tone-line); border-radius: var(--radius); background: var(--tone-bg); box-shadow: inset 3px 0 0 var(--tone); overflow-wrap: anywhere; --gap: var(--tone-bg); }
+.rewards-page .rw-label { color: var(--tone-text); font-size: .85em; font-weight: 600; }
+.rewards-page .rw-value { font-family: var(--font-display); font-size: 1.6rem; font-weight: 700; line-height: 1.3; } .rewards-page .rw-sub, .rewards-page .rw-scope { color: var(--tone-text); font-size: .86em; }
+.rewards-page .rw-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .1rem .6rem; } .rewards-page .rw-when { padding: 0 .55rem; border: 1px solid var(--tone-line); border-radius: 999px; background: var(--panel); font-size: .92em; }
+.rewards-page .rw-tile .cap-track { height: .5rem; margin: .15rem 0 .35rem; }
+.rewards-page .rw-quiet { margin: .6rem 0 0; color: var(--muted); font-size: .82em; }
+/* a quiet mark: a dot in the tone, the word in the colour of the text around it */
+.rewards-page .rw-dot::before { content: ""; display: inline-block; width: .5rem; height: .5rem; margin-right: .4rem; border-radius: 50%; background: var(--tone); }
+/* tags by weight: coral filled, amber tinted, the rest outlined */
+.rewards-page .tone-badge.tone-late { border-color: var(--danger-cta); background: var(--danger-cta); color: var(--danger-cta-text); } .rewards-page .tone-badge.tone-late::before { background: currentColor; }
+.rewards-page .tone-badge:not([class*="tone-late"], [class*="tone-due"]) { border-color: var(--due-line); background: none; color: var(--due-text); font-weight: 500; } .rewards-page .tone-badge:not([class*="tone-late"], [class*="tone-due"])::before { background: var(--due); }
+/* what the dropdowns are set to, each with a way back */
+.rewards-page .rw-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 6px; padding-top: .55rem; }
+/* small to look at, 44px to hit: the target reaches over half of the gap between two rows of chips */
+.rewards-page .rw-chips > :is(.rw-chip, .btn) { position: relative; min-height: 34px; } .rewards-page .rw-chips > *::after { content: ""; position: absolute; inset: -5px 0; }
+.rewards-page .filter-grid { align-items: start; } .rewards-page .rw-chips .btn { padding: .15rem .3rem; color: var(--accent); font-weight: 600; }
+.rewards-page .rw-chip { display: inline-flex; align-items: center; gap: .5rem; max-width: 100%; padding: .15rem .65rem; border: 1px solid var(--spend-line); border-radius: 999px; background: var(--spend-bg); color: var(--spend-text); font: inherit; font-size: .86em; font-weight: 600; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+/* a cap window: when, whose, how full, and what is left */
+.rewards-page .cap-legend { display: flex; flex-wrap: wrap; gap: .1rem 1.1rem; margin: .15rem 0 .6rem; color: var(--muted); font-size: .86em; }
+.rewards-page .caps, .rewards-page .led-list { list-style: none; margin: .7rem 0 0; padding: 0; }
+.rewards-page .cap { position: relative; display: grid; grid-template-columns: minmax(0, 14.5rem) minmax(0, 1fr) minmax(0, 1.6fr) minmax(0, 10rem); align-items: center; gap: .5rem 1.25rem; padding: .7rem .9rem .75rem 1.1rem; }
+.rewards-page .cap::before { content: ""; position: absolute; left: 0; top: .75rem; bottom: .75rem; width: 3px; border-radius: 3px; background: var(--tone); }
+.rewards-page .cap > * { min-width: 0; overflow-wrap: anywhere; }
+.rewards-page .latest { display: grid; gap: .5rem; } .rewards-page .latest .cap { border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); box-shadow: var(--row-lift, none); } .rewards-page .latest .cap:not(.tone-clear) { border-color: var(--tone-line); }
+.rewards-page .older .cap + .cap { border-top: 1px solid var(--border); } .rewards-page .older { margin-top: 0; } .rewards-page .older .cap-window strong { font-size: 1rem; }
+.rewards-page .cap-window strong { display: block; font-family: var(--font-display); font-size: 1.08rem; line-height: 1.25; }
+.rewards-page .cap-share { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 .75rem; margin-bottom: .25rem; font-size: .92em; font-variant-numeric: tabular-nums; } .rewards-page .cap-share strong { color: var(--tone-text); font-size: 1.15rem; }
+.rewards-page .cap-left { display: flex; flex-direction: column; align-items: flex-end; gap: .25rem; text-align: right; font-variant-numeric: tabular-nums; }
+/* the bar: three tinted zones that part at 75% and 90% (NEAR_CAP_PERCENT, SPENT_CAP_PERCENT), the fill in the colour of the
+   zone it has reached, and a mark at each parting. Solid boxes on purpose: as gradients they took a second to draw. */
+.rewards-page .cap-track { position: relative; isolation: isolate; height: .75rem; border-radius: 999px; background: color-mix(in srgb, var(--clear) 14%, var(--panel)); outline: 1px solid color-mix(in srgb, var(--text) var(--track-line, 16%), transparent); outline-offset: -1px; }
+.rewards-page .cap-track::before, .rewards-page .cap-track::after { content: ""; position: absolute; inset-block: 0; z-index: -1; }
+.rewards-page .cap-track::before { left: 75%; right: 10%; background: color-mix(in srgb, var(--due) 14%, var(--panel)); }
+.rewards-page .cap-track::after { left: 90%; right: 0; border-radius: 0 999px 999px 0; background: color-mix(in srgb, var(--late) 14%, var(--panel)); }
+.rewards-page .cap-fill { width: calc(var(--pct, 0) * 1%); height: 100%; border-radius: 999px; background: var(--tone); transform-origin: left; }
+.rewards-page .cap-marks { position: absolute; inset: 0 10% 0 75%; }
+.rewards-page .cap-marks::before, .rewards-page .cap-marks::after { content: ""; position: absolute; inset-block: var(--tick-out, 0px); width: 2px; margin-inline: -1px; background: var(--tick, var(--gap, var(--panel))); box-shadow: var(--tick-halo, none); }
+.rewards-page .cap-marks::before { left: 0; } .rewards-page .cap-marks::after { right: 0; }
+/* a ledger entry: what, what is out of the ordinary, and what it gave. The ones that gave nothing are folded away, small and
+   grey. Rows are not controls: nothing on them reacts to the pointer, takes a ring, or gets caught in a selection but the words. */
+.rewards-page .led-row { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(6.5rem, auto); align-items: center; gap: .2rem 1.25rem; padding: .65rem .5rem; border-top: 1px solid var(--border); } .rewards-page .led-row:focus { outline: none; }
+.rewards-page .led-row:first-child { border-top: 0; } .rewards-page .led-row > * { min-width: 0; overflow-wrap: anywhere; }
+.rewards-page .led-name { font-weight: 600; } .rewards-page .led-reward { grid-column: 3; } .rewards-page .led-row .rw-dot, .rewards-page .tone-badge, .rewards-page summary { user-select: none; }
+.rewards-page .led-flags { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .25rem .35rem; font-size: .92em; }
+.rewards-page .led-reward { font-size: 1.08rem; font-weight: 700; color: var(--tone-text); white-space: normal; }
+.rewards-page .zero { padding-block: .35rem; } .rewards-page .zero :is(.led-name, .led-reward) { color: var(--muted); font-size: .92em; font-weight: 500; }
+.rewards-page .led-foot { min-height: 2.2rem; padding: .5rem .5rem 0; border-top: 1px solid var(--border); } .rewards-page .led-foot .list-count { margin: 0; }
+.rewards-page .led-zeros { margin-top: .8rem; } .rewards-page .led-zeros .led-list { margin-top: 0; } .rewards-page .led-why { color: var(--muted); font-size: .86em; font-weight: 500; }
+
 /* disclosures: a chevron that turns, and content that opens in place. Closed content stays out of the tab order and is
    still found by the browser's own search. Without ::details-content support they open at once. */
 .layered .disclosure { margin: 0; } .overview .statements > .disclosure { margin-top: .35rem; }
@@ -542,6 +600,17 @@ dialog.slip.open::backdrop { opacity: 1; }
   .layered .disclosure > .disclosure-body { min-height: 0; overflow: clip; overflow-clip-margin: 6px; animation: none; } /* the margin keeps focus rings whole */
 }
 
+@media (max-width: 1000px) {
+  .rewards-page .cap { grid-template-columns: minmax(0, 1fr) fit-content(50%); grid-template-areas: "window left" "card left" "meter meter"; gap: .1rem .9rem; }
+  .rewards-page .cap-window { grid-area: window; } .rewards-page .cap-card { grid-area: card; display: flex; flex-wrap: wrap; gap: 0 .5rem; align-items: baseline; font-size: .94em; } .rewards-page .cap-left { grid-area: left; align-self: start; } .rewards-page .cap-meter { grid-area: meter; margin-top: .35rem; }
+  .rewards-page .led-row { grid-template-columns: minmax(0, 1fr) fit-content(45%); grid-template-areas: "who reward" "who flags"; padding-inline: 0; } .rewards-page .led-row:not(:has(.led-flags)) .led-reward { grid-row: 1 / -1; }
+  .rewards-page .led-who { grid-area: who; } .rewards-page .led-flags { grid-area: flags; } .rewards-page .led-reward { grid-area: reward; } .rewards-page .led-foot { padding-inline: 0; }
+  .rewards-page .led-zeros > summary { flex-wrap: wrap; row-gap: 0; } .rewards-page .led-zeros > summary > .when-closed:not(.led-why) { flex: 1 1 0; } .rewards-page .led-why { flex: 1 0 100%; padding-left: 1.05rem; }
+}
+@media (max-width: 720px) {
+  .rewards-page .rw-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem; } .rewards-page .rw-tile:first-child { grid-column: 1 / -1; }
+  .rewards-page .rw-tile { padding: .65rem .6rem .7rem .9rem; } .rewards-page .rw-tile:not(:first-child) .rw-value { font-size: 1.2rem; }
+}
 @media (min-width: 901px) { .overview .cycle:not(:has(.cycle-more)) .cycle-state { grid-row: 1 / -1; } }
 @media (max-width: 900px) {
   .overview .cycle { grid-template-columns: minmax(0, 1fr) fit-content(58%); grid-template-areas: "when lead" "state act" "more more"; gap: .45rem .9rem; padding-right: 0; }
@@ -560,7 +629,7 @@ dialog.slip.open::backdrop { opacity: 1; }
   .txn-page .txn-entry > .tone-clear .form.grid2 { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 720px) {
-  .txn-page .cal-day { height: 2.5rem; } .txn-page option { min-height: 44px; }
+  .txn-page .cal-day { height: 2.5rem; } .layered option { min-height: 44px; }
   .txn-page .band-head { margin: -.75rem -.75rem .75rem; padding: .65rem .75rem .7rem .95rem; }
   .txn-page .band .btn.primary { width: 100%; }
   .txn-page .txn-item { align-items: start; } .txn-page .txn-item .item-main { display: block; } .txn-page .txn-item .txn-tags { margin-top: .35rem; }
@@ -602,8 +671,8 @@ button.menu-item, .combo-opt { transition: background-color var(--ease-ui); }
 .layered .disclosure > summary, .overview .cycle, .overview .notify-row input { transition: background-color var(--motion-fast), border-color var(--motion-fast); }
 .layered .disclosure > summary::before, .overview .notify-row input::before { transition: transform var(--motion-base), background-color var(--motion-base); }
 .layered .slide { transition: grid-template-rows var(--motion-slow); } .layered .slide > div { transition: opacity var(--motion-base); }
-.txn-page .txn-item, .txn-page .cal-day, .txn-page .date-btn, .txn-page option { transition: background-color var(--motion-fast), color var(--motion-fast); } .txn-page .fold::before { transition: transform var(--motion-base); }
-.txn-page input:not([type=checkbox]), .txn-page select { transition: border-color var(--motion-fast), box-shadow var(--motion-fast); }
+.txn-page .txn-item, .txn-page .cal-day, .txn-page .date-btn, .layered option { transition: background-color var(--motion-fast), color var(--motion-fast); } .txn-page .fold::before { transition: transform var(--motion-base); }
+.txn-page input:not([type=checkbox]), .layered select { transition: border-color var(--motion-fast), box-shadow var(--motion-fast); }
 .layered .btn:active:not(:disabled) { transform: scale(.98); }
 .layered .disclosure > summary:active { background: var(--off-bg); }
 
@@ -618,6 +687,7 @@ button.menu-item, .combo-opt { transition: background-color var(--ease-ui); }
   button.menu-item.danger:hover { background: var(--err-bg); }
   .overview .kpi-grid .kpi:hover { border-color: var(--tone); }
   .layered .band:hover { border-color: var(--tone); }
+  .rewards-page .rw-chip:hover { border-color: var(--accent); }
   .txn-page .cal-day:hover:not(:disabled, [aria-selected="true"]), .txn-page .date-btn:hover:not(:disabled) { background: var(--off-bg); }
   .txn-page .del-btn:hover:not(:disabled) { border-color: var(--late-text); }
   .txn-page .txn-item:hover, .txn-page .fold:not(.on):hover { background: color-mix(in srgb, var(--off-bg) 60%, transparent); }
@@ -650,7 +720,9 @@ button.menu-item, .combo-opt { transition: background-color var(--ease-ui); }
 .entry-intro-play .entry-tagline, .entry-intro-play .entry-grid { animation: entry-in 800ms cubic-bezier(0.16, 1, 0.3, 1) 1000ms backwards; }
 .panel, dialog.dlg[open] { animation: reveal 220ms ease-out backwards; }
 .disclosure[open] > .disclosure-body, .emi-detail, .menu-list, .kebab-list, .combo-list { animation: reveal 160ms ease-out backwards; }
-.bar .fill { animation: bar-fill 400ms cubic-bezier(0.22, 1, 0.36, 1) backwards; transition: transform 400ms cubic-bezier(0.22, 1, 0.36, 1); }
+.rewards-page :is(.latest, .rw-tile) .cap-fill { animation: bar-fill var(--motion-slow) backwards; }
+.rewards-page .caps, .rewards-page .led-list { animation: reveal var(--motion-fast) backwards; }
+.rewards-page .rw-chip { transition: background-color var(--motion-fast), border-color var(--motion-fast); }
 
 /* Light <-> Dark cross-fade. themeFade.ts puts `theme-transitioning` on <html> for 240ms around a switch, so
    surfaces, text, borders and shadows fade over 220ms (the entry backdrop colours too, being registered <color>
@@ -690,8 +762,8 @@ html.theme-revealing, html.theme-revealing *, html.theme-revealing *::before, ht
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
   .btn:hover, .btn:active { transform: none !important; }
   .layered .disclosure::details-content { transition: none !important; } /* `*` does not reach this pseudo-element */
-  .txn-page select::picker(select) { transition: none !important; } /* nor these two */
-  .txn-page select::picker-icon { transition: none !important; }
+  .layered select::picker(select) { transition: none !important; } /* nor these two */
+  .layered select::picker-icon { transition: none !important; }
 }
 
 /* System Health / Setup checks: one plain-English finding per row */

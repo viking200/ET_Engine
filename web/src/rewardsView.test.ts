@@ -1,5 +1,11 @@
+/// <reference types="vite/client" />
 import { describe, expect, it } from "vitest";
-import { attribution, capStatusLabel, cardName, filterCaps, remainingText, windowPeriod, windowValue } from "./rewardsView";
+import { contrast, css, hex, keyframes, mix, rule } from "./cssTestUtil";
+import pageSrc from "./pages/rewards.ts?raw";
+import {
+  capMeter, capReadout, capStatusLabel, cardName, entryMarks, entryName, entryTone, filterCaps, fullestCap, ledgerMeta, ledgerTotals,
+  NEAR_CAP_PERCENT, rewardText, SPENT_CAP_PERCENT, splitEntries, splitPeriods, windowPeriod, windowValue,
+} from "./rewardsView";
 import type { CapUsage, Card, LedgerRow } from "./types";
 
 const cap = (o: Partial<CapUsage> = {}): CapUsage => ({
@@ -9,13 +15,14 @@ const cap = (o: Partial<CapUsage> = {}): CapUsage => ({
 });
 const entry = (o: Partial<LedgerRow> = {}) => ({
   ledger_id: "ACCRUAL:t-123", txn_id: "t-123", card_id: "C1", txn_date: "2026-03-05", entry_type: "ACCRUAL",
-  merchant: "AMAZON", txn_amount_paise: 120_000, ...o,
+  merchant: "AMAZON", txn_amount_paise: 120_000, eligible_spend_paise: 120_000, reward_rate_bps: 500, signed_reward_units: 6_000,
+  cap_status: "APPLIED", settlement_status: "UNSETTLED", ...o,
 }) as LedgerRow;
 const NONE = { card_id: "", merchant: "", category: "", window: "" };
 
 describe("cap usage", () => {
-  it("shows the remaining cap against the cap amount", () => {
-    expect(remainingText(cap())).toBe("₹3,810.05 of ₹4,000.00 cap");
+  it("says what is used of the cap, and what is left", () => {
+    expect(capReadout(cap())).toEqual({ used: "₹189.95 of ₹4,000.00", left: "₹3,810.05 left" });
   });
   it("filters by card, merchant, category and window together", () => {
     const rows = [cap(), cap({ card_id: "C2", merchants: ["SWIGGY"], categories: ["DINING"], cap_window_type: "MONTH" })];
@@ -34,11 +41,196 @@ describe("cap usage", () => {
   });
 });
 
+describe("cap meter", () => {
+  const at = (used_paise: number, cap_amount_paise = 100_000) => { const m = capMeter({ used_paise, cap_amount_paise }); return [m.label, m.tone, m.note]; };
+  it("has three zones, parting at 75% and 90%, and names the last two in words", () => {
+    expect([at(0), at(74_999), at(75_000), at(89_999), at(90_000), at(99_999), at(100_000)]).toEqual([
+      ["0%", "clear", ""], ["74%", "clear", ""], ["75%", "due", "Near cap"], ["89%", "due", "Near cap"], ["90%", "late", "Almost used up"], ["99%", "late", "Almost used up"], ["100%", "late", "Cap reached"]]);
+  });
+  it("never shows a used cap as untouched, one with room as full, or more than 100%", () => {
+    expect([at(1), at(100_001), at(5, 0)]).toEqual([["<1%", "clear", ""], ["100%", "late", "Cap reached"], ["0%", "clear", ""]]);
+  });
+});
+
+describe("the latest period of each cap first, the older ones behind one toggle", () => {
+  // two or three windows of every type there is, as the server sends them (sorted by key)
+  const KEYS: Record<string, string[]> = {
+    CYCLE: ["2026-09", "2026-11", "2026-12"], BILLING_QUARTER: ["2026-06-20..2026-09-19", "2026-09-20..2026-12-19"], MONTH: ["2025-12", "2026-01"],
+    QUARTER: ["2025-Q4", "2026-Q1"], YEAR: ["2025", "2026"], ROLLING_90D: ["2026-07-04..2026-10-01", "2026-08-23..2026-11-20", "2026-09-17..2026-12-15"],
+  };
+  const all = Object.entries(KEYS).flatMap(([cap_window_type, keys]) => keys.map((cap_window_key) => cap({ cap_group: `g-${cap_window_type}`, cap_window_type, cap_window_key })));
+  const names = (rows: CapUsage[]) => rows.map((c) => c.cap_window_key);
+
+  it.each(Object.keys(KEYS))("%s: the newest is shown, the rest are older, newest first", (type) => {
+    const { latest, older } = splitPeriods(all.filter((c) => c.cap_window_type === type));
+    expect([names(latest), names(older)]).toEqual([KEYS[type]!.slice(-1), KEYS[type]!.slice(0, -1).reverse()]);
+  });
+  it("one of each cap, whatever the mix, and nothing is merged or lost", () => {
+    const { latest, older } = splitPeriods(all);
+    expect(names(latest)).toEqual(Object.values(KEYS).map((k) => k.at(-1)));
+    expect(new Set([...latest, ...older])).toEqual(new Set(all));
+    expect(latest.length + older.length).toBe(all.length);
+  });
+  it("five cycles with the same amounts are still five, and two cards never share a period", () => {
+    const cycles = ["2026-07", "2026-08", "2026-09", "2026-10", "2026-11"].map((cap_window_key) => cap({ cap_window_key }));
+    expect([names(splitPeriods(cycles).latest), names(splitPeriods(cycles).older)]).toEqual([["2026-11"], ["2026-10", "2026-09", "2026-08", "2026-07"]]);
+    expect(splitPeriods([cap(), cap({ card_id: "C2" })]).latest).toHaveLength(2);
+    expect(splitPeriods([])).toEqual({ latest: [], older: [] });
+  });
+  it("a period chosen in the filter is shown, not hidden as an older one", () => {
+    const picked = filterCaps(all, { ...NONE, window: windowValue(all[0]!) });
+    expect(splitPeriods(picked)).toEqual({ latest: [all[0]], older: [] });
+  });
+  it("the toggle starts closed, names no window type, and is left out when there is nothing older", () => {
+    expect(pageSrc).toContain("let olderOpen = false;");
+    expect(pageSrc).toContain("if (older.length) {");
+    expect(pageSrc).toContain("`Show older periods (${older.length})`");
+    expect(pageSrc).toContain('"Hide older periods"');
+    expect(pageSrc.slice(pageSrc.indexOf("function capSection"), pageSrc.indexOf("// --- ledger -"))).not.toMatch(/older (month|cycle|quarter|year)|"(CYCLE|MONTH|QUARTER|YEAR|BILLING_QUARTER|ROLLING_90D)"/);
+  });
+  it("the strip names the fullest of the latest periods", () => {
+    const other = [cap({ cap_group: "g2", cap_window_key: "2026-10", used_paise: 400_000 }), cap({ cap_group: "g2", cap_window_key: "2026-11", used_paise: 200_000 })];
+    const top = fullestCap([cap(), ...other])!;
+    expect([top.cap, top.of]).toEqual([other[1], 2]); // the full October window is over
+    expect(fullestCap([])).toBeNull();
+  });
+});
+
+describe("rewards at a glance", () => {
+  const cards = [{ card_id: "C1", reward_unit: "CASHBACK" }, { card_id: "P", reward_unit: "POINTS" }] as Card[];
+  const rows = [entry(), entry({ signed_reward_units: 0 }), entry({ entry_type: "CLAWBACK", signed_reward_units: -1_000, settlement_status: "SETTLED" }), entry({ card_id: "P", signed_reward_units: 40 })];
+  it("adds up what the rows say, cashback and points apart", () => {
+    expect(ledgerTotals(cards, rows)).toEqual({ cashback_paise: 5_000, points: 40, earning: 2, zero: 1, reversals: 1, unsettled: 2, since: "Mar 2026" });
+    expect(ledgerTotals(cards, rows.slice(0, 1))).toMatchObject({ cashback_paise: 6_000, points: null });
+    expect(ledgerTotals(cards, [])).toMatchObject({ cashback_paise: null, points: null, earning: 0, zero: 0, since: "" });
+    expect(ledgerTotals(cards, [entry({ txn_date: "2026-12-21" }), entry(), entry({ txn_date: "2025-11-05" })]).since).toBe("Nov 2025");
+    expect([rewardText(cards, rows[2]!), rewardText(cards, rows[3]!)]).toEqual(["-₹10.00", "40 pts"]);
+  });
+  it("counts by what an entry gave, so the strip, the tags and the folded list agree", () => {
+    const refundOfNothing = entry({ entry_type: "CLAWBACK", signed_reward_units: 0 });
+    expect(ledgerTotals(cards, [entry(), refundOfNothing])).toMatchObject({ earning: 1, zero: 1, reversals: 0, unsettled: 1 });
+    const { zero, moving } = splitEntries(rows), t = ledgerTotals(cards, rows);
+    expect([zero.length, moving.length]).toEqual([t.zero, t.earning + t.reversals]);
+    expect(t.unsettled).toBe(rows.flatMap((r) => entryMarks(r).flags).filter((f) => f.text === "Unsettled").length);
+  });
+  it("says how far the figure reaches at a glance: all time, whose, since when, and no date range", () => {
+    expect(pageSrc).toContain('h("span", { class: "rw-when" }, "All time")');
+    expect(pageSrc).toContain('const whose = cards.length === 1 ? cards[0]!.display_name : "All cards";');
+    expect(pageSrc).toContain("`${whose}${t?.since ? `, since ${t.since}` : \"\"}`");
+    expect(pageSrc).not.toMatch(/all periods|\.span\b/);
+  });
+  it("covers the whole ledger, whatever the filters under it are set to", () => {
+    expect(pageSrc).toContain("whole = !filter.card_id && !filter.entry_type;");
+    expect(pageSrc).toContain("if (whole) strip.replaceChildren(");
+  });
+});
+
+describe("a ledger entry", () => {
+  const marks = (o: Partial<LedgerRow> = {}) => { const m = entryMarks(entry(o)); return [`${m.kind.text}:${m.kind.tone}`, m.aside, m.flags.map((f) => `${f.text}:${f.tone}`).join()]; };
+  it("says what it is with a dot, and tags only what is out of the ordinary", () => {
+    expect(marks()).toEqual(["Accrual:reward", "", "Unsettled:"]);
+    expect(marks({ settlement_status: "SETTLED" })).toEqual(["Accrual:reward", "", ""]); // applied in full and settled: nothing to say
+    expect(marks({ cap_status: "PARTIAL_CAP", settlement_status: "SETTLED" })[2]).toBe("Partial cap:due");
+    expect(marks({ entry_type: "CLAWBACK", signed_reward_units: -5 })).toEqual(["Reversal:late", "", "Unsettled:"]);
+  });
+  it("is quiet at zero, but still says why: a cap, or an exclusion", () => {
+    expect(marks({ signed_reward_units: 0, reward_rate_bps: 0 })).toEqual(["Accrual:", "", ""]);
+    expect(marks({ signed_reward_units: 0, cap_status: "EXCLUDED" })).toEqual(["Accrual:", "Excluded", ""]);
+    expect(marks({ signed_reward_units: 0, cap_status: "CAPPED" })).toEqual(["Accrual:", "", "Capped:late"]);
+    expect(entryTone(entry({ signed_reward_units: 0 }))).toBe("");
+  });
+  it("leaves the card's name out where there is only one", () => {
+    const one = [{ card_id: "C1", display_name: "My Card" } as Card], r = entry({ rule_name: "Dining 5%", mcc_code: "5814" });
+    expect([ledgerMeta(one, r), ledgerMeta(one, r, false)]).toEqual(["My Card · Dining 5% · MCC 5814", "Dining 5% · MCC 5814"]);
+    expect(pageSrc).toContain("ledgerMeta(cards, r, cards.length > 1)");
+  });
+  it("has no rate or spend on it (left for a detail view)", () => {
+    expect(pageSrc).not.toMatch(/reward_rate_bps|eligible_spend_paise|formatBps|led-basis/);
+  });
+});
+
+describe("entries that earned nothing are folded away", () => {
+  const rows = [entry({ ledger_id: "1" }), entry({ ledger_id: "2", signed_reward_units: 0 }), entry({ ledger_id: "3", signed_reward_units: -5, entry_type: "CLAWBACK" }),
+    entry({ ledger_id: "4", signed_reward_units: 0, cap_status: "CAPPED" }), entry({ ledger_id: "5", signed_reward_units: 0, cap_status: "EXCLUDED" })];
+  const ids = (r: LedgerRow[]) => r.map((x) => x.ledger_id);
+  it("every entry is in one of the two lists, in its order, and none is changed", () => {
+    const before = JSON.stringify(rows), s = splitEntries(rows);
+    expect([ids(s.moving), ids(s.zero), s.capped]).toEqual([["1", "3"], ["2", "4", "5"], 1]);
+    expect(JSON.stringify(rows)).toBe(before);
+    expect(splitEntries([])).toEqual({ moving: [], zero: [], capped: 0 });
+  });
+  it("the fold starts closed, says how many, and is left out when there are none", () => {
+    expect(pageSrc).toContain("const zeros = { open: false };");
+    expect(pageSrc).toContain("`Transactions with zero rewards earned (${zero.length})`");
+    expect(pageSrc).toContain('"Hide zero-reward transactions"');
+    expect(pageSrc).toContain('zero.length ? h("details", { class: "disclosure show-all led-zeros", open: zeros.open');
+  });
+});
+
+describe("Rewards page source and styling", () => {
+  it("lists the newest first, 25 at a time, and reads past the first 1,000 entries", () => {
+    expect(pageSrc).toContain("api.rewardLedger(uid, { ...filter, offset }))).reverse(), // the server lists the oldest first");
+    expect(pageSrc).toContain("readAll((offset) => api.capUsage(uid, offset))"); // a rolling cap has a window per day
+    expect(pageSrc).toMatch(/const PAGE = 25;/);
+    expect(pageSrc).toContain("offset += READ_LIMIT");
+  });
+  it("every set filter has a chip that takes it back, and two or more a way to clear all", () => {
+    expect(pageSrc).toContain('"aria-label": `Remove filter ${words}`');
+    expect(pageSrc).toContain('on.length > 1 ? h("button", { type: "button", class: "btn ghost sm", onclick: () => clear(on) }, "Clear all") : null');
+    expect(pageSrc.match(/filterBar\(\[/g)).toHaveLength(2);
+  });
+  it("draws the zones where the numbers say they are", () => {
+    const zone = (sel: string, name: string) => { expect(rule(sel), sel).toContain(`background: color-mix(in srgb, var(--${name}) 14%, var(--panel))`); return rule(sel); };
+    zone(".rewards-page .cap-track", "clear");
+    expect(zone(".rewards-page .cap-track::before", "due")).toContain(`left: ${NEAR_CAP_PERCENT}%; right: ${100 - SPENT_CAP_PERCENT}%`);
+    expect(zone(".rewards-page .cap-track::after", "late")).toContain(`left: ${SPENT_CAP_PERCENT}%; right: 0`);
+    expect(rule(".rewards-page .cap-marks")).toContain(`inset: 0 ${100 - SPENT_CAP_PERCENT}% 0 ${NEAR_CAP_PERCENT}%`);
+  });
+  it("draws it from solid boxes: gradients and clips on every row made the page stall", () => {
+    const bar = [...css.matchAll(/^\.rewards-page[^{]*\.cap-(?:track|fill|marks)[^{]*\{([^}]*)\}/gm)].map((m) => m[1]!);
+    expect(bar.length).toBeGreaterThan(5);
+    expect(bar.join()).not.toMatch(/gradient|overflow|mask|clip-path|filter/);
+  });
+  it.each([["light", rule(":root")], ["dark", rule(':root[data-theme="dark"]')]])("%s: fills reach 3:1 on every zone, words 4.5:1 on what they stand on", (theme, block) => {
+    const panel = hex(block, "panel"), own = rule(':root:not([data-theme="dark"]) .rewards-page');
+    for (const fill of ["clear", "due", "late"]) for (const zone of ["clear", "due", "late"])
+      expect(contrast(hex(block, fill), mix(hex(block, zone), 14, panel)), `${fill} on the ${zone} zone`).toBeGreaterThanOrEqual(3);
+    const light = theme === "light", scoped = (name: string) => (light && own.includes(`--${name}:`) ? hex(own, name) : hex(block, name));
+    for (const on of [panel, hex(block, "off-bg")]) expect(contrast(scoped("muted"), on), "small print").toBeGreaterThanOrEqual(light ? 6.5 : 4.5);
+    for (const [words, on] of [["due-text", "panel"], ["due-text", "due-bg"], ["late-text", "late-bg"], ["clear-text", "clear-bg"], ["reward-text", "reward-bg"], ["danger-cta-text", "danger-cta"], ["spend-text", "spend-bg"],
+      ["reward-text", "panel"], ["late-text", "panel"], ["accent", "panel"]] as const)
+      expect(contrast(scoped(words), scoped(on)), `${words} on ${on}`).toBeGreaterThanOrEqual(4.5);
+  });
+  it("light mode, here only: surfaces, hairlines and the marks at 75% and 90% stand out; dark mode has no values of its own", () => {
+    const own = rule(':root:not([data-theme="dark"]) .rewards-page'), light = rule(":root"), panel = hex(light, "panel");
+    expect(contrast(hex(own, "canvas"), panel)).toBeGreaterThan(contrast(hex(light, "bg"), panel));
+    expect(contrast(hex(own, "border"), panel)).toBeGreaterThanOrEqual(1.6);
+    expect(contrast(hex(light, "border"), panel)).toBeLessThan(1.3); // what it was
+    for (const tone of ["clear", "due", "late"]) {
+      expect(contrast(hex(own, "tick"), hex(light, tone)), `mark on the ${tone} fill`).toBeGreaterThanOrEqual(3);
+      expect(contrast(hex(own, "tick"), mix(hex(light, tone), 14, panel)), `mark on the ${tone} zone`).toBeGreaterThanOrEqual(7);
+    }
+    expect(css).not.toMatch(/:root\[data-theme="dark"\] \.rewards-page/);
+  });
+  it("static rows do not react to the pointer, keep no focus ring and stay out of a selection but for the words", () => {
+    expect(css).not.toMatch(/\.rewards-page[^{},]*(led-row|\.cap):hover/);
+    expect(css).toContain(".rewards-page .led-row:focus { outline: none; }");
+    expect(css).toMatch(/\.rewards-page \.led-row \.rw-dot, \.rewards-page \.tone-badge, \.rewards-page summary \{ user-select: none; \}/);
+  });
+  it("draws the bar in the row's tone with the shared motion, and keeps every rule to itself", () => {
+    expect(rule(".rewards-page .cap-fill")).toContain("background: var(--tone)");
+    expect(css).toContain(".rewards-page :is(.latest, .rw-tile) .cap-fill { animation: bar-fill var(--motion-slow) backwards; }"); // not the hidden older ones
+    expect(keyframes("bar-fill")).toContain("scaleX(0)");
+    for (const m of css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/[^{};]*\.(?:caps?|cap-[a-z]+|led-[a-z]+|rw-[a-z]+|zero)\b[^{};]*(?=\{)/g))
+      for (const part of m[0].split(/,(?![^(]*\))/)) expect(part.trim()).toMatch(/^\.rewards-page\b/);
+  });
+});
+
 describe("attribution", () => {
-  it("is merchant, date and amount, with no internal id", () => {
-    expect(attribution(entry())).toBe("AMAZON · 5 Mar 2026 · ₹1,200.00");
-    expect(attribution(entry({ entry_type: "CLAWBACK" }))).toBe("Refund from AMAZON · 5 Mar 2026 · ₹1,200.00");
-    expect(attribution(entry({ merchant: null, txn_amount_paise: null }))).toBe("Unknown merchant · 5 Mar 2026");
+  it("is the merchant as one writes it, with no internal id; a refund says so", () => {
+    expect(entryName(entry())).toBe("Amazon");
+    expect(entryName(entry({ entry_type: "CLAWBACK" }))).toBe("Refund from Amazon");
+    expect(entryName(entry({ merchant: null }))).toBe("Unknown merchant");
   });
   it("never falls back to a card id", () => {
     expect(cardName([{ card_id: "C1", display_name: "My Card" } as Card], "C1")).toBe("My Card");

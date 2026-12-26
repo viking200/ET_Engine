@@ -211,7 +211,7 @@ describe("Overview styling (style.css)", () => {
       for (const part of found) expect(part.trim()).toMatch(scope);
     };
     scoped(/\.(cycle|cycles|cycle-[a-z]+|alert-[a-z]+|kpi-quiet|kpi-sub)\b/, /^\.overview\b/);
-    scoped(/\.(tone-[a-z]+|slide)\b/, /^\.(overview|layered|txn-page)\b/);
+    scoped(/\.(tone-[a-z]+|slide)\b/, /^(:is\()?\.(overview|layered|txn-page|rewards-page)\b/);
   });
 });
 
