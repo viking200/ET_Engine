@@ -1,7 +1,7 @@
 import { done } from "../actionToast";
 import {
-  categoriesIn, cycleForDate, filterCount, filterHistory, type HistoryFilter, merchantName, NO_FILTER, paidCycleText, SORT_OPTIONS,
-  type SortKey, sortHistory, TYPE_NAMES,
+  categoriesIn, categoryOf, cycleForDate, filterCount, filterHistory, type HistoryFilter, merchantName, NO_FILTER, paidCycleText,
+  SORT_OPTIONS, type SortKey, sortHistory, txnTone, TYPE_NAMES,
 } from "../historyView";
 import { futureDateNote } from "../futureDate";
 import { ApiError, api, safeText } from "../api";
@@ -12,19 +12,22 @@ import {
   toEngineCsv, uploadedRows, validateAll, withRole,
 } from "../csvImport";
 import { loadError, loadInto, uploadProblems, uploadProblemsView } from "../errorView";
-import { entryOptions, RULE_ONLY } from "../combo";
+import { displayCase, entryOptions, entryText, RULE_ONLY } from "../combo";
+import { dateBox } from "../datePicker";
 import { mccHelp, mccSuggestions, txnMcc } from "../mcc";
 import { formatPaise, ParseError, paiseToInput, parseRupeesToPaise, parseWholeNumber } from "../money";
+import { amountSaveError, amountTextError, limitMccLength, MCC_DIGITS_ONLY, MCC_LENGTH, mccSaveError, mccTextError } from "../numericInput";
 import {
   AMOUNT_PLACEHOLDER, amountPlaceholder, autofillRefund, dropPrefills, linkedFields, lockFields, NO_FIELDS, overrideNotes, type RefundFields, refundableHint, refundAmountError,
   refundLock, remainingRefundable,
 } from "../refund";
 import { fileProblem, fileProblemView, QUARANTINE_ROUTE } from "../quarantineView";
+import { keepArrowStep } from "../selectKeys";
 import type { Ctx } from "../state";
-import { type LedgerEntry, ledgerByTxn, mccBadge, slipFor, slipView, type TxnRow, wireReadMore } from "../txnDetail";
+import { deleteView, dialogTone, type LedgerEntry, ledgerByTxn, mccBadge, slipFor, slipView, type TxnRow, wireReadMore } from "../txnDetail";
 import type { Card, CycleSummary, EmiRow, KnownMerchant, RunPayload, SilverTxn, TransactionBody, TxnType } from "../types";
 import {
-  badge, busy, checked, type ComboOption, combobox, confirmDialog, disclosure, empty, field, h, kebab, select, table, textInput,
+  badge, busy, checked, type ComboOption, combobox, disclosure, empty, field, h, kebab, select, slideRoom, table, textInput,
   todayIso, toast, toastRun, val,
 } from "../ui";
 
@@ -41,6 +44,31 @@ function put(el: Element, ...kids: (Node | string | null | false | undefined)[])
 function cardOptions(cards: Card[]): [string, string][] {
   return cards.map((c) => [c.card_id, `${c.display_name}${c.is_active ? "" : " (inactive)"}`]);
 }
+
+/** A labelled box with things of its own under it (hints, a warning). */
+function boxed(label: string, input: HTMLElement, id: string, control: HTMLElement, ...below: (HTMLElement | null)[]): HTMLElement {
+  input.id = id;
+  return h("div", { class: "field" }, h("label", { class: "lbl", for: id }, label), control, below);
+}
+
+/** The warning under a box: slides in under it, is read out, and marks the box while it is up. */
+function inputWarning(input: HTMLInputElement, id: string): { el: HTMLElement; show(msg: string | null): void } {
+  const room = slideRoom({ id, role: "alert" });
+  let shown: string | null = null;
+  return {
+    el: room.el,
+    show(msg) {
+      if (msg) input.setAttribute("aria-invalid", "true"); else input.removeAttribute("aria-invalid");
+      if (msg === shown) return; // the same words are not read out again
+      shown = msg;
+      room.replaceChildren(...(msg ? [h("small", { class: "field-error" }, msg)] : []));
+    },
+  };
+}
+
+/** The head of an entry panel: a band in the panel's colour, with what it records and one line on it. */
+const bandHead = (title: string, tag: string, line: string): HTMLElement =>
+  h("div", { class: "band-head" }, h("div", { class: "row between wrap" }, h("h2", null, title), badge(tag, "tone-badge")), h("p", null, line));
 
 function shortDate(iso: string): string {
   const d = parseStatementDate(iso);
@@ -122,7 +150,8 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
     el.textContent = t ? t.charAt(0).toUpperCase() + t.slice(1) : "";
     el.hidden = !t;
   };
-  const root = h("div", { class: "stack txn-page" });
+  const root = h("div", { class: "stack txn-page layered focus-cue" });
+  keepArrowStep(root);
   if (!cards.length) {
     root.append(h("section", { class: "panel" }, empty("Create a card before adding transactions.",
       h("button", { class: "btn primary", onclick: () => ctx.go("setup") }, "Go to Setup"))));
@@ -196,8 +225,24 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
   const emiBox = h("label", { class: "check" }, emiInput, h("span", null, "Convert to EMI"));
   const tenure = select("tenure", [], "");
   const tenureField = field("Tenure (months)", tenure);
-  const emiHint = h("small", { class: "hint" });
-  const emiRow = h("div", { class: "span2 emi-row" }, h("div", { class: "row wrap" }, emiBox, tenureField), emiHint);
+  const tenureRoom = slideRoom(), emiWhy = slideRoom({ id: "txn-emi-why", role: "status" });
+  emiInput.setAttribute("aria-describedby", "txn-emi-why");
+  const emiRow = h("div", { class: "emi-row" }, emiBox, tenureRoom.el, emiWhy.el);
+  /** The tenure is asked for only while the box is ticked. */
+  let tenureShown = false;
+  const syncTenure = () => {
+    const show = emiInput.checked;
+    tenure.disabled = !show;
+    if (show === tenureShown) return; // putting it in again would take the focus off it
+    tenureShown = show;
+    tenureRoom.replaceChildren(...(show ? [tenureField] : []));
+  };
+  let whyShown = "";
+  const showEmiWhy = (why: string) => {
+    if (why === whyShown) return;
+    whyShown = why;
+    emiWhy.replaceChildren(...(why ? [h("p", { class: "emi-why" }, h("strong", null, "Not available for this card. "), why)] : []));
+  };
 
   let tenureLoad = 0;
   const setTenures = (ts: number[]) => {
@@ -206,9 +251,9 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
     if (ts.map(String).includes(keep)) tenure.value = keep;
     emiInput.disabled = ts.length === 0;
     if (ts.length === 0) emiInput.checked = false;
-    emiHint.textContent = ts.length ? "" : "This card has no EMI tenures. Add them to the card in Setup.";
-    tenureField.hidden = !emiInput.checked;
-    tenure.disabled = !emiInput.checked;
+    emiBox.classList.toggle("unavailable", ts.length === 0);
+    showEmiWhy(ts.length ? "" : `${cardName(cardSel.value)} has no EMI tenures, so there is no number of months to choose. Add them to the card in Setup.`);
+    syncTenure();
   };
   /** Loads the selected card's configured tenures fresh from Setup (never a stale list). */
   const loadTenures = async () => {
@@ -223,12 +268,15 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
     } catch { /* keep the list from page load */ }
   };
 
-  // MCC: free 4-digit text (or blank); clicking it lists the codes known for the entered merchant. No maxLength: a
-  // too-long code is refused on save, never cut short.
-  const mcc = combobox("mcc_code", [], { placeholder: "e.g. 5411", inputMode: "numeric" });
-  mcc.input.id = "txn-mcc";
-  const mccHint = h("small", { class: "hint" });
-  const mccField = h("div", { class: "field" }, h("label", { class: "lbl", for: mcc.input.id }, "MCC (optional)"), mcc.el, mccHint);
+  // MCC: a 4-digit code (or blank); clicking it lists the codes known for the entered merchant. A code that is too long
+  // is refused as it is typed or pasted, never cut short to another one.
+  const mcc = combobox("mcc_code", [], { placeholder: "e.g. 5411", inputMode: "numeric", maxLength: MCC_LENGTH, onChange: () => mccWarning.show(mccTextError(mcc.input.value)) });
+  const mccWarning = inputWarning(mcc.input, "txn-mcc-error");
+  const mccHint = h("small", { class: "hint", id: "txn-mcc-hint" });
+  const mccField = boxed("MCC (optional)", mcc.input, "txn-mcc", mcc.el, mccHint, mccWarning.el);
+  mcc.input.setAttribute("aria-describedby", "txn-mcc-hint txn-mcc-error");
+  mcc.input.addEventListener("blur", () => mccWarning.show(mccSaveError(mcc.input.value)));
+  limitMccLength(mcc.input, () => mccWarning.show(MCC_DIGITS_ONLY), () => mccWarning.show(mccTextError(mcc.input.value)));
   function syncMcc(): void {
     const codes = mccSuggestions(merchants, merchant.input.value);
     mcc.setOptions(codes.map((c) => ({ value: c, label: c })));
@@ -243,8 +291,7 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
     refField.hidden = t !== "REFUND";
     emiRow.hidden = t !== "PURCHASE";
     if (t !== "PURCHASE") emiInput.checked = false;
-    tenureField.hidden = !emiInput.checked;
-    tenure.disabled = !emiInput.checked;
+    syncTenure();
   };
   const dateIn = textInput("txn_date", todayIso(), { type: "date", required: true });
   const descIn = textInput("description", "", { maxLength: 100 });
@@ -256,14 +303,13 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
   const MERCHANT_PH = merchant.input.placeholder;
   const amountIn = textInput("amount", "", { inputmode: "decimal", required: true, placeholder: AMOUNT_PLACEHOLDER });
   const amountHint = h("small", { class: "hint", id: "txn-amount-hint" });
-  const amountErr = h("small", { class: "field-error", id: "txn-amount-error", role: "alert", hidden: true });
+  const amountWarning = inputWarning(amountIn, "txn-amount-error");
   const overrideNote = (id: string) => h("small", { class: "override-note", id, hidden: true });
   const amountNote = overrideNote("txn-amount-note"), merchantNote = overrideNote("txn-merchant-note"), descNote = overrideNote("txn-desc-note");
   amountIn.setAttribute("aria-describedby", "txn-amount-hint txn-amount-note txn-amount-error");
   merchant.input.setAttribute("aria-describedby", "txn-merchant-note");
   descIn.setAttribute("aria-describedby", "txn-desc-limit txn-desc-note");
-  const amountField = field("Amount ₹", amountIn);
-  amountField.append(amountHint, amountNote, amountErr);
+  const amountField = boxed("Amount ₹", amountIn, "txn-amount", amountIn, amountHint, amountNote, amountWarning.el);
   merchantField.append(merchantNote);
   const descField = field("Description (optional)", descIn);
   // Live limit hint directly under the box: muted until the 100th character, then in the error colour.
@@ -292,11 +338,7 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
   /** Refundable purchases on/before the refund date and on the whole card; null while not in refund mode. */
   let refAvail: { onDate: number; onCard: number } | null = null;
   let loadSeq = 0;
-  const showAmountError = (msg: string | null) => {
-    amountErr.textContent = msg ?? "";
-    amountErr.hidden = !msg;
-    if (msg) amountIn.setAttribute("aria-invalid", "true"); else amountIn.removeAttribute("aria-invalid");
-  };
+  const showAmountError = amountWarning.show;
   /** No refundable purchase: disable the dependent fields + submit and empty them (no stale amount or placeholder). */
   const applyLock = () => {
     const lock = type.value === "REFUND" && refAvail ? refundLock(refAvail.onDate, refAvail.onCard) : { locked: false, dateLocked: false };
@@ -319,7 +361,7 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
     setNote(merchantNote, notes?.merchant ?? null);
     setNote(descNote, notes?.description ?? null);
     setNote(amountNote, notes?.amount ?? null);
-    showAmountError(orig && amountIn.value.trim() ? refundAmountError(amountIn.value, remainingRefundable(orig)) : null);
+    showAmountError(amountTextError(amountIn.value) ?? (orig && amountIn.value.trim() ? refundAmountError(amountIn.value, remainingRefundable(orig)) : null));
   };
   const loadOriginals = async (keep?: string) => {
     const seq = ++loadSeq, card = cardSel.value;
@@ -360,7 +402,7 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
   f.append(
     field("Card", cardSel), typeField,
     refField,  // refund: the original purchase first, since the amount pre-fill and bound depend on it
-    (() => { const d = field("Date", dateIn); d.append(futureNote(dateIn), datePaid); return d; })(),
+    boxed("Date", dateIn, "txn-date", dateBox(dateIn, "Date"), futureNote(dateIn), datePaid),
     amountField,
     merchantField,
     descField,
@@ -382,11 +424,16 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
       const err = orig ? refundAmountError(amountIn.value, remainingRefundable(orig)) : null;
       if (err) { showAmountError(err); amountIn.focus(); return; }  // inline, nothing sent
     }
+    // said under the box it is about, nothing sent
+    const amountProblem = amountSaveError(amountIn.value), mccProblem = t === "PURCHASE" ? mccSaveError(mcc.input.value) : null;
+    showAmountError(amountProblem);
+    if (t === "PURCHASE") mccWarning.show(mccProblem);
+    if (amountProblem || mccProblem) { (amountProblem ? amountIn : mcc.input).focus(); return; }
     if (emi && !tenure.value) throw new ParseError("Choose an EMI tenure");
     const body: TransactionBody = {
       card_id: cardSel.value,
       txn_date: val(f, "txn_date"),
-      merchant: merchant.input.value.trim(),
+      merchant: entryText(mOptions, merchant.input.value.trim()),
       description: val(f, "description").trim(),
       amount_paise: parseRupeesToPaise(val(f, "amount")),
       txn_type: t,
@@ -419,15 +466,21 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
   payCard.addEventListener("change", syncPayPaid);
   payDate.addEventListener("change", syncPayPaid);
   payDate.addEventListener("input", syncPayPaid);
-  const payDateField = field("Payment date", payDate);
-  payDateField.append(futureNote(payDate), payPaid);
+  const payDateField = boxed("Payment date", payDate, "pay-date", dateBox(payDate, "Payment date"), futureNote(payDate), payPaid);
   syncPayPaid();
+  const payAmount = textInput("amount", "", { inputmode: "decimal", required: true, placeholder: AMOUNT_PLACEHOLDER });
+  const payWarning = inputWarning(payAmount, "pay-amount-error");
+  payAmount.setAttribute("aria-describedby", "pay-amount-error");
+  payAmount.addEventListener("input", () => payWarning.show(amountTextError(payAmount.value)));
   const pf = h("form", { class: "form grid2", autocomplete: "off" },
     field("Card", payCard),
-    field("Amount ₹", textInput("amount", "", { inputmode: "decimal", required: true })),
+    boxed("Amount ₹", payAmount, "pay-amount", payAmount, payWarning.el),
     payDateField,
     h("div", { class: "row end span2" }, h("button", { type: "submit", class: "btn primary" }, "Record payment")));
   wire(pf, async () => {
+    const problem = amountSaveError(payAmount.value);
+    payWarning.show(problem);
+    if (problem) { payAmount.focus(); return; }
     const paise = parseRupeesToPaise(val(pf, "amount"));
     if (paise === 0) throw new ParseError("Amount must be greater than ₹0");
     await save(ctx, done(`The payment of ${formatPaise(paise)}`, "recorded"), () => api.recordPayment(uid, val(pf, "card_id"), paise, val(pf, "payment_date") || undefined));
@@ -624,7 +677,7 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
               : cur.unlinked ? badge("UNLINKED REFUND", "ok") : badge("READY", "ok")),
           cur.issues.length ? h("ul", { class: "issues" }, cur.issues.map((x) => h("li", null, x))) : null,
           cur.skip ? null : h("div", { class: "form grid2 flag-fields" },
-            (() => { const d = field("Date", date); d.append(futureNote(date)); return d; })(), field("Amount ₹", amt), field("Type", typeSel),
+            boxed("Date", date, `import-date-${cur.line}`, dateBox(date, `Date, line ${cur.line}`), futureNote(date)), field("Amount ₹", amt), field("Type", typeSel),
             hasMcc ? field("MCC (optional)", mcc) : null,
             cur.txn_type === "REFUND" ? field("Original purchase", refPick) : null),
           h("div", { class: "row wrap flag-actions" },
@@ -724,20 +777,12 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
   const label = (t: SilverTxn) => (t.txn_type === "PAYMENT" ? "Card payment" : t.merchant_raw || t.merchant_key);
   const signed = (t: SilverTxn) => (t.txn_type === "PURCHASE" || t.txn_type === "FEE" ? t.amount_paise : -t.amount_paise);
 
-  async function deleteTxn(t: SilverTxn): Promise<void> {
+  async function deleteTxn(t: SilverTxn, opener: HTMLElement | null): Promise<void> {
     if (t.refund_count > 0) {
       toast("warn", "Delete the refund first", [`${t.refund_count} refund${t.refund_count === 1 ? " points" : "s point"} at this purchase. Delete ${t.refund_count === 1 ? "it" : "them"}, then the purchase.`], 8000);
       return;
     }
-    const what = `${TYPE_LABEL[t.txn_type].toLowerCase()} of ${formatPaise(t.amount_paise)}`;
-    const effects = [
-      `Removes the ${what}${t.txn_type === "PAYMENT" ? "" : ` at ${label(t)}`} on ${shortDate(t.txn_date)}.`,
-      t.is_emi_converted ? `Its EMI plan and all ${t.emi_tenure_months} instalments (posted and upcoming) go with it.` : "",
-      t.txn_type === "PURCHASE" ? "Its rewards are removed, and any reward cap room it used is freed for other spend." : "",
-      t.txn_type === "REFUND" ? "The rewards it reversed are restored." : "",
-      "Statements, balances and rewards are recalculated. This cannot be undone.",
-    ].filter(Boolean).join(" ");
-    if (!(await confirmDialog(`Delete this ${TYPE_LABEL[t.txn_type].toLowerCase()}?`, effects, "Delete", true))) return;
+    if (!(await askDelete(t, opener))) return;
     try {
       const res = await api.deleteTransaction(uid, t.txn_id);
       toastRun(res, done(`The ${TYPE_LABEL[t.txn_type].toLowerCase()} of ${formatPaise(t.amount_paise)}`, "deleted"));
@@ -749,9 +794,9 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
   }
 
   /** EMI schedule of one purchase, loaded when the user asks for it. */
-  function emiDetail(t: SilverTxn, host: HTMLElement): Promise<void> {
+  function emiDetail(t: SilverTxn, show: (n: HTMLElement) => void): Promise<void> {
     // a failure is said here, with Retry, rather than in a toast
-    return loadInto<HTMLElement, EmiRow[]>(h, (n) => host.replaceChildren(n), "The schedule",
+    return loadInto<HTMLElement, EmiRow[]>(h, show, "The schedule",
       async () => (await api.emiSchedules(uid, { txn_id: t.txn_id })).data, (rows) => {
       const posted = rows.filter((r) => r.is_posted);
       const next = rows.find((r) => !r.is_posted);
@@ -775,62 +820,72 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
   let ledger = new Map<string, LedgerEntry[]>();
   let ledgerLoaded = false;
 
-  /** The receipt slip: a native modal dialog that fades and settles in, and plays that back before it is removed.
-   *  Esc, a click on the backdrop and the header × all go through one close(), which runs once. Focus returns to the
-   *  row's ⋮ button. */
-  function showDetails(t: SilverTxn, opener: HTMLElement | null): void {
-    const slip = slipFor(t as TxnRow, { title: label(t), date: shortDate(t.txn_date), cardName: cardName(t.card_id) }, ledger.get(t.txn_id), ledgerLoaded);
-    const dlg = h("dialog", { class: "slip", "aria-labelledby": "slip-title" });
+  /** A small modal about one row: it fades and settles in, and plays that back before it is removed. Esc, a click on the
+   *  backdrop and the buttons inside all go through one close(), which runs once and then calls `closed`. */
+  function slipDialog(t: SilverTxn, attrs: Record<string, string>, build: (close: () => void) => HTMLElement, closed: () => void): HTMLDialogElement {
+    const dlg = h("dialog", { class: `slip txn-page tone-${dialogTone(t)}`, ...attrs });
     let closing = false;
     const close = () => {
       if (closing) return;
       closing = true;
       dlg.classList.remove("open");
-      const finish = () => { dlg.close(); dlg.remove(); opener?.focus(); };
+      const finish = () => { dlg.close(); dlg.remove(); closed(); };
       if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) { finish(); return; }
       let ended = false;
       const end = () => { if (!ended) { ended = true; finish(); } };
       dlg.addEventListener("transitionend", (e) => { if (e.target === dlg) end(); }, { once: false });
       setTimeout(end, SLIP_MS + 60);
     };
-    dlg.append(slipView<HTMLElement>(h, slip, close));
+    dlg.append(build(close));
     dlg.addEventListener("cancel", (e) => { e.preventDefault(); close(); });  // Esc
     dlg.addEventListener("click", (e) => { if (e.target === dlg) close(); });  // the backdrop is the dialog itself
     document.body.append(dlg);
     dlg.showModal();
-    const desc = dlg.querySelector<HTMLElement>(".slip-desc"), more = dlg.querySelector<HTMLButtonElement>(".slip-more");
-    if (desc && more) wireReadMore(desc, more);  // measured on screen: the button appears only for text cut at 2 lines
     requestAnimationFrame(() => requestAnimationFrame(() => { if (!closing) dlg.classList.add("open"); }));
+    return dlg;
   }
 
+  /** What is known of one transaction. Focus returns to the row's ⋮ button. */
+  function showDetails(t: SilverTxn, opener: HTMLElement | null): void {
+    const slip = slipFor(t as TxnRow, { title: label(t), date: shortDate(t.txn_date), cardName: cardName(t.card_id) }, ledger.get(t.txn_id), ledgerLoaded);
+    const dlg = slipDialog(t, { "aria-labelledby": "slip-title" }, (close) => slipView<HTMLElement>(h, slip, close), () => opener?.focus());
+    const desc = dlg.querySelector<HTMLElement>(".slip-desc"), more = dlg.querySelector<HTMLButtonElement>(".slip-more");
+    if (desc && more) wireReadMore(desc, more);  // measured on screen: the button appears only for text cut at 2 lines
+  }
+
+  /** Whether to go through with a delete. Cancel is first, so it has the focus. */
+  const askDelete = (t: SilverTxn, opener: HTMLElement | null): Promise<boolean> => new Promise((resolve) => {
+    let agreed = false;
+    const row = { type: TYPE_LABEL[t.txn_type], name: label(t), amount: formatPaise(t.amount_paise), date: shortDate(t.txn_date), emiMonths: t.is_emi_converted ? t.emi_tenure_months : null };
+    slipDialog(t, { class: "slip txn-page tone-late", role: "alertdialog", "aria-labelledby": "delete-title", "aria-describedby": "delete-line" },
+      (close) => deleteView<HTMLElement>(h, row, close, () => { agreed = true; close(); }), () => { opener?.focus(); resolve(agreed); });
+  });
+
   function txnItem(t: SilverTxn): HTMLElement {
-    const detail = h("div", { class: "emi-detail", hidden: true, id: `emi-${t.txn_id}` });
-    let detailLoaded = false;
-    const toggle = t.is_emi_converted
-      ? h("button", { type: "button", class: "btn sm ghost emi-toggle", "aria-expanded": "false", "aria-controls": detail.id }, "Schedule ▸")
-      : null;
+    const detailId = `emi-${t.txn_id}`, room = t.is_emi_converted ? slideRoom({ id: detailId }) : null;
+    let open = false, content: HTMLElement | null = null; // what was loaded last: a second look asks for nothing
+    const showDetail = () => room?.replaceChildren(...(open && content ? [content] : []));
+    const toggle = room ? h("button", { type: "button", class: "btn sm ghost fold emi-toggle", "aria-expanded": "false", "aria-controls": detailId }, "Schedule") : null;
     toggle?.addEventListener("click", () => {
-      const open = detail.hidden;
-      detail.hidden = !open;
+      open = !open;
       toggle.setAttribute("aria-expanded", String(open));
-      toggle.textContent = open ? "Schedule ▾" : "Schedule ▸";
-      if (open && !detailLoaded) { detailLoaded = true; void emiDetail(t, detail).catch(() => { detailLoaded = false; }); }
+      if (content) showDetail();
+      else if (open) void emiDetail(t, (n) => { content = h("div", { class: "emi-detail" }, n); showDetail(); }).catch(() => { content = null; });
     });
-    const amount = signed(t);
+    const amount = signed(t), category = categoryOf(t);
     const menu: HTMLElement = kebab(`Actions for ${label(t)} on ${shortDate(t.txn_date)}`, [
       { label: "View Details", run: () => showDetails(t, menu.querySelector<HTMLElement>(".kebab-btn")) },
-      { label: "Delete…", danger: true, run: () => deleteTxn(t) }]);
-    return h("li", { class: "item txn-item" },
+      { label: "Delete…", danger: true, run: () => deleteTxn(t, menu.querySelector<HTMLElement>(".kebab-btn")) }]);
+    return h("li", { class: `item txn-item tone-${txnTone(t)}` },
       h("div", { class: "item-main" },
         h("div", { class: "item-title" },
           h("span", { class: "txn-name" }, label(t)),
-          t.txn_type !== "PURCHASE" ? badge(t.is_unlinked_refund ? "Refund · unlinked" : TYPE_LABEL[t.txn_type], t.txn_type === "PAYMENT" || t.txn_type === "REFUND" ? "ok" : "warn") : null),
+          t.txn_type !== "PURCHASE" ? badge(t.is_unlinked_refund ? "Refund · unlinked" : TYPE_LABEL[t.txn_type], "tone-badge") : null),
         h("div", { class: "txn-meta muted" }, `${shortDate(t.txn_date)} · ${cardName(t.card_id)}`),
-        h("div", { class: "txn-tags" }, mccBadge<HTMLElement>(h, t as TxnRow)),
-        toggle),
-      h("div", { class: `txn-amt num${amount < 0 ? " credit" : ""}` }, formatPaise(amount)),
+        h("div", { class: "txn-tags" }, category ? badge(category, "category") : null, mccBadge<HTMLElement>(h, t as TxnRow), toggle)),
+      h("div", { class: "txn-amt num" }, formatPaise(amount)),
       menu,
-      detail);
+      room?.el);
   }
 
   // Fix 3A: the card's (or every card's) history is loaded once, then filtered and sorted here; "Show more" pages
@@ -850,18 +905,24 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
   const fFrom = textInput("f_from", "", { type: "date" });
   const fTo = textInput("f_to", "", { type: "date" });
   const clearBtn = h("button", { type: "button", class: "btn ghost sm" }, "Clear filters");
-  const filterBox = h("details", { class: "disclosure history-filters" },
-    h("summary", null, "Filter"),
-    h("div", { class: "disclosure-body form grid2" },
-      field("Type", fType), field("Category", fCat), fMerchantField,
-      h("div", { class: "row wrap date-range" }, field("From", fFrom), field("To", fTo)),
-      h("div", { class: "row end span2" }, clearBtn)));
+  const filterForm = h("div", { class: "form grid2 history-filters" },
+    field("Type", fType), field("Category", fCat), fMerchantField,
+    h("div", { class: "row wrap date-range" }, boxed("From", fFrom, "history-from", dateBox(fFrom, "From")), boxed("To", fTo, "history-to", dateBox(fTo, "To"))),
+    h("div", { class: "row end span2" }, clearBtn));
+  const filterRoom = slideRoom({ id: "history-filters" });
+  const filterBtn = h("button", { type: "button", class: "btn sm ghost fold", "aria-expanded": "false", "aria-controls": "history-filters" }, "Filter");
+  filterBtn.addEventListener("click", () => {
+    const open = filterBtn.getAttribute("aria-expanded") !== "true";
+    filterBtn.setAttribute("aria-expanded", String(open));
+    filterRoom.replaceChildren(...(open ? [filterForm] : [])); // the choices are kept, and still apply, while it is closed
+  });
   const readFilter = (): HistoryFilter => ({ type: fType.value as HistoryFilter["type"], category: fCat.value, merchant: fMerchant.value, from: fFrom.value, to: fTo.value });
 
   const renderHistory = () => {
     const rows = sortHistory(filterHistory(all, filter), sortSel.value as SortKey);
     const n = filterCount(filter);
-    (filterBox.querySelector("summary") as HTMLElement).textContent = n ? `Filter (${n})` : "Filter";
+    filterBtn.textContent = n ? `Filter (${n})` : "Filter";
+    filterBtn.classList.toggle("on", n > 0);
     historyList.setAttribute("aria-label", `Transactions, ${SORT_OPTIONS.find(([k]) => k === sortSel.value)![1].toLowerCase()}`);
     if (!all.length) { put(historyHost, empty(filterSel.value ? "No transactions on this card yet." : "No transactions yet. Add one above or import a statement.")); return; }
     if (!rows.length) { put(historyHost, empty("No transactions match these filters.", h("button", { type: "button", class: "btn sm", onclick: () => clearBtn.click() }, "Clear filters"))); return; }
@@ -892,7 +953,7 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
     const keep = fCat.value;
     fCat.replaceChildren(...[["", "All categories"], ...categoriesIn(all).map((c) => [c, c])].map(([v, l]) => h("option", { value: v }, l)));
     fCat.value = categoriesIn(all).includes(keep) ? keep : "";
-    fMerchantBox.setOptions([...new Set(all.map(merchantName))].sort((a, b) => a.localeCompare(b)).map((v) => ({ value: v, label: v })));
+    fMerchantBox.setOptions([...new Set(all.map((t) => displayCase(merchantName(t))))].sort((a, b) => a.localeCompare(b)).map((v) => ({ value: v, label: v })));
     filter = readFilter();
     shown = PAGE;
     renderHistory();
@@ -913,13 +974,14 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
       h("h1", null, "Transactions"),
       importBtn),
     importPanel,
-    h("section", { class: "panel" }, h("h2", null, "Add a transaction"), f),
-    h("section", { class: "panel" }, h("h2", null, "Record a card payment"), pf,
-      h("p", { class: "muted" }, "To settle a whole statement in one go, use “Mark cleared” on a billed cycle in Overview.")),
+    h("div", { class: "txn-entry" },
+      h("section", { class: "panel band tone-spend" }, bandHead("Add a transaction", "New entry", "A purchase, a refund or a card fee."), f),
+      h("section", { class: "panel band tone-clear" }, bandHead("Record a card payment", TYPE_LABEL.PAYMENT, "Money you paid to the card."), pf,
+        h("p", { class: "muted" }, "To settle a whole statement in one go, use “Mark cleared” on a billed cycle in Overview."))),
     h("section", { class: "panel" },
       h("div", { class: "row between wrap history-head" }, h("h2", null, "Transaction history"),
-        h("div", { class: "row wrap history-controls" }, cards.length > 1 ? filterSel : null, sortSel)),
-      filterBox,
+        h("div", { class: "row wrap history-controls" }, cards.length > 1 ? filterSel : null, sortSel, filterBtn)),
+      filterRoom.el,
       historyHost));
   return root;
 }

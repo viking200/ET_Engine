@@ -9,10 +9,9 @@ import { firstState } from "../notify";
 import { MORE_ALERTS } from "../overviewAlertText";
 import { checkOverviewAlerts, type OverviewNotifyState, peekOverviewAlerts, setOverviewNotify, type Snapshot } from "../overviewAlerts";
 import { dueSwitch, extraSwitches, notSavedNote, overviewNote } from "../overviewNotifyView";
-import { createSlide } from "../slide";
 import type { Ctx } from "../state";
 import type { Card, CycleSummary, EmiRow } from "../types";
-import { badge, busy, confirmDialog, disclosure, empty, h, table, toast, toastError, toastRun, todayIso } from "../ui";
+import { badge, busy, confirmDialog, disclosure, empty, h, slideRoom, table, toast, toastError, toastRun, todayIso } from "../ui";
 
 /** The newest statements are listed whatever their status; older ones only while something is left to pay. */
 const STATEMENTS_SHOWN = 3;
@@ -21,7 +20,7 @@ const STATEMENTS_SHOWN = 3;
 export async function renderOverview(ctx: Ctx): Promise<HTMLElement> {
   const uid = ctx.user.user_id;
   const [cards, summary, emi] = await Promise.all([api.listCards(uid), api.cycleSummary(uid), api.emiSchedules(uid)]);
-  const root = h("div", { class: "stack overview" });
+  const root = h("div", { class: "stack overview layered" });
 
   if (!cards.length) {
     root.append(h("section", { class: "panel" }, empty("Welcome! Start by adding a card — then add transactions to see statements and rewards.",
@@ -58,12 +57,6 @@ function showSwitches(host: HTMLElement, rows: HTMLElement[]): void {
     shown.querySelector("input")!.checked = row.querySelector("input")!.checked;
     row.querySelectorAll("span").forEach((s, n) => { words[n]!.textContent = s.textContent; });
   });
-}
-
-/** Room under the switches that opens, closes and resizes smoothly (slide.ts). */
-function slideRoom(attrs: Record<string, unknown> | null = null) {
-  const inner = h("div", attrs), el = h("div", { class: "slide" }, inner);
-  return { el, ...createSlide<Node>(el, inner) };
 }
 
 /** "Notify me" (overviewAlerts.ts). Permission is asked for only when a switch is clicked. */

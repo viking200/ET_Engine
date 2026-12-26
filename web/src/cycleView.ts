@@ -141,7 +141,7 @@ export function rowFacts(facts: Fact[]): RowFacts {
 export const pastDue = (r: CycleSummary): boolean => !!r.due_date && r.due_date < r.as_of_date;
 
 /** The colour family of a row or figure (`.tone-*` in style.css); "" is neutral. Never the only sign: the words say it too. */
-export type Tone = "late" | "due" | "clear" | "reward" | "now" | "";
+export type Tone = "late" | "due" | "clear" | "reward" | "now" | "spend" | "";
 
 export function cycleTone(r: CycleSummary): Tone {
   if (r.cycle_status === "OPEN") return "now";

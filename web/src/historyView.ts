@@ -1,5 +1,6 @@
 // Transactions page presentation: paid-cycle notice (Fix 2B) and history sort/filter (Fix 3A).
 // Pure (no DOM). No billing math: net_due comes from gold_cycle_summary; this only picks and orders rows.
+import type { Tone } from "./cycleView";
 import type { CycleSummary, SilverTxn } from "./types";
 
 // --- Fix 2B: the selected card's cycle for a date is already paid -------------------------------------------
@@ -38,6 +39,11 @@ export const NO_FILTER: HistoryFilter = { type: "", category: "", merchant: "", 
 export const merchantName = (t: HistoryRow): string => (t.txn_type === "PAYMENT" ? "Card payment" : t.merchant_raw || t.merchant_key);
 /** Category is meaningful for purchases and refunds only (fees/payments have none to show or filter by). */
 export const categoryOf = (t: HistoryRow): string => (t.txn_type === "PURCHASE" || t.txn_type === "REFUND" ? t.category : "");
+
+/** The colour family of a row (`.tone-*` in style.css): money back to the card, a charge by the bank, or plain spend. The
+ *  badge says the same in words. */
+export const txnTone = (t: Pick<HistoryRow, "txn_type">): Tone =>
+  (t.txn_type === "PAYMENT" || t.txn_type === "REFUND" ? "clear" : t.txn_type === "FEE" ? "due" : "now");
 
 /** Distinct categories present, for the filter select. */
 export function categoriesIn(rows: HistoryRow[]): string[] {

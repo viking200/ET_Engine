@@ -2,7 +2,8 @@
 // detail (check names such as UNMAPPED_MERCHANT_RATE, bps rates/thresholds, row counts) lives in System Health only.
 import type { RunPayload } from "./types";
 
-export type ToastKind = "ok" | "warn" | "error" | "info";
+/** `removed` is a success too: something is gone, as asked. */
+export type ToastKind = "ok" | "removed" | "warn" | "error" | "info";
 export interface ToastSpec { kind: ToastKind; title: string; lines: string[]; ms?: number }
 
 export const SEE_HEALTH = "Details are in System Health.";
@@ -12,12 +13,15 @@ export function done(subject: string, verb: string): string {
   return `${subject} is ${verb} successfully.`;
 }
 
+/** Whether `done()` was about a removal. A quoted name before the verb cannot pass for one. */
+const isRemoval = (what: string): boolean => / is (deleted|removed)\b[^“”]* successfully\.$/.test(what);
+
 /** Toast for a write and the pipeline run it triggered. `what` is the plain acknowledgement (see done()). */
 export function runToast(run: Pick<RunPayload, "status"> | null | undefined, what: string): ToastSpec {
   switch (run?.status) {
     case "FAILED": return { kind: "error", title: "Your change could not be processed.", lines: [SEE_HEALTH], ms: 10000 };
     // SUCCESS, WARN (routine: System Health) and DQ_FAILED (the page banner carries that warning; one, not two)
-    default: return { kind: "ok", title: what, lines: [] };
+    default: return { kind: isRemoval(what) ? "removed" : "ok", title: what, lines: [] };
   }
 }
 

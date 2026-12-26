@@ -26,7 +26,48 @@ before their commit; all of that work is on `main`.
   that alert may go out again.
 - **Commit title:** `01dbf6b` (V3-6) keeps its original remote subject, `<commit-message>`. Deferred to PR/merge cleanup.
 
-## Overview rebuild: layers, tones, motion (2026-12-26, uncommitted)
+## Transactions: merchant casing, removal toasts (2026-12-26)
+**1462/1462 vitest** (1458 + 4), web build green. pytest not run: no Python, SQL, contract or API change.
+- **Merchant list** (`combo.ts`): options read as they are then entered; names all in capitals are shown in normal casing
+  (`displayCase`). `entryText` still sends the merchant's own text, so what is stored does not change.
+- **Toast kind `removed`** (`actionToast.ts`): amber, for "deleted" / "removed from" acknowledgements on every page.
+
+## Transactions final polish: focus cue, delete, toast (2026-12-26)
+**1458/1458 vitest** (1455 + 3), web build green. pytest not run: no Python, SQL, contract or API change.
+- **Focus cue:** underline, glow and tinted label on every box in use but the amounts. To take it out: delete the block between
+  the `FOCUS CUE` comments in `style.css`, the class `focus-cue` in `pages/transactions.ts` and its tests in
+  `transactionsView.test.ts`.
+- **Delete question:** coral whatever is deleted; Delete filled, Cancel outlined and focused first.
+- **Toast:** teal, amber, coral or blue rail and title. It is one component, so every page shows it so.
+
+## Transactions polish: dropdowns, calendar, details, delete (2026-12-26, uncommitted)
+**1455/1455 vitest** (1432 + 23), typecheck and web build green. pytest not run: no Python, SQL, contract or API change. Checked in
+headless Edge, old build against new.
+- **Dropdowns** are still real `<select>` elements, drawn by CSS (`appearance: base-select`, all under `.txn-page`). A browser
+  without it shows its own list. Drawn so, an arrow key on a closed one would open it; `selectKeys.ts` keeps it stepping.
+- **Calendar** (`datePicker.ts`, arithmetic in `calendar.ts`): the boxes stay `<input type="date">`, so display, typing and ISO
+  value are the browser's. Only its popup is replaced, and only where it can be switched off (Chromium, Safari).
+- **View Details** (`slipView`): rail and type pill in the row's tone, amount, a grid of six, then rule, reward, EMI and refunds.
+- **Delete** (`deleteView`): the target, one line, Cancel and Delete. An EMI plan that goes with a purchase is still named.
+- **Limit:** a value picked in the calendar, or stepped with an arrow key, reaches the page as a scripted event. The CardLedger
+  mark's "unsaved edits" question (`createDirtyTracker`) counts only trusted ones, so such a pick alone does not raise it.
+
+## Transactions rebuild: tones, input warnings, motion (2026-12-26, uncommitted)
+**1432/1432 vitest** (1386 + 46), typecheck and web build green. pytest not run: no Python, SQL, contract or API change. Checked
+in headless Edge, old build against new.
+- **Layout** (`pages/transactions.ts`): Add a transaction (blue band) and Record a card payment (teal band), side by side from
+  1000 px; history rows with a rail, type badge, category and MCC pills and a coloured amount (`txnTone` in `historyView.ts`).
+- **Warnings** (`numericInput.ts`): letters in an amount or the MCC are pointed out under the box while typing; saving then
+  sends nothing and goes to the box. `money.ts` and `mcc.ts` still decide what is sent.
+- **Two earlier decisions changed on request:** rows show the category again, and the Add-a-transaction MCC box has
+  `maxlength="4"`. A paste or fifth digit that would not fit is refused whole with a warning (`limitMccLength`), so 54112 never
+  turns into 5411. The rule modal's MCC box is as it was.
+- **EMI:** with no tenures on the card, the switched-off box says why. Filter, tenure, warnings and EMI schedules open through
+  `slideRoom` (`ui.ts`), which clips only while it moves, so a merchant list can drop out of it.
+- **Shared look:** tones, washes, slides and disclosures are now styled under `.layered`, the root class of Overview and
+  Transactions. Overview renders as before.
+
+## Overview rebuild: layers, tones, motion (2026-12-26, committed `8fb2052`)
 **1386/1386 vitest** (1364 + 22 in `overviewView.test.ts`, no existing test changed), typecheck and web build green. pytest not
 run: no Python, SQL, contract or API change. Checked in headless Edge, old build against new.
 - **Layers** (`pages/overview.ts`): one hero panel per card (Amount due, Available credit, Cashback; Current Cycle and EMI

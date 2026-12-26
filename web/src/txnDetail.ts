@@ -1,7 +1,9 @@
-// Transaction history only: the MCC badge on each row and the read-only "View Details" receipt slip. Pure and
-// display-only: it reads what the API already returns and writes nothing. Only things a person can read are shown:
+// Transaction history only: the MCC badge on each row, the read-only "View Details" slip and the question before a
+// delete. Pure and display-only: it reads what the API already returns and writes nothing. Only things a person can read are shown:
 // no internal IDs, hashes, source files or raw paise. The elements are made through the `h` passed in, so they
 // render in tests without a DOM.
+import { cycleLabel, type Tone } from "./cycleView";
+import { txnTone, TYPE_NAMES } from "./historyView";
 import { formatPaise } from "./money";
 import type { MakeEl } from "./mccFix";
 import type { LedgerRow, SilverTxn } from "./types";
@@ -31,10 +33,12 @@ export function ledgerByTxn<T extends Pick<LedgerEntry, "txn_id">>(rows: readonl
 // --- View Details: a receipt slip ------------------------------------------------------------------------------
 export interface Line { label: string; value: string }
 export interface Slip {
-  title: string; date: string;
+  title: string; date: string; type: string; tone: Tone;
   amount: string; category: string; mcc: string;
-  /** Reward band: one set of lines per ledger entry, or one note when there is none. */
-  rewards: Line[]; rewardNote: string | null;
+  /** One entry: how it was capped and whether it is settled. Several: how many (each is then in `rewards`). None: why. */
+  rewardStatus: string;
+  /** What each ledger entry earned or reversed, and by which rule. */
+  rewards: Line[];
   /** Only what is active: an EMI plan, refunds recorded, or what a refund is of. Empty for an ordinary purchase. */
   extras: Line[];
   card: string; cycle: string; description: string;
@@ -44,16 +48,23 @@ const ENTRY: Record<LedgerEntry["entry_type"], string> = { ACCRUAL: "Reward earn
 const CAP: Record<LedgerEntry["cap_status"], string> = { APPLIED: "Applied in full", PARTIAL_CAP: "Partly capped", CAPPED: "Capped", EXCLUDED: "Excluded" };
 const SETTLEMENT: Record<LedgerEntry["settlement_status"], string> = { UNSETTLED: "Not settled yet", SETTLED: "Settled" };
 
+/** A dialog is about one row, so plain spend gets the accent with its tints there, not the bare rail of the list. */
+export function dialogTone(t: Pick<SilverTxn, "txn_type">): Tone {
+  const tone = txnTone(t);
+  return tone === "now" ? "spend" : tone;
+}
+
 /** `title` and `date` are shown as the caller words them (merchant name, formatted date). */
 export function slipFor(t: TxnRow, o: { title: string; date: string; cardName: string }, entries: readonly LedgerEntry[] | undefined, ledgerLoaded = true): Slip {
-  const list = entries ?? [];
+  const list = entries ?? [], [only] = list;
+  const cap = (e: LedgerEntry) => CAP[e.cap_status] ?? e.cap_status, settlement = (e: LedgerEntry) => SETTLEMENT[e.settlement_status] ?? e.settlement_status;
   const rewards: Line[] = list.flatMap((e, i) => {
     const n = list.length > 1 ? ` ${i + 1}` : "";
     return [
       { label: `Matched rule${n}`, value: e.rule_name || "—" },
       { label: `${ENTRY[e.entry_type] ?? "Reward"}${n}`, value: formatPaise(e.signed_reward_paise) },
-      { label: `Cap status${n}`, value: CAP[e.cap_status] ?? e.cap_status },
-      { label: `Settlement${n}`, value: SETTLEMENT[e.settlement_status] ?? e.settlement_status },
+      // of a single entry these two are the reward status
+      ...(list.length > 1 ? [{ label: `Cap status${n}`, value: cap(e) }, { label: `Settlement${n}`, value: settlement(e) }] : []),
     ];
   });
   const extras: Line[] = [];
@@ -68,10 +79,11 @@ export function slipFor(t: TxnRow, o: { title: string; date: string; cardName: s
     if (t.refundable_paise) extras.push({ label: "Still refundable", value: formatPaise(t.refundable_paise) });
   }
   return {
-    title: o.title, date: o.date, amount: formatPaise(t.amount_paise),
+    title: o.title, date: o.date, type: t.is_unlinked_refund ? `${TYPE_NAMES.REFUND} · unlinked` : TYPE_NAMES[t.txn_type], tone: dialogTone(t), amount: formatPaise(t.amount_paise),
     category: t.txn_type === "PURCHASE" || t.txn_type === "REFUND" ? t.category : "", mcc: mccBadgeText(t),
-    rewards, rewardNote: list.length ? null : ledgerLoaded ? "No reward for this transaction" : "The rewards could not be loaded",
-    extras, card: o.cardName, cycle: t.billing_cycle, description: t.description ?? "",
+    rewards, rewardStatus: list.length > 1 ? `${list.length} entries, listed below` : only ? `${cap(only)} · ${settlement(only)}`
+      : ledgerLoaded ? "No reward for this transaction" : "The rewards could not be loaded",
+    extras, card: o.cardName, cycle: cycleLabel(t.billing_cycle), description: t.description ?? "",
   };
 }
 
@@ -81,26 +93,43 @@ const lines = <N>(h: MakeEl<N>, rows: readonly Line[]): N =>
 export const READ_MORE = "Read more";
 export const SHOW_LESS = "Show less";
 
-/** The slip: header (title, date, the one close control), the description (only when there is one), the amount strip
- *  (category left, MCC right), the reward band, and a footer line of card and billing cycle. The description is
- *  clamped to two lines; `wireReadMore` unhides its Read more button only when the text really overflows. */
+/** The slip: header (type, title, the one close control), the description (only when there is one), the amount, a grid of
+ *  what every transaction has, then the reward and whatever else is there. The description is clamped to two lines;
+ *  `wireReadMore` unhides its Read more button only when the text really overflows. */
 export function slipView<N>(h: MakeEl<N>, s: Slip, onClose: () => void): N {
+  const cell = (label: string, value: N | string) => h("div", { class: "slip-cell" }, h("dt", null, label), h("dd", null, value));
   return h("div", { class: "slip-card" },
     h("div", { class: "slip-head" },
-      h("div", { class: "slip-title" }, h("h3", { id: "slip-title" }, s.title), h("span", { class: "muted" }, s.date)),
+      h("div", { class: "slip-title" }, h("span", { class: "badge tone-badge" }, s.type), h("h3", { id: "slip-title" }, s.title)),
       h("button", { type: "button", class: "btn ghost slip-close", "aria-label": "Close", onclick: onClose }, "×")),
     s.description ? h("div", { class: "slip-note" },
       h("p", { class: "slip-desc", id: "slip-desc" }, s.description),
       h("button", { type: "button", class: "btn ghost sm slip-more", hidden: true, "aria-expanded": "false", "aria-controls": "slip-desc" }, READ_MORE)) : null,
-    h("div", { class: "slip-top" },
-      h("div", { class: "slip-amount num" }, s.amount),
-      h("div", { class: "slip-sub" },
-        h("span", { class: "slip-cat" }, s.category),
-        h("span", { class: `badge mcc-badge slip-mcc${s.mcc === "No MCC" ? " none" : ""}` }, s.mcc))),
-    h("div", { class: "slip-band" },
-      s.rewards.length ? lines(h, s.rewards) : h("p", { class: "muted" }, s.rewardNote ?? ""),
-      s.extras.length ? lines(h, s.extras) : null),
-    h("div", { class: "slip-foot muted" }, [s.card, s.cycle].filter(Boolean).join(" · ")));
+    h("div", { class: "slip-top" }, h("div", { class: "slip-amount num" }, s.amount)),
+    h("dl", { class: "slip-grid" },
+      cell("Date", s.date), cell("Card", s.card),
+      cell("Category", s.category ? h("span", { class: "badge category" }, s.category) : "—"),
+      cell("MCC", h("span", { class: `badge mcc-badge${s.mcc === "No MCC" ? " none" : ""}` }, s.mcc)),
+      cell("Reward status", s.rewardStatus), cell("Cycle", s.cycle || "—")),
+    s.rewards.length || s.extras.length ? h("div", { class: "slip-band" },
+      s.rewards.length ? lines(h, s.rewards) : null,
+      s.extras.length ? lines(h, s.extras) : null) : null);
+}
+
+// --- the question before a delete ------------------------------------------------------------------------------
+export const DELETE_LINE = "Cannot be undone. Updates rewards and balances.";
+
+/** What goes, in one line, and what that means, in another. An EMI plan goes with its purchase, so the line names it. */
+export function deleteView<N>(h: MakeEl<N>, t: { type: string; name: string; amount: string; date: string; emiMonths: number | null }, onCancel: () => void, onDelete: () => void): N {
+  return h("div", { class: "slip-card" },
+    h("h3", { id: "delete-title" }, `Delete this ${t.type.toLowerCase()}?`),
+    h("p", { class: "del-target" },
+      h("strong", null, t.name), h("span", { class: "del-amount" }, t.amount), h("span", null, t.date),
+      t.emiMonths ? h("span", { class: "badge category" }, `EMI plan · ${t.emiMonths} months`) : null),
+    h("p", { class: "del-line", id: "delete-line" }, DELETE_LINE),
+    h("div", { class: "row end" },
+      h("button", { type: "button", class: "btn", onclick: onCancel }, "Cancel"),
+      h("button", { type: "button", class: "btn del-btn", onclick: onDelete }, "Delete")));
 }
 
 /** The parts of a DOM element that `wireReadMore` uses, so it can be tested without a DOM. */

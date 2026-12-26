@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { done, lintToast, runToast, type ToastSpec, withNote } from "./actionToast";
 import { createBannerSlot } from "./banner";
-import { comboMatches, entryOptions, RULE_ONLY, ruleTargetOptions } from "./combo";
+import { comboMatches, displayCase, entryOptions, entryText, RULE_ONLY, ruleTargetOptions } from "./combo";
 import { css, keyframes, rule } from "./cssTestUtil";
 import { futureDateNote } from "./futureDate";
 import { localDateTime, plainCheck, plainConfigCheck } from "./healthText";
@@ -42,9 +42,23 @@ describe("add-a-transaction merchant options", () => {
 
   it("offers a rule-only merchant without any typing, and says it comes from a rule", () => {
     const options = entryOptions(known);
-    expect(comboMatches(options, "").map((o) => o.label)).toEqual(["SWIGGY", "BIGBASKET"]);
+    expect(comboMatches(options, "").map((o) => o.label)).toEqual(["Swiggy Bangalore", "Bigbasket"]);
     expect(options[0]).toMatchObject({ value: "Swiggy Bangalore", meta: "DINING" });
-    expect(options[1]).toMatchObject({ value: "BIGBASKET", meta: RULE_ONLY });
+    expect(options[1]).toMatchObject({ value: "Bigbasket", meta: RULE_ONLY });
+  });
+
+  it("lists a merchant as it is then entered, finds it as before, and sends the same text as before", () => {
+    const options = entryOptions([...known, { name: "ZOMATO", entry_text: "ZOMATO LTD MUMBAI", category: "DINING" } as KnownMerchant]);
+    for (const o of options) expect(o.label).toBe(o.value);
+    expect(options.map((o) => entryText(options, o.value))).toEqual(["Swiggy Bangalore", "BIGBASKET", "ZOMATO LTD MUMBAI"]);
+    expect(entryText(options, "Somewhere New")).toBe("Somewhere New");
+    for (const typed of ["SWIGGY", "swiggy bang", "bigb", "ltd mumbai"]) expect(comboMatches(options, typed), typed).toHaveLength(1);
+  });
+
+  it("changes letter case only, and only of names all in capitals", () => {
+    expect(["CORNER SHOP", "AMAZON.IN", "7-ELEVEN", "Swiggy", "iPhone Store", "KFC", "BIG  BAZAAR"].map(displayCase))
+      .toEqual(["Corner Shop", "Amazon.in", "7-Eleven", "Swiggy", "iPhone Store", "KFC", "Big  Bazaar"]);
+    for (const name of ["CAFÉ ÉTOILE", "İSTANBUL KEBAP", "A_B/C & D"]) expect(displayCase(name).toUpperCase(), name).toBe(name);
   });
 });
 

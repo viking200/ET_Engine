@@ -26,6 +26,11 @@
   --due: #c2740a; --due-text: #8f4c06; --due-bg: #fff7e8; --due-line: #f1d39c;
   --clear: #0d9488; --clear-text: #0f675f; --clear-bg: #edfaf7; --clear-line: #b5e2da;
   --reward: #6d5ae6; --reward-text: #5140c4; --reward-bg: #f4f2ff; --reward-line: #d5cef9;
+  /* spend = entering something (the accent, with tints); tag = a category or code, which says nothing about the money */
+  --spend-text: #1d4ed8; --spend-bg: #eff5ff; --spend-line: #c9dbfd;
+  --tag-text: #434c85; --tag-bg: #eef0fa; --tag-line: #d5d9ef;
+  --clear-cta: #0f766e; --clear-cta-text: #fff; --danger-cta: #c2402c; --danger-cta-text: #fff;
+  --pop-shadow: inset 0 1px 0 #fff, 0 1px 2px rgba(15, 23, 42, .06), 0 14px 32px -12px rgba(15, 23, 42, .3);
   --lift: inset 0 1px 0 #fff, 0 1px 2px rgba(15, 23, 42, .05), 0 12px 24px -20px rgba(15, 23, 42, .3);
   --wash-a: rgba(37, 99, 235, .07); --wash-b: rgba(109, 90, 230, .06);
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-size: 15px; line-height: 1.45; color-scheme: light;
@@ -47,6 +52,10 @@
   --due: #f5a524; --due-text: #fcc766; --due-bg: #2b2317; --due-line: #594524;
   --clear: #2dd4bf; --clear-text: #5eead4; --clear-bg: #112a30; --clear-line: #1f5054;
   --reward: #9d8cff; --reward-text: #beb3ff; --reward-bg: #222140; --reward-line: #423c7a;
+  --spend-text: #7dd3fc; --spend-bg: #11283a; --spend-line: #24506b;
+  --tag-text: #b3bbee; --tag-bg: #20264a; --tag-line: #39427a;
+  --clear-cta: #2dd4bf; --clear-cta-text: #0b0f19; --danger-cta: #ff7a66; --danger-cta-text: #0b0f19;
+  --pop-shadow: inset 0 1px 0 rgba(255, 255, 255, .05), 0 16px 36px -12px rgba(0, 0, 0, .85);
   --lift: inset 0 1px 0 rgba(255, 255, 255, .05), 0 14px 28px -22px rgba(0, 0, 0, .8);
   --wash-a: rgba(56, 189, 248, .07); --wash-b: rgba(139, 92, 246, .08);
 }
@@ -242,7 +251,7 @@ th, td { text-align: left; padding: .5rem .6rem; border-bottom: 1px solid var(--
    one fixed width and never scrolls, so a line of text cannot rewrap mid-motion; the banner stays opaque and only its
    transform moves (in: a short rise; out: a slide off the right edge). */
 .toasts { position: fixed; inset: auto; right: 1rem; bottom: 1rem; margin: 0; padding: 0; border: 0; background: none; color: var(--text); overflow: visible; display: grid; z-index: 50; width: min(420px, calc(100vw - 2rem)); height: fit-content; pointer-events: none; }
-.toast { grid-area: 1 / 1; align-self: end; position: relative; pointer-events: auto; padding: .7rem 2rem .7rem .9rem; border-radius: var(--radius); border: 1px solid var(--border); background: var(--panel); box-shadow: 0 4px 14px rgba(0, 0, 0, .18); font-size: .9em; line-height: 1.45; max-height: calc(100dvh - 2rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); overflow-y: auto; animation: toast-in 180ms ease-out backwards; transition: transform 180ms ease-in; }
+.toast { grid-area: 1 / 1; align-self: end; position: relative; pointer-events: auto; padding: .7rem 2rem .7rem .9rem; border-radius: var(--radius); border: 1px solid var(--border); background: var(--panel); box-shadow: var(--pop-shadow); font-size: .9em; line-height: 1.45; max-height: calc(100dvh - 2rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); overflow-y: auto; animation: toast-in 180ms ease-out backwards; transition: transform 180ms ease-in; }
 .toast.leaving { transform: translateX(calc(100% + 2rem + env(safe-area-inset-right, 0px))); pointer-events: none; }
 .toast.leaving:not(:last-child) { visibility: hidden; }  /* replaced: its successor is already in its place */
 @keyframes toast-in { from { transform: translateY(8px); } }
@@ -252,7 +261,12 @@ dialog .toasts { top: calc(.75rem + env(safe-area-inset-top, 0px)); bottom: auto
 .soft-warn { color: var(--warn-text); font-size: .85em; }
 .info-note { color: var(--accent); font-size: .85em; overflow-wrap: anywhere; }
 .mcc-undo .hint { min-width: 0; overflow-wrap: anywhere; }
-.toast.ok { border-left: 4px solid var(--ok); } .toast.warn { border-left: 4px solid var(--warn); } .toast.error { border-left: 4px solid var(--err); } .toast.info { border-left: 4px solid var(--accent); }
+/* the rail and the title say what kind it is: teal done, amber removed or look at this, coral failed, blue for
+   information */
+.toast.ok { border-color: var(--clear-line); border-left: 4px solid var(--clear); } .toast.ok strong { color: var(--clear-text); }
+.toast.warn, .toast.removed { border-color: var(--due-line); border-left: 4px solid var(--due); } .toast.warn strong, .toast.removed strong { color: var(--due-text); }
+.toast.error { border-color: var(--late-line); border-left: 4px solid var(--late); } .toast.error strong { color: var(--late-text); }
+.toast.info { border-color: var(--spend-line); border-left: 4px solid var(--accent); } .toast.info strong { color: var(--spend-text); }
 .toast .x, .banner .x { position: absolute; top: 2px; right: 6px; border: 0; background: none; color: var(--muted); font-size: 1.2rem; cursor: pointer; }
 .banner.dismissible { position: relative; padding-right: 2.25rem; } .banner .x { color: inherit; }
 dialog.dlg { border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); color: var(--text); padding: 1rem; width: min(440px, calc(100vw - 1.5rem)); }
@@ -282,6 +296,22 @@ dialog.dlg.wide { width: min(760px, calc(100vw - 1.5rem)); max-height: 92vh; } d
 /* Transactions */
 .txn-page { min-width: 0; }
 .page-head h1 { margin: 0; }
+/* the two entry panels: a coloured band and rail each (blue: spend, teal: money paid to the card), side by side when wide */
+.txn-page .txn-entry { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; align-items: start; }
+.txn-page .band { border-color: var(--tone-line); box-shadow: inset 3px 0 0 var(--tone), var(--lift); }
+.txn-page .band-head { margin: -1rem -1rem .9rem; padding: .7rem 1rem .75rem 1.15rem; border-bottom: 1px solid var(--tone-line); border-radius: calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0 0; background: var(--tone-bg); box-shadow: inset 3px 0 0 var(--tone); }
+.txn-page .band-head h2 { margin: 0; } .txn-page .band-head p { margin: .1rem 0 0; color: var(--tone-text); font-size: .88em; }
+.txn-page .tone-badge { display: inline-flex; align-items: center; gap: .4rem; padding: .1rem .6rem; border: 1px solid var(--tone-line); background: var(--tone-bg); color: var(--tone-text); }
+.txn-page .tone-badge::before { content: ""; width: .42rem; height: .42rem; border-radius: 50%; background: var(--tone); }
+.txn-page .band-head .tone-badge { background: var(--panel); }
+.txn-page .tone-clear .btn.primary { background: var(--clear-cta); border-color: var(--clear-cta); color: var(--clear-cta-text); }
+.txn-page .band :is(input, select):focus-visible { outline-color: var(--tone); border-color: var(--tone); }
+/* what is wrong with a box, right under it */
+.txn-page .field > .slide { margin-top: -.2rem; }
+.txn-page input[aria-invalid="true"] { border-color: var(--late); box-shadow: 0 0 0 3px color-mix(in srgb, var(--late) 18%, transparent); }
+.txn-page .band input[aria-invalid="true"]:focus-visible { outline-color: var(--late); border-color: var(--late); }
+.txn-page .field-error { display: flex; align-items: baseline; gap: .45rem; margin-top: .4rem; padding: .35rem .6rem; border: 1px solid var(--late-line); border-radius: 8px; background: var(--late-bg); color: var(--late-text); font-weight: 600; }
+.txn-page .field-error::before { content: "!" / ""; flex: none; width: 1.05rem; height: 1.05rem; border-radius: 50%; background: var(--late-text); color: var(--late-bg); font-size: .72rem; font-weight: 800; line-height: 1.05rem; text-align: center; }
 .btn.highlight { border-color: var(--accent); color: var(--accent); font-weight: 600; }
 .note { display: block; margin-top: .3rem; padding: .4rem .6rem; border-radius: 8px; background: var(--off-bg); color: var(--text); font-size: .85em; }
 .combo { position: relative; min-width: 0; }
@@ -290,7 +320,9 @@ dialog.dlg.wide { width: min(760px, calc(100vw - 1.5rem)); max-height: 92vh; } d
 .combo-opt.active, .combo-opt:active { background: var(--off-bg); }
 .combo-label { min-width: 0; overflow-wrap: anywhere; }
 .combo-meta { flex: none; color: var(--muted); font-size: .78em; font-weight: 600; letter-spacing: .03em; }
-.emi-row .row { align-items: flex-end; gap: .5rem 1.25rem; } .emi-row .check { min-height: 38px; } .emi-row .field { flex: 1 1 180px; }
+.emi-row { padding-top: 1.35rem; } .emi-row .check { width: fit-content; min-height: 38px; } .emi-row .field { max-width: 22rem; padding-top: .35rem; }
+.emi-row .check.unavailable { color: var(--muted); cursor: not-allowed; } .emi-row .unavailable input { cursor: not-allowed; }
+.emi-why { margin: .25rem 0 0; padding: .45rem .7rem; border: 1px dashed var(--field-border-hover); border-radius: 8px; background: var(--off-bg); color: var(--off); font-size: .88em; overflow-wrap: anywhere; }
 .import-panel { border-color: var(--accent); }
 .import-panel input[type=file] { width: 100%; min-width: 0; max-width: 100%; }
 .plain-list { margin: .25rem 0 .75rem; padding-left: 1.2rem; } .plain-list li { margin: .15rem 0; }
@@ -305,44 +337,115 @@ dialog.dlg.wide { width: min(760px, calc(100vw - 1.5rem)); max-height: 92vh; } d
 .issues { margin: .35rem 0 0; padding-left: 1.2rem; color: var(--warn-text); font-size: .9em; }
 
 /* Transaction history: compact rows, amount + ⋮ on the right, EMI schedule expands on demand */
-.history-head h2 { margin: 0; } .filter-select { width: auto; max-width: 100%; }
-.txn-item { align-items: flex-start; flex-wrap: wrap; }
-.txn-item .emi-detail { flex: 1 0 100%; }
+.history-head h2 { margin: 0; } .filter-select { width: auto; max-width: 100%; } .txn-page .filter-select { min-width: 10.5rem; }
+/* a row: who and when, what kind (category, code), how much, the menu; the rail and the amount take the row's tone */
+.txn-page .txn-item { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(7.5rem, auto) auto; gap: 0 .5rem; padding: .6rem .25rem .6rem 1rem; }
+.txn-page .txn-item::before { content: ""; position: absolute; left: 0; top: .65rem; bottom: .65rem; width: 3px; border-radius: 3px; background: var(--tone); }
+.txn-page .txn-item.tone-now::before { opacity: .55; }
+.txn-page .txn-item .item-main { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 0 1rem; align-items: center; }
+.txn-page .txn-item .txn-tags { grid-column: 2; grid-row: 1 / span 2; margin: 0; }
+.txn-page .txn-item > .slide { grid-column: 1 / -1; min-width: 0; }
+.txn-page .badge.category, .txn-page .mcc-badge { padding: .1rem .6rem; border: 1px solid var(--tag-line); background: var(--tag-bg); color: var(--tag-text); max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.txn-page .mcc-badge { border-color: var(--border); background: var(--off-bg); color: var(--off); }
+.txn-page .badge.mcc-badge.none { border: 1px dashed var(--border-hover); background: transparent; color: var(--muted); font-weight: 500; }
 .txn-name { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
 .txn-meta { margin-top: .1rem; }
 .txn-tags { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; margin-top: .25rem; font-size: .85em; }
 .badge.mcc-badge.none { background: transparent; color: var(--muted, var(--off)); border: 1px dashed var(--border); }
-/* View Details: a receipt slip. Closed state is the ease-in exit, .open the ease-out entrance (reduced motion: no transition). */
+/* View Details and the delete question: a slip with a rail in the row's tone, fading and settling in and out (reduced
+   motion: no transition). It never scrolls. */
 :root { --slip-ms: 180ms; }
-dialog.slip { border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); color: var(--text); padding: 0; overflow: visible;
-  width: min(380px, calc(100vw - 1.5rem)); opacity: 0; transform: translateY(8px) scale(.98);
-  transition: opacity var(--slip-ms) ease-in, transform var(--slip-ms) ease-in; }
-dialog.slip.open { opacity: 1; transform: none; transition-timing-function: ease-out; }
-dialog.slip::backdrop { background: rgba(0, 0, 0, .45); opacity: 0; transition: opacity var(--slip-ms) ease-in; }
-dialog.slip.open::backdrop { opacity: 1; transition-timing-function: ease-out; }
-.slip-card { padding: .85rem 1rem 1rem; display: grid; gap: .7rem; }
+dialog.slip { border: 1px solid var(--tone-line); border-radius: var(--radius); background: var(--panel); color: var(--text); padding: 0; overflow: visible;
+  box-shadow: inset 3px 0 0 var(--tone), inset 0 3px 0 var(--tone), 0 24px 48px -20px rgba(2, 6, 23, .55);
+  width: min(420px, calc(100vw - 1.5rem)); opacity: 0; transform: translateY(8px) scale(.98);
+  transition: opacity var(--slip-ms) ease-out, transform var(--slip-ms) ease-out; }
+dialog.slip.open { opacity: 1; transform: none; }
+dialog.slip::backdrop { background: rgba(2, 6, 23, .5); opacity: 0; transition: opacity var(--slip-ms) ease-out; }
+dialog.slip.open::backdrop { opacity: 1; }
+.slip-card { padding: 1rem 1.1rem 1.1rem 1.25rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: .8rem; } .slip-card > * { margin: 0; }
 .slip-head { display: flex; align-items: flex-start; justify-content: space-between; gap: .5rem; }
-.slip-title h3 { margin: 0; font-size: 1.05rem; overflow-wrap: anywhere; }
+.slip-title { min-width: 0; } .slip-title h3 { margin: .4rem 0 0; font-size: 1.1rem; overflow-wrap: anywhere; }
 .slip-close { padding: 0 .55rem; font-size: 1.3rem; line-height: 1.4; }
-.slip-top { text-align: center; padding: .6rem 0; border-top: 1px dashed var(--border); border-bottom: 1px dashed var(--border); }
-.slip-amount { font-size: 1.9rem; font-weight: 700; line-height: 1.2; }
-.slip-sub { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin: .5rem .25rem 0; padding-top: .5rem; border-top: 1px solid var(--border); color: var(--off); }
-.slip-cat { text-align: left; overflow-wrap: anywhere; }
-.slip-mcc { margin-left: auto; flex: none; }
+.slip-top { padding: .65rem .9rem; border: 1px solid var(--tone-line); border-radius: 8px; background: var(--tone-bg); }
+.slip-amount { font-family: var(--font-display); font-size: clamp(1.6rem, 7vw, 2.1rem); font-weight: 700; line-height: 1.2; text-align: left; white-space: normal; overflow-wrap: anywhere; color: var(--tone-text); }
+.slip-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem 1rem; }
+.slip-cell { min-width: 0; } .slip-cell dt { color: var(--muted); font-size: .8em; } .slip-cell dd { margin: .1rem 0 0; font-weight: 600; overflow-wrap: anywhere; }
 .slip-note { display: grid; justify-items: start; gap: .1rem; }
 .slip-desc { margin: 0; max-width: 100%; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .slip-desc.expanded { display: block; -webkit-line-clamp: unset; line-clamp: unset; }
 /* `.btn.sm` (two classes) sets the side padding and the ghost border is 1px wide, so this needs the same weight to sit flush. */
 .btn.slip-more { padding-left: 0; margin-left: 0; text-align: left; border-left-width: 0; color: var(--accent); }
-.slip-lines { display: grid; grid-template-columns: auto 1fr; gap: .2rem .9rem; margin: 0; }
-.slip-lines + .slip-lines { margin-top: .5rem; padding-top: .5rem; border-top: 1px dashed var(--border); }
-.slip-lines dt { color: var(--off); }
+.slip-band { padding-top: .75rem; border-top: 1px solid var(--border); font-size: .92em; }
+.slip-lines { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .25rem .9rem; margin: 0; }
+.slip-lines + .slip-lines { margin-top: .5rem; padding-top: .5rem; border-top: 1px solid var(--border); }
+.slip-lines dt { color: var(--muted); }
 .slip-lines dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
-.slip-band p { margin: 0; }
-.slip-foot { display: flex; flex-wrap: wrap; gap: .1rem .6rem; padding-top: .6rem; border-top: 1px dashed var(--border); font-size: .9em; }
-.txn-amt { flex: none; padding-top: .1rem; font-weight: 600; }
-.txn-amt.credit { color: var(--ok-text); }
-.emi-toggle { margin-top: .3rem; padding-left: 0; color: var(--accent); }
+/* delete: what goes, on one line where it fits */
+.del-target { display: flex; flex-wrap: wrap; align-items: center; gap: .1rem .55rem; padding: .55rem .8rem; border: 1px solid var(--tone-line); border-radius: 8px; background: var(--tone-bg); overflow-wrap: anywhere; }
+.del-target > * { min-width: 0; } .del-target strong::after, .del-amount::after { content: "·" / ""; margin-left: .55rem; color: var(--muted); font-weight: 400; } .del-amount { font-weight: 700; }
+.del-line { font-size: .95em; } #delete-title { font-size: 1.15rem; }
+/* Delete is the filled one; Cancel is outlined, as wide, and has the focus first */
+.txn-page.slip .row.end { gap: .6rem; } .txn-page.slip .row.end .btn { min-width: 6.5rem; border-color: var(--muted); font-weight: 600; }
+.txn-page.slip .row.end .del-btn { border-color: var(--danger-cta); background: var(--danger-cta); color: var(--danger-cta-text); box-shadow: 0 6px 16px -8px var(--danger-cta); }
+
+/* FOCUS CUE, start. To take it out: delete down to "FOCUS CUE, end" and the class `focus-cue` in pages/transactions.ts.
+   The box in use gets an underline, a soft glow and a tinted label. Never on an amount, nor over a warning. Colour only:
+   the focus ring, the caret and the text are the browser's as before. */
+.focus-cue { --cue: var(--accent); --cue-text: var(--spend-text); } .txn-page.focus-cue .band.tone-clear { --cue: var(--clear); --cue-text: var(--clear-text); }
+.focus-cue .lbl { transition: color var(--motion-fast); }
+.focus-cue .field:focus-within:not(:has([name="amount"])) > .lbl { color: var(--cue-text); }
+.focus-cue :is(select, input:not([type="checkbox"], [type="file"], [name="amount"], [aria-invalid="true"])):focus,
+.focus-cue .date-box:focus-within input { box-shadow: inset 0 -2px 0 var(--cue), 0 0 0 4px color-mix(in srgb, var(--cue) 14%, transparent); }
+/* FOCUS CUE, end */
+
+/* Dropdowns: the page's selects are real ones; where the browser lets a page draw their list, it is drawn like the other
+   menus here. Elsewhere the closed box looks the same and the list is the browser's. */
+@supports (appearance: base-select) {
+  .txn-page select, .txn-page select::picker(select) { appearance: base-select; }
+  .txn-page select { display: flex; align-items: center; justify-content: space-between; gap: .5rem; cursor: pointer; }
+  .txn-page select:disabled { cursor: not-allowed; }
+  .txn-page select::picker-icon { content: ""; flex: none; width: .42rem; height: .42rem; margin: -.2rem .15rem 0 0; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform var(--motion-fast); }
+  .txn-page select:open::picker-icon { transform: translateY(.2rem) rotate(-135deg); }
+  .txn-page select::picker(select) { min-width: anchor-size(self-inline); max-width: calc(100vw - 1rem); max-height: min(20rem, 60vh); margin-block: 4px; padding: .3rem; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius);
+    background: var(--panel); color: var(--text); box-shadow: var(--pop-shadow); opacity: 0; transform: translateY(-4px);
+    transition: opacity var(--motion-fast), transform var(--motion-fast), overlay var(--motion-fast) allow-discrete, display var(--motion-fast) allow-discrete; }
+  .txn-page select:open::picker(select) { opacity: 1; transform: none; }
+  @starting-style { .txn-page select:open::picker(select) { opacity: 0; transform: translateY(-4px); } }
+  .txn-page option { display: flex; align-items: center; gap: .75rem; min-height: 2.1rem; padding: .4rem .6rem; border-radius: 6px; white-space: normal; overflow-wrap: anywhere; cursor: pointer; }
+  .txn-page option:is(:hover, :focus-visible):not(:disabled) { outline: none; background: var(--off-bg); }
+  .txn-page option:focus-visible { box-shadow: inset 0 0 0 1.5px var(--accent); }
+  .txn-page option:checked { background: var(--spend-bg); color: var(--spend-text); font-weight: 600; }
+  .txn-page option:disabled { color: var(--muted); cursor: not-allowed; }
+  .txn-page option::checkmark { content: "✓" / ""; order: 1; margin-left: auto; }
+}
+
+/* The calendar of a date box (datePicker.ts). The box is the browser's own; its button and popup are replaced. */
+.txn-page .date-box { position: relative; min-width: 0; }
+.txn-page .date-box input { padding-right: 2.6rem; } .txn-page .date-box input::-webkit-calendar-picker-indicator { display: none; }
+.txn-page .date-btn { position: absolute; right: .3rem; top: 50%; width: 2rem; height: 2rem; margin-top: -1rem; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; }
+.txn-page .date-btn::before { content: ""; display: block; width: 1rem; height: .95rem; margin: auto; border: 1.5px solid currentColor; border-radius: 3px; background: linear-gradient(currentColor 0 0) 0 .2rem / 100% 1.5px no-repeat; }
+.txn-page .date-btn[aria-expanded="true"] { background: var(--spend-bg); color: var(--spend-text); } .txn-page .date-btn:disabled { opacity: .5; cursor: not-allowed; }
+.txn-page .cal { position: fixed; inset: auto; margin: 0; width: min(18.5rem, calc(100vw - 1rem)); padding: .6rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); color: var(--text);
+  box-shadow: var(--pop-shadow); opacity: 0; transform: translateY(-4px);
+  transition: opacity var(--motion-fast), transform var(--motion-fast), overlay var(--motion-fast) allow-discrete, display var(--motion-fast) allow-discrete; }
+.txn-page .cal:popover-open { opacity: 1; transform: none; }
+@starting-style { .txn-page .cal:popover-open { opacity: 0; transform: translateY(-4px); } }
+.txn-page .cal-head { display: flex; align-items: center; } .txn-page .cal-title { flex: 1; min-width: 0; font-family: var(--font-display); text-align: center; }
+.txn-page .cal-step { width: 2rem; min-height: 2rem; padding: 0; color: var(--muted); font-size: 1.15rem; line-height: 1; }
+.txn-page .cal-grid { margin: .35rem 0; } .txn-page .cal-row { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.txn-page .cal-weekday { padding: .25rem 0; color: var(--muted); font-size: .78em; font-weight: 600; text-align: center; }
+.txn-page .cal-day { height: 2.2rem; padding: 0; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--text); font: inherit; font-variant-numeric: tabular-nums; cursor: pointer; }
+.txn-page .cal-day.outside { color: var(--muted); }
+.txn-page .cal-day[aria-current="date"] { border-color: var(--accent); color: var(--spend-text); font-weight: 700; }
+.txn-page .cal-day[aria-selected="true"] { background: var(--accent); color: var(--accent-text); font-weight: 700; }
+.txn-page .cal-foot { display: flex; justify-content: space-between; padding-top: .45rem; border-top: 1px solid var(--border); } .txn-page .cal-today { border-color: var(--spend-line); color: var(--spend-text); font-weight: 600; }
+.txn-amt { font-size: 1.02rem; font-weight: 700; } .txn-page .tone-clear .txn-amt { color: var(--clear-text); } .txn-page .tone-due .txn-amt { color: var(--due-text); }
+/* buttons that open something in place (Filter, Schedule): the chevron of the disclosures */
+.txn-page .fold { display: inline-flex; align-items: center; gap: .5rem; color: var(--accent); font-weight: 600; }
+.txn-page .fold::before { content: ""; flex: none; width: .42rem; height: .42rem; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(-45deg); }
+.txn-page .fold[aria-expanded="true"]::before { transform: translateY(-.12rem) rotate(45deg); }
+.txn-page .fold.on { border-color: var(--spend-line); background: var(--spend-bg); color: var(--spend-text); }
+.txn-page .emi-detail .badge.ok { background: var(--clear-bg); color: var(--clear-text); }
 .emi-detail { margin-top: .35rem; padding: .6rem .7rem; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
 .emi-summary { margin: 0 0 .5rem; font-size: .9em; }
 .emi-sched { list-style: none; margin: 0; padding: 0; font-size: .88em; }
@@ -352,19 +455,26 @@ dialog.slip.open::backdrop { opacity: 1; transition-timing-function: ease-out; }
 .emi-sched li.upcoming { color: var(--muted); }
 .list-count { margin: .25rem 0 0; }
 
-/* Overview, in layers: where each card stands, the alert bar, the statements, the EMI instalments. Everything here is
-   scoped to .overview, so no other page changes. A tone (what a figure means, see the tokens) sets four properties that
+/* The layered look, shared by the pages whose root has .layered (Overview, Transactions); no other page changes. A tone (what a figure means, see the tokens) sets four properties that
    rails, tints and pills are drawn from. Panels are opaque: the backdrop never shows behind a table or an input. */
-.overview { --tone: var(--border-hover); --tone-text: var(--off); --tone-bg: var(--off-bg); --tone-line: var(--border); }
-.overview .tone-late { --tone: var(--late); --tone-text: var(--late-text); --tone-bg: var(--late-bg); --tone-line: var(--late-line); }
-.overview .tone-due { --tone: var(--due); --tone-text: var(--due-text); --tone-bg: var(--due-bg); --tone-line: var(--due-line); }
-.overview .tone-clear { --tone: var(--clear); --tone-text: var(--clear-text); --tone-bg: var(--clear-bg); --tone-line: var(--clear-line); }
-.overview .tone-reward { --tone: var(--reward); --tone-text: var(--reward-text); --tone-bg: var(--reward-bg); --tone-line: var(--reward-line); }
-.overview .tone-now { --tone: var(--accent); }
+.layered { --tone: var(--border-hover); --tone-text: var(--off); --tone-bg: var(--off-bg); --tone-line: var(--border); }
+.layered .tone-late, .txn-page.tone-late { --tone: var(--late); --tone-text: var(--late-text); --tone-bg: var(--late-bg); --tone-line: var(--late-line); }
+.layered .tone-due, .txn-page.tone-due { --tone: var(--due); --tone-text: var(--due-text); --tone-bg: var(--due-bg); --tone-line: var(--due-line); }
+.layered .tone-clear, .txn-page.tone-clear { --tone: var(--clear); --tone-text: var(--clear-text); --tone-bg: var(--clear-bg); --tone-line: var(--clear-line); }
+.layered .tone-reward { --tone: var(--reward); --tone-text: var(--reward-text); --tone-bg: var(--reward-bg); --tone-line: var(--reward-line); }
+.layered .tone-now { --tone: var(--accent); }
+.layered .tone-spend, .txn-page.tone-spend { --tone: var(--accent); --tone-text: var(--spend-text); --tone-bg: var(--spend-bg); --tone-line: var(--spend-line); }
 /* two still washes on opposite corners of the viewport, under every surface */
-.overview::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+.layered::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
   background: radial-gradient(min(56rem, 95vw) 32rem at 0 0, var(--wash-a), transparent 72%), radial-gradient(min(52rem, 95vw) 32rem at 100% 100%, var(--wash-b), transparent 72%); }
-.overview .panel { box-shadow: var(--lift); }
+.layered .panel { box-shadow: var(--lift); }
+/* slide.ts sets the row's height in px while it moves, and takes it off again at the end. Only then is anything clipped: a
+   list that drops out of a box inside must not be. */
+.layered .slide { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; }
+.layered .slide[style*="grid-template-rows"] { overflow: hidden; }
+.layered .slide.closed > div { opacity: 0; }
+
+/* Overview: where each card stands, the alert bar, the statements, the EMI instalments */
 .overview .card-head { display: flex; align-items: baseline; gap: .15rem .6rem; flex-wrap: wrap; } .overview .card-head h2 { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .overview .card-head .muted { min-width: 0; overflow-wrap: anywhere; }
 
@@ -392,9 +502,6 @@ dialog.slip.open::backdrop { opacity: 1; transition-timing-function: ease-out; }
 .overview .alert-note p { margin: 0; } .overview .alert-note p + p { margin-top: .25rem; }
 .overview .alert-note .budget-over { color: var(--late-text); font-weight: 600; } .overview .alert-note .muted { color: var(--tone-text); }
 .overview .alert-bar .inline-warn { margin-top: .6rem; }
-/* slide.ts sets the row's height in px while it moves, and takes it off again at the end */
-.overview .slide { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; overflow: hidden; }
-.overview .slide.closed > div { opacity: 0; }
 
 /* the statements: when, where it stands, the one figure that matters; what is behind it in one quiet line; the action
    in a place of its own. The rail repeats the tone of the status pill. */
@@ -421,18 +528,18 @@ dialog.slip.open::backdrop { opacity: 1; transition-timing-function: ease-out; }
 
 /* disclosures: a chevron that turns, and content that opens in place. Closed content stays out of the tab order and is
    still found by the browser's own search. Without ::details-content support they open at once. */
-.overview .disclosure { margin: 0; } .overview .statements > .disclosure { margin-top: .35rem; }
-.overview .disclosure > summary { display: flex; align-items: center; gap: .6rem; width: fit-content; max-width: 100%; margin-left: -.5rem; padding: .35rem .6rem .35rem .5rem; border-radius: 8px; list-style: none; }
-.overview .disclosure > summary::-webkit-details-marker { display: none; }
-.overview .disclosure > summary::before { content: ""; flex: none; width: .45rem; height: .45rem; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(-45deg); }
-.overview .disclosure[open] > summary::before { transform: translateY(-.12rem) rotate(45deg); }
-.overview .disclosure > .disclosure-body { padding: 0; }
-.overview .disclosure > .disclosure-body::before { content: ""; display: block; height: .35rem; } /* padding would keep a closed row open */
+.layered .disclosure { margin: 0; } .overview .statements > .disclosure { margin-top: .35rem; }
+.layered .disclosure > summary { display: flex; align-items: center; gap: .6rem; width: fit-content; max-width: 100%; margin-left: -.5rem; padding: .35rem .6rem .35rem .5rem; border-radius: 8px; list-style: none; }
+.layered .disclosure > summary::-webkit-details-marker { display: none; }
+.layered .disclosure > summary::before { content: ""; flex: none; width: .45rem; height: .45rem; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(-45deg); }
+.layered .disclosure[open] > summary::before { transform: translateY(-.12rem) rotate(45deg); }
+.layered .disclosure > .disclosure-body { padding: 0; }
+.layered .disclosure > .disclosure-body::before { content: ""; display: block; height: .35rem; } /* padding would keep a closed row open */
 @supports selector(::details-content) {
-  .overview .disclosure::details-content { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 0fr; opacity: 0;
+  .layered .disclosure::details-content { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 0fr; opacity: 0;
     transition: grid-template-rows var(--motion-slow), opacity var(--motion-slow), content-visibility var(--motion-slow) allow-discrete; }
-  .overview .disclosure[open]::details-content { grid-template-rows: 1fr; opacity: 1; }
-  .overview .disclosure > .disclosure-body { min-height: 0; overflow: clip; overflow-clip-margin: 6px; animation: none; } /* the margin keeps focus rings whole */
+  .layered .disclosure[open]::details-content { grid-template-rows: 1fr; opacity: 1; }
+  .layered .disclosure > .disclosure-body { min-height: 0; overflow: clip; overflow-clip-margin: 6px; animation: none; } /* the margin keeps focus rings whole */
 }
 
 @media (min-width: 901px) { .overview .cycle:not(:has(.cycle-more)) .cycle-state { grid-row: 1 / -1; } }
@@ -447,6 +554,17 @@ dialog.slip.open::backdrop { opacity: 1; transition-timing-function: ease-out; }
   .overview .kpi-grid .kpi { padding: .7rem .6rem .75rem .9rem; } .overview .kpi-grid .kpi:not(:first-child) .kpi-value { font-size: 1.1rem; }
   .overview .cycle-state { flex-direction: column; align-items: flex-start; }
   .overview .alert-switches { grid-template-columns: minmax(0, 1fr); }
+}
+@media (min-width: 1000px) {
+  .txn-page .txn-entry { grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); }
+  .txn-page .txn-entry > .tone-clear .form.grid2 { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 720px) {
+  .txn-page .cal-day { height: 2.5rem; } .txn-page option { min-height: 44px; }
+  .txn-page .band-head { margin: -.75rem -.75rem .75rem; padding: .65rem .75rem .7rem .95rem; }
+  .txn-page .band .btn.primary { width: 100%; }
+  .txn-page .txn-item { align-items: start; } .txn-page .txn-item .item-main { display: block; } .txn-page .txn-item .txn-tags { margin-top: .35rem; }
+  .txn-page .txn-amt { padding-top: .1rem; } .txn-page .txn-item { grid-template-columns: minmax(0, 1fr) auto auto; } .emi-row { padding-top: 0; }
 }
 @media (forced-colors: active) { .overview .notify-row input { appearance: auto; } .overview .notify-row input::before { content: none; } }
 
@@ -467,8 +585,9 @@ dialog.slip.open::backdrop { opacity: 1; transition-timing-function: ease-out; }
 }
 
 /* Transactions history: sort + filter (Fix 3A); paid-cycle note (Fix 2B) */
-.history-controls { gap: .5rem; min-width: 0; max-width: 100%; } .history-filters { margin: .25rem 0 .75rem; }
-.history-filters .date-range { grid-column: 1 / -1; gap: .75rem; } .history-filters .date-range .field { flex: 1 1 9rem; }
+.history-controls { gap: .5rem; min-width: 0; max-width: 100%; } .history-filters { margin: .6rem 0 .35rem; padding: .8rem .9rem; border: 1px solid var(--border); border-radius: var(--radius); background: color-mix(in srgb, var(--off-bg) 45%, var(--panel)); }
+.txn-page .history-filters input, .txn-page .history-filters select { background: var(--panel); }
+.history-filters .date-range { align-items: flex-start; gap: .75rem; } .history-filters .date-range .field { flex: 1 1 9rem; }
 .paid-note { font-style: italic; }
 
 /* Motion and hover feedback. Only transform, opacity and colours move. Page and panel backgrounds have no
@@ -478,13 +597,15 @@ dialog.slip.open::backdrop { opacity: 1; transition-timing-function: ease-out; }
 .tabs a { transition: color var(--ease-ui), border-color var(--ease-ui); }
 input:not([type=checkbox]), select, .panel, .kpi-grid .kpi { transition: border-color var(--ease-ui); }
 button.menu-item, .combo-opt { transition: background-color var(--ease-ui); }
-/* Overview (motion tokens): states in --motion-fast, turns and fades in --motion-base, space in --motion-slow */
-.overview .btn { transition: transform var(--motion-fast), background-color var(--motion-fast), border-color var(--motion-fast), opacity var(--motion-fast); }
-.overview .disclosure > summary, .overview .cycle, .overview .notify-row input { transition: background-color var(--motion-fast), border-color var(--motion-fast); }
-.overview .disclosure > summary::before, .overview .notify-row input::before { transition: transform var(--motion-base), background-color var(--motion-base); }
-.overview .slide { transition: grid-template-rows var(--motion-slow); } .overview .slide > div { transition: opacity var(--motion-base); }
-.overview .btn:active:not(:disabled) { transform: scale(.98); }
-.overview .disclosure > summary:active { background: var(--off-bg); }
+/* Layered pages (motion tokens): states in --motion-fast, turns and fades in --motion-base, space in --motion-slow */
+.layered .btn { transition: transform var(--motion-fast), background-color var(--motion-fast), border-color var(--motion-fast), opacity var(--motion-fast); }
+.layered .disclosure > summary, .overview .cycle, .overview .notify-row input { transition: background-color var(--motion-fast), border-color var(--motion-fast); }
+.layered .disclosure > summary::before, .overview .notify-row input::before { transition: transform var(--motion-base), background-color var(--motion-base); }
+.layered .slide { transition: grid-template-rows var(--motion-slow); } .layered .slide > div { transition: opacity var(--motion-base); }
+.txn-page .txn-item, .txn-page .cal-day, .txn-page .date-btn, .txn-page option { transition: background-color var(--motion-fast), color var(--motion-fast); } .txn-page .fold::before { transition: transform var(--motion-base); }
+.txn-page input:not([type=checkbox]), .txn-page select { transition: border-color var(--motion-fast), box-shadow var(--motion-fast); }
+.layered .btn:active:not(:disabled) { transform: scale(.98); }
+.layered .disclosure > summary:active { background: var(--off-bg); }
 
 @media (hover: hover) {
   .btn:hover:not(:disabled) { transform: translateY(-1px); }
@@ -496,7 +617,12 @@ button.menu-item, .combo-opt { transition: background-color var(--ease-ui); }
   button.menu-item:hover, .combo-opt:hover { background: var(--off-bg); }
   button.menu-item.danger:hover { background: var(--err-bg); }
   .overview .kpi-grid .kpi:hover { border-color: var(--tone); }
-  .overview .cycle:hover, .overview .disclosure > summary:hover { background: color-mix(in srgb, var(--off-bg) 60%, transparent); }
+  .layered .band:hover { border-color: var(--tone); }
+  .txn-page .cal-day:hover:not(:disabled, [aria-selected="true"]), .txn-page .date-btn:hover:not(:disabled) { background: var(--off-bg); }
+  .txn-page .del-btn:hover:not(:disabled) { border-color: var(--late-text); }
+  .txn-page .txn-item:hover, .txn-page .fold:not(.on):hover { background: color-mix(in srgb, var(--off-bg) 60%, transparent); }
+  .txn-page .tone-clear .btn.primary:hover:not(:disabled) { border-color: var(--clear-text); }
+  .overview .cycle:hover, .layered .disclosure > summary:hover { background: color-mix(in srgb, var(--off-bg) 60%, transparent); }
   .overview .cycle-act .btn:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 9%, var(--panel)); }
   .overview .notify-row input:hover:not(:checked) { border-color: var(--accent); }
 }
@@ -563,7 +689,9 @@ html.theme-revealing, html.theme-revealing *, html.theme-revealing *::before, ht
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
   .btn:hover, .btn:active { transform: none !important; }
-  .overview .disclosure::details-content { transition: none !important; } /* `*` does not reach this pseudo-element */
+  .layered .disclosure::details-content { transition: none !important; } /* `*` does not reach this pseudo-element */
+  .txn-page select::picker(select) { transition: none !important; } /* nor these two */
+  .txn-page select::picker-icon { transition: none !important; }
 }
 
 /* System Health / Setup checks: one plain-English finding per row */

@@ -2,6 +2,8 @@
 import type { KnownMerchant, MatchType, Rule } from "./types";
 
 export interface ComboOption { value: string; label: string; meta?: string; keywords?: string }
+/** `entry`: the text to send for this merchant. The box shows it in display casing. */
+export interface EntryOption extends ComboOption { entry: string }
 
 const norm = (s: string): string => s.toLowerCase().replace(/\s+/g, " ").trim();
 
@@ -14,11 +16,25 @@ export function comboMatches(options: ComboOption[], query: string): ComboOption
 /** Shown in place of a category for a merchant that so far only a reward rule names. */
 export const RULE_ONLY = "Reward rule";
 
-/** The Add-transaction Merchant box: every known merchant (history, mappings, rules); picking one enters the text
- *  the pipeline resolves back to it. */
-export function entryOptions(merchants: KnownMerchant[]): ComboOption[] {
-  return merchants.map((m) => ({ value: m.entry_text, label: m.name, meta: m.category || RULE_ONLY, keywords: m.entry_text }));
+/** A name written all in capitals (a statement's, or one the server keeps so), as one would write it: "CORNER SHOP" ->
+ *  "Corner Shop". Mixed case is left as typed, and so are short names, mostly initials ("KFC"). Only letter case changes. */
+export function displayCase(name: string): string {
+  if (name.trim().length <= 3 || name !== name.toUpperCase()) return name;
+  const shown = name.toLowerCase().replace(/(^|[\s\-_/&(])(\p{L})/gu, (_, before: string, letter: string) => before + letter.toUpperCase());
+  return shown.toUpperCase() === name ? shown : name; // a letter whose case does not convert back
 }
+
+/** The Add-transaction Merchant box: every known merchant (history, mappings, rules), shown as it is then entered. Typing
+ *  finds it by its name too. */
+export function entryOptions(merchants: KnownMerchant[]): EntryOption[] {
+  return merchants.map((m) => {
+    const shown = displayCase(m.entry_text);
+    return { value: shown, label: shown, meta: m.category || RULE_ONLY, keywords: `${m.name} ${m.entry_text}`, entry: m.entry_text };
+  });
+}
+
+/** What is sent for the text in the box: a known merchant's own text, which the pipeline resolves back to it, else as typed. */
+export const entryText = (options: EntryOption[], typed: string): string => options.find((o) => o.value === typed)?.entry ?? typed;
 
 /** What a merchant or category rule can name: what the user's history and merchant mappings already use, plus what
  *  their other rules name (so a rule made before any transaction is still offered). One entry per name, A to Z. */

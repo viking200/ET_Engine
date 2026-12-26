@@ -25,6 +25,12 @@ describe("toast motion (source text: there is no DOM here)", () => {
     expect(css).not.toMatch(/\.toast[,\s][^{}\n]*\{ animation: reveal/);
   });
 
+  it("a removal is amber, a save teal, a failure coral", () => {
+    expect(all).toMatch(/\.toast\.removed \{[^}]*solid var\(--due\)/);
+    expect(all).toMatch(/\.toast\.ok \{[^}]*solid var\(--clear\)/);
+    expect(all).toMatch(/\.toast\.error \{[^}]*solid var\(--late\)/);
+  });
+
   it("hides a replaced toast at once", () => {
     expect(rule(".toast.leaving:not(:last-child)")).toContain("visibility: hidden");
   });

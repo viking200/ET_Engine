@@ -3,7 +3,10 @@ import { all, h, press, tags, text } from "./fakeEl";
 import css from "./style.css?raw";
 import pageSrc from "./pages/transactions.ts?raw";
 import detailSrc from "./txnDetail.ts?raw";
-import { type LedgerEntry, ledgerByTxn, mccBadge, mccBadgeText, READ_MORE, SHOW_LESS, slipFor, slipView, type TxnRow, wireReadMore } from "./txnDetail";
+import {
+  DELETE_LINE, deleteView, dialogTone, type LedgerEntry, ledgerByTxn, mccBadge, mccBadgeText, READ_MORE, SHOW_LESS, slipFor, slipView, type TxnRow,
+  wireReadMore,
+} from "./txnDetail";
 
 const txn = (o: Partial<TxnRow> = {}): TxnRow => ({
   txn_id: "txn_9f3a1c7e2b4d5a6f8c0d1e2f", card_id: "f-axis", txn_date: "2026-12-10", posted_date: "2026-12-11", billing_cycle: "2026-12",
@@ -43,15 +46,17 @@ describe("history rows stay minimal", () => {
       expect(s, file).not.toMatch(/corr-on|corr-id|HIGHLIGHT|relatedTxnIds|applyHighlight|txnCorrId|ledgerCorrId|rule-label|data-txn/);
     }
   });
-  it("a row shows merchant, date, card, MCC and amount: no category, EMI badges or posted count", () => {
+  it("a row shows merchant, date, card, category, MCC and amount: no EMI badges or posted count", () => {
     const row = pageSrc.slice(pageSrc.indexOf("function txnItem"), pageSrc.indexOf("// Fix 3A"));
     expect(row).toContain("cardName(t.card_id)");
     expect(row).toContain("mccBadge");
+    expect(row).toContain('category ? badge(category, "category") : null');
+    expect(row).toContain("category = categoryOf(t)"); // none for a fee or a repayment, not the raw column
     expect(row).not.toMatch(/t\.category|emi_installments_posted|badge\(`EMI|badge\(t\.emi_status/);
   });
   it("View Details is the first menu item and Delete… is unchanged", () => {
     const view = pageSrc.indexOf('{ label: "View Details"');
-    const del = pageSrc.indexOf('{ label: "Delete…", danger: true, run: () => deleteTxn(t) }');
+    const del = pageSrc.indexOf('{ label: "Delete…", danger: true, run: () => deleteTxn(t, menu.querySelector<HTMLElement>(".kebab-btn")) }');
     expect(view).toBeGreaterThan(0);
     expect(del).toBeGreaterThan(view);
   });
@@ -66,13 +71,12 @@ describe("ledger grouping", () => {
 });
 
 describe("receipt slip content", () => {
-  it("header: title and date; top strip: amount, category, MCC; band: rule, reward, cap, settlement; footer: card, cycle, description", () => {
+  it("title, type, amount and what every transaction has; the reward's rule and amount, its cap and settlement as one status", () => {
     const s = slip();
-    expect(s).toMatchObject({ title: "BigBasket", date: "10 Dec 2026", category: "GROCERIES", mcc: "MCC 5311", card: "F_AXIS", cycle: "2026-12", description: "weekly" });
+    expect(s).toMatchObject({ title: "BigBasket", type: "Purchase", tone: "spend", date: "10 Dec 2026", category: "GROCERIES", mcc: "MCC 5311", card: "F_AXIS", cycle: "Dec 2026",
+      rewardStatus: "Applied in full · Not settled yet", description: "weekly" });
     expect(s.amount).toContain("1,234.50");
-    expect(Object.fromEntries(s.rewards.map((l) => [l.label, l.value]))).toEqual({
-      "Matched rule": "Grocery 5%", "Reward earned": "₹61.72", "Cap status": "Applied in full", "Settlement": "Not settled yet",
-    });
+    expect(Object.fromEntries(s.rewards.map((l) => [l.label, l.value]))).toEqual({ "Matched rule": "Grocery 5%", "Reward earned": "₹61.72" });
     expect(s.extras).toEqual([]);
   });
   it("MCC is the badge text only: no MCC source", () => {
@@ -101,10 +105,11 @@ describe("receipt slip content", () => {
     expect(f["Reward reversed 2"]).toBe("-₹1.00");
     expect(f["Cap status 2"]).toBe("Capped");
     expect(f["Settlement 2"]).toBe("Settled");
+    expect(s.rewardStatus).toBe("2 entries, listed below");
   });
   it("notes when there is no reward, or it could not be loaded", () => {
-    expect(slip(txn(), []).rewardNote).toBe("No reward for this transaction");
-    expect(slipFor(txn(), opts, undefined, false).rewardNote).toBe("The rewards could not be loaded");
+    expect(slip(txn(), []).rewardStatus).toBe("No reward for this transaction");
+    expect(slipFor(txn(), opts, undefined, false).rewardStatus).toBe("The rewards could not be loaded");
     expect(text(view(slip(txn(), [])))).toContain("No reward for this transaction");
   });
   it("category is left out where it means nothing (a card payment)", () => {
@@ -142,13 +147,14 @@ describe("receipt slip view", () => {
 
 describe("slip dialog: transition, dismissal and no scrolling", () => {
   const rule = (sel: string) => css.slice(css.indexOf(sel), css.indexOf("}", css.indexOf(sel)) + 1);
-  it("fades and settles with 150-200ms ease-out in / ease-in out, backdrop included", () => {
+  it("fades and settles for 180ms, ease-out both ways, backdrop included", () => {
     expect(css).toMatch(/--slip-ms:\s*180ms/);
     const closed = rule("dialog.slip {");
     expect(closed).toMatch(/opacity:\s*0/);
     expect(closed).toMatch(/transform:\s*translateY\(8px\) scale\(\.98\)/);
-    expect(closed).toContain("ease-in");
-    expect(rule("dialog.slip.open {")).toContain("ease-out");
+    expect(closed.match(/var\(--slip-ms\) ease-out/g)).toHaveLength(2);
+    expect(rule("dialog.slip::backdrop {")).toContain("var(--slip-ms) ease-out");
+    expect(css).not.toMatch(/slip[^\n]*ease-in\b/);
     expect(css).toContain("dialog.slip::backdrop");
     expect(css).toContain("dialog.slip.open::backdrop");
   });
@@ -162,7 +168,7 @@ describe("slip dialog: transition, dismissal and no scrolling", () => {
     expect(closed).not.toMatch(/max-height|overflow:\s*(auto|scroll)/);
   });
   it("Esc, backdrop and × share one close() that runs once, then restores focus", () => {
-    const fn = pageSrc.slice(pageSrc.indexOf("function showDetails"), pageSrc.indexOf("function txnItem"));
+    const fn = pageSrc.slice(pageSrc.indexOf("function slipDialog"), pageSrc.indexOf("function txnItem"));
     expect(fn).toMatch(/if \(closing\) return;\s*closing = true;/);
     expect(fn).toMatch(/"cancel", \(e\) => \{ e\.preventDefault\(\); close\(\); \}/);
     expect(fn).toMatch(/e\.target === dlg\) close\(\)/);
@@ -181,43 +187,66 @@ describe("Add a transaction: Description (optional)", () => {
   });
 });
 
-describe("slip: category / MCC split strip", () => {
-  const strip = () => all(view(), (x) => x.attrs.class === "slip-sub")[0]!;
-  it("category on the left, the MCC badge on the right, as separate elements", () => {
-    const kids = strip().kids as { tag: string; attrs: Record<string, unknown>; kids: unknown[] }[];
-    expect(kids).toHaveLength(2);
-    expect(String(kids[0]!.attrs.class)).toBe("slip-cat");
-    expect(text(kids[0] as never)).toBe("GROCERIES");
-    expect(String(kids[1]!.attrs.class)).toContain("slip-mcc");
-    expect(text(kids[1] as never)).toBe("MCC 5311");
-    expect(text(strip())).not.toContain("GROCERIES MCC");
+describe("slip: type, tone and the label / value grid", () => {
+  const cells = (t = txn(), e?: LedgerEntry[]) => Object.fromEntries(all(view(slip(t, e)), (x) => x.attrs.class === "slip-cell").map((c) => [text(tags(c, "dt")[0]!), tags(c, "dd")[0]!]));
+  it("has the same six cells for every transaction, two to a row", () => {
+    expect(Object.entries(cells()).map(([k, v]) => [k, text(v)])).toEqual([["Date", "10 Dec 2026"], ["Card", "F_AXIS"], ["Category", "GROCERIES"], ["MCC", "MCC 5311"],
+      ["Reward status", "Applied in full · Not settled yet"], ["Cycle", "Dec 2026"]]);
+    expect(css).toMatch(/\.slip-grid \{ display: grid; grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
   });
-  it("shows No MCC on the right when there is no code", () => {
-    const s = slipView(h, slip(txn({ txn_mcc_code: null })), () => {});
-    const sub = all(s, (x) => x.attrs.class === "slip-sub")[0]!;
-    expect(String((sub.kids[1] as unknown as { attrs: Record<string, unknown> }).attrs.class)).toContain("none");
-    expect(text(sub)).toContain("No MCC");
+  it("a repayment has no category and no code, and says so", () => {
+    const c = cells(txn({ txn_type: "PAYMENT", txn_mcc_code: null }), []);
+    expect([text(c.Category!), text(c.MCC!), text(c["Reward status"]!)]).toEqual(["—", "No MCC", "No reward for this transaction"]);
+    expect(String(tags(c.MCC!, "span")[0]!.attrs.class)).toContain("none");
   });
-  it("the strip is pulled apart in CSS: space-between with a divider", () => {
-    const r = css.slice(css.indexOf(".slip-sub {"), css.indexOf("}", css.indexOf(".slip-sub {")));
-    expect(r).toContain("justify-content: space-between");
-    expect(r).toContain("border-top");
-    expect(css).toMatch(/\.slip-mcc \{[^}]*margin-left: auto/);
+  it("the type is a pill in words, and its colour follows it: blue spend, teal money back, amber fee", () => {
+    const pill = (o: Partial<TxnRow>) => text(all(view(slip(txn(o))), (x) => x.attrs.class === "badge tone-badge")[0]!);
+    expect([pill({}), pill({ txn_type: "PAYMENT" }), pill({ txn_type: "FEE" }), pill({ txn_type: "REFUND" }), pill({ txn_type: "REFUND", is_unlinked_refund: true })])
+      .toEqual(["Purchase", "Repayment", "Card fee", "Refund", "Refund · unlinked"]);
+    expect((["PURCHASE", "REFUND", "PAYMENT", "FEE"] as const).map((txn_type) => dialogTone({ txn_type }))).toEqual(["spend", "clear", "clear", "due"]);
+    for (const tone of ["spend", "clear", "due"]) expect(css).toContain(`.txn-page.tone-${tone} { --tone:`);
+    expect(css).toMatch(/dialog\.slip \{[^}]*box-shadow: inset 3px 0 0 var\(--tone\)/);
+  });
+  it("leaves the lower part out when there is nothing to put in it", () => {
+    expect(all(view(slip(txn(), [])), (x) => x.attrs.class === "slip-band")).toHaveLength(0);
+  });
+});
+
+describe("the question before a delete", () => {
+  const row = { type: "Purchase", name: "BigBasket", amount: "₹1,234.50", date: "10 Dec 2026", emiMonths: null as number | null };
+  const ask = (o = {}, log: string[] = []) => deleteView(h, { ...row, ...o }, () => log.push("cancel"), () => log.push("delete"));
+  it("is a title, the target, one line and two buttons", () => {
+    const v = ask();
+    expect(text(tags(v, "h3")[0]!)).toBe("Delete this purchase?");
+    expect(all(v, (x) => x.attrs.class === "del-target")[0]!.kids.map((k) => text(k))).toEqual(["BigBasket", "₹1,234.50", "10 Dec 2026"]);
+    expect(DELETE_LINE).toBe("Cannot be undone. Updates rewards and balances.");
+    expect(tags(v, "p").map(text).filter((t) => t === DELETE_LINE)).toHaveLength(1);
+    expect(tags(v, "button").map(text)).toEqual(["Cancel", "Delete"]);
+  });
+  it("still names the EMI plan that goes with a purchase", () => {
+    expect(text(ask({ emiMonths: 6 }))).toContain("EMI plan · 6 months");
+    expect(text(ask())).not.toContain("EMI");
+  });
+  it("each button does its own thing, and Cancel comes first (it gets the focus)", () => {
+    const log: string[] = [], v = ask({}, log);
+    press(v, "Cancel"); press(v, "Delete");
+    expect(log).toEqual(["cancel", "delete"]);
+  });
+  it("only Delete goes on to the API; every other way out counts as Cancel", () => {
+    expect(pageSrc).toContain("if (!(await askDelete(t, opener))) return;");
+    expect(pageSrc).toContain("() => { agreed = true; close(); }), () => { opener?.focus(); resolve(agreed); }");
   });
 });
 
 describe("slip: description placement, 2-line clamp and Read more", () => {
   const order = (n: ReturnType<typeof view>) => (n.kids as { attrs: Record<string, unknown> }[]).map((k) => String(k.attrs.class));
-  it("sits in the upper region (after the header, before the amount strip), not in the footer", () => {
-    expect(order(view())).toEqual(["slip-head", "slip-note", "slip-top", "slip-band", "slip-foot muted"]);
-    const foot = all(view(), (x) => String(x.attrs.class).startsWith("slip-foot"))[0]!;
-    expect(text(foot)).toBe("F_AXIS · 2026-12");
-    expect(text(foot)).not.toContain("weekly");
+  it("sits in the upper region (after the header, before the amount)", () => {
+    expect(order(view())).toEqual(["slip-head", "slip-note", "slip-top", "slip-grid", "slip-band"]);
   });
   it("is omitted completely when empty or blank", () => {
     for (const d of [null, ""]) {
       const v = slipView(h, slip(txn({ description: d })), () => {});
-      expect(order(v)).toEqual(["slip-head", "slip-top", "slip-band", "slip-foot muted"]);
+      expect(order(v)).toEqual(["slip-head", "slip-top", "slip-grid", "slip-band"]);
       expect(all(v, (x) => String(x.attrs.class ?? "").includes("slip-desc"))).toHaveLength(0);
     }
   });
@@ -259,7 +288,7 @@ describe("slip: description placement, 2-line clamp and Read more", () => {
     expect(f.attrs["aria-expanded"]).toBe("false");
   });
   it("is measured once the dialog is on screen, and the slip stays non-scrolling and single-close", () => {
-    const fn = pageSrc.slice(pageSrc.indexOf("function showDetails"), pageSrc.indexOf("function txnItem"));
+    const fn = pageSrc.slice(pageSrc.indexOf("function slipDialog"), pageSrc.indexOf("function txnItem"));
     expect(fn.indexOf("dlg.showModal()")).toBeLessThan(fn.indexOf("wireReadMore(desc, more)"));
     expect(css.slice(css.indexOf("dialog.slip {"), css.indexOf("}", css.indexOf("dialog.slip {")))).not.toMatch(/max-height|overflow:\s*(auto|scroll)/);
   });

@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 import { describe, expect, it } from "vitest";
-import { css, media, rule } from "./cssTestUtil";
+import { contrast, css, hex, media, rule } from "./cssTestUtil";
 import { amountDueTone, cycleFacts, cycleTone, groupCycles, pastDue, rowFacts, splitStatements } from "./cycleView";
 import { type El, h } from "./fakeEl";
 import type { OverviewNotifyState } from "./overviewAlerts";
@@ -164,16 +164,6 @@ describe("room that opens and closes smoothly", () => {
 
 describe("Overview styling (style.css)", () => {
   const LIGHT = rule(":root"), DARK = rule(':root[data-theme="dark"]');
-  const hex = (block: string, name: string): string => new RegExp(`--${name}:\\s*(#[0-9a-f]{3,6})\\b`, "i").exec(block)![1]!;
-  const luminance = (colour: string): number => {
-    const full = colour.length === 4 ? colour.replace(/[0-9a-f]/gi, "$&$&") : colour;
-    const [r, g, b] = [1, 3, 5].map((i) => parseInt(full.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
-    return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
-  };
-  const contrast = (a: string, b: string): number => {
-    const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
-    return (hi! + 0.05) / (lo! + 0.05);
-  };
 
   it.each([["light", LIGHT], ["dark", DARK]])("%s: every tone's words reach 4.5:1 on its tint and on a panel, its rail 3:1 on the tint", (_, block) => {
     for (const tone of ["late", "due", "clear", "reward"]) {
@@ -189,17 +179,17 @@ describe("Overview styling (style.css)", () => {
   it("moves for 150 to 220ms, ease-out, from three tokens", () => {
     const tokens = [...LIGHT.matchAll(/--motion-\w+:\s*(\d+)ms ([\w-]+);/g)].map((m) => [Number(m[1]), m[2]]);
     expect(tokens).toEqual([[150, "ease-out"], [180, "ease-out"], [220, "ease-out"]]);
-    const own = css.split("\n").filter((l) => /\.overview\b.*transition:/.test(l) && !l.includes("transition: none"));
+    const own = css.split("\n").filter((l) => /\.(overview|layered|txn-page)\b.*transition:/.test(l) && !l.includes("transition: none"));
     expect(own.length).toBeGreaterThan(3);
     for (const line of own) expect(line).not.toMatch(/\d+m?s\b/); // tokens only
   });
 
   it("reduced motion also reaches the opening of a disclosure, which `*` does not", () => {
-    expect(media("(prefers-reduced-motion: reduce)")).toContain(".overview .disclosure::details-content { transition: none !important; }");
+    expect(media("(prefers-reduced-motion: reduce)")).toContain(".layered .disclosure::details-content { transition: none !important; }");
   });
 
   it("has two still washes behind everything, and no animation, cursor or image of its own", () => {
-    const wash = rule(".overview::before");
+    const wash = rule(".layered::before");
     expect(wash).toContain("position: fixed");
     expect(wash).toContain("z-index: -1");
     expect(wash).toContain("pointer-events: none");
@@ -209,14 +199,19 @@ describe("Overview styling (style.css)", () => {
       expect(alphas).toHaveLength(2);
       expect(Math.max(...alphas)).toBeLessThanOrEqual(0.08);
     }
-    const own = [...css.matchAll(/^\s*\.overview\b[^{]*\{([^}]*)\}/gm)].map((m) => m[1]!).join("\n");
-    expect(own).not.toMatch(/animation: (?!none)|url\(|cursor: (?!pointer)/);
+    const own = [...css.matchAll(/^\s*\.(?:overview|layered|txn-page)\b[^{]*\{([^}]*)\}/gm)].map((m) => m[1]!).join("\n");
+    expect(own).not.toMatch(/animation: (?!none)|url\(|cursor: (?!pointer|not-allowed)/);
   });
 
-  it("belongs to Overview alone: its rows, tones and alert bar are styled only under .overview", () => {
+  it("no other page changes: Overview's parts are styled only under .overview, tones and slides only on layered pages", () => {
     const plain = css.replace(/\/\*[\s\S]*?\*\//g, "");
-    for (const m of plain.matchAll(/[^{};]*\.(?:cycle|cycles|cycle-[a-z]+|tone-[a-z]+|slide|alert-[a-z]+|kpi-quiet|kpi-sub)\b[^{};]*\{/g))
-      for (const part of m[0].split(",")) expect(part.trim()).toMatch(/^\.overview\b/);
+    const scoped = (parts: RegExp, scope: RegExp) => {
+      const found = [...plain.matchAll(/[^{};]+(?=\{)/g)].flatMap((m) => m[0].split(",")).filter((part) => parts.test(part));
+      expect(found.length).toBeGreaterThan(5);
+      for (const part of found) expect(part.trim()).toMatch(scope);
+    };
+    scoped(/\.(cycle|cycles|cycle-[a-z]+|alert-[a-z]+|kpi-quiet|kpi-sub)\b/, /^\.overview\b/);
+    scoped(/\.(tone-[a-z]+|slide)\b/, /^\.(overview|layered|txn-page)\b/);
   });
 });
 

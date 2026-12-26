@@ -2,6 +2,7 @@ import { runToast, type ToastKind, type ToastNote, withNote } from "./actionToas
 import { describeError } from "./api";
 import { BANNER_LEAVE_MS, createBannerSlot } from "./banner";
 import { type ComboOption, comboMatches } from "./combo";
+import { createSlide } from "./slide";
 import { TRANSITION_HINT, createTransitions, isSkipKey, type TransitionKind, type TransitionView } from "./transition";
 import type { RunPayload } from "./types";
 
@@ -202,6 +203,13 @@ export function badge(text: string, kind = ""): HTMLElement {
 
 export function disclosure(summary: string, ...body: Child[]): HTMLElement {
   return h("details", { class: "disclosure" }, h("summary", null, summary), h("div", { class: "disclosure-body" }, ...body));
+}
+
+/** A place whose content opens, closes and resizes smoothly (slide.ts; styled under `.layered`). `attrs` go on the element that
+ *  holds the content, which stays: a live region or an id that something points at belongs there. */
+export function slideRoom(attrs: Attrs | null = null): { el: HTMLElement; replaceChildren(...nodes: Node[]): void } {
+  const inner = h("div", attrs), el = h("div", { class: "slide" }, inner);
+  return { el, ...createSlide<Node>(el, inner) };
 }
 
 // --- row action menu (⋮) --------------------------------------------------------------------------
