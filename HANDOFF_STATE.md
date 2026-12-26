@@ -3,13 +3,32 @@
 ## Status
 **Phase 1, Phase 2, Stage 3A and Stage 3B complete and passing (2026-12-16).**
 **DE hardening in progress: PR B to PR G are merged to `main` (`311e385`, 2026-12-21). Next: not chosen yet.**
-Baseline on `main`: **515 pytest** (509 + 6 from PR G), **595/595 vitest**, `npm --prefix web run build` green.
-Sections below headed "uncommitted" were written before their commit; all of that work is now on `main`, except the
-Overview section and the five Budget Plotter sections directly below.
+**V3 hardening (V3-1 to V3-7) and the MatchKey pass after it are complete, committed and pushed on
+`feat/budget-draft-persistence` (`defc179`, 2026-12-26), not merged to `main` yet.**
+Baseline on the branch: **756 pytest**, **1364/1364 vitest**, typecheck and web build green. On `main` (`efb53ad`, PR #16, up to
+`4cc3a79`): 620 pytest, 941 vitest.
+Older sections still headed "uncommitted" (Overview Phase 3.2 and below), or with a "Next" that says to commit, were written
+before their commit; all of that work is on `main`.
 
-## After V3: names in mappings and reward rules (2026-12-26, uncommitted, `feat/budget-draft-persistence` on `888ccfb`)
+**Next:** manual QA, then a pull request to `main`.
+
+## Open items after V3 (none blocks the pull request)
+- **Cut merchant list (V3-5):** `dataset.merchant_categories` has the 1,000 merchants used last and does not say when it was
+  cut, so a category change of one that was left out can go unnoticed. An indicator needs a new `dataset` field.
+  - How many left-out merchants a saved draft keeps is parked at 0: they are dropped on save.
+  - One exception: a category whose merchants are all left out keeps its last list (`rebased` in `budgetBaseline.ts`).
+- **Two rules that differ only in spaces:** one card may hold both as active rules (`models.RuleTarget` keeps typed spaces,
+  `models.MatchKey` does not). Among rules of one rank, the one written as the purchase has it applies. DQ warns only when their
+  MCC lists differ. Refusing the second on save would change `test_mcc.py` and needs a decision on pairs already stored.
+- **One mapping (V3-4):** `GET /merchant-map/{map_id}` stays endpoint-only: a contract, and on purpose no call in `api.ts`.
+- **Alerts without the lock (V3-3):** without Web Locks, or after the 2 s wait, tabs do not take turns at `localStorage`. The
+  same alert sent twice shows once (same tag); of two different ones sent at the same moment, one record can be lost, so
+  that alert may go out again.
+- **Commit title:** `01dbf6b` (V3-6) keeps its original remote subject, `<commit-message>`. Deferred to PR/merge cleanup.
+
+## After V3: names in mappings and reward rules (2026-12-26, committed `defc179`)
 **756/756 pytest** (694 + 62, no existing test changed), **1364/1364 vitest** (no web file changed). No SQL, `row_hash`,
-contract or API schema change. Closes "Found, not fixed" of the V3-6 section.
+contract or API schema change.
 - **Was** (reproduced through the API): a name typed with two spaces, a tab or a no-break space inside kept them
   (`models.MatchKey`). A mapping pattern or reward rule written so never matched, and a priority given to such a category
   landed on another name. An accent typed after its letter did not match one typed with it. A name that only upper case
@@ -23,11 +42,8 @@ contract or API schema change. Closes "Found, not fixed" of the V3-6 section.
 - **Rows stored before** are not migrated or rewritten, but read as if they were saved now. At the next rebuild, a mapping
   or rule (an exclusion too) that never worked because of how it was typed starts to work.
 - No two names in the live and demo databases, `config/` or the fixture files collide; both databases rebuild identically.
-- **Merchant cap (V3-5):** parked by the user at 0, left-out merchants are dropped on save, no `dataset` change. One
-  exception, as the code was: a category whose merchants are all left out keeps its last list (`budgetBaseline.rebased`).
-- **Next:** manual QA and a pull request. `01dbf6b` (V3-6) still has the message `<commit-message>`.
 
-## V3-7: the web app has the server's limit on a target (2026-12-26, uncommitted, `feat/budget-draft-persistence` on `01dbf6b`)
+## V3-7: the web app has the server's limit on a target (2026-12-26, committed `888ccfb`)
 **694/694 pytest** (692 + 2), **1364/1364 vitest** (1335 + 29), typecheck and web build green. No Python source, SQL, contract
 or answer change. Checked in headless Edge, old build against new.
 - **Was** (reproduced in the browser): a target above 10^13 paise could be saved. The server refuses the whole plan for it, so
@@ -41,10 +57,8 @@ or answer change. Checked in headless Edge, old build against new.
 - `schemaVersion` stays 1: the stored payload has not changed.
 - **Limit:** until that target is changed or cleared, Save stays off and the 3/6 month choice waits, as for any amount the boxes
   cannot read.
-- **Next:** V3-1 to V3-7 are done, except for the merchant cap of V3-5 (see there), which needs a decision first. Then manual QA
-  and a pull request.
 
-## V3-6: name matching, with samples both sides run (2026-12-26, uncommitted, `feat/budget-draft-persistence` on `ccd8b59`)
+## V3-6: name matching, with samples both sides run (2026-12-26, committed `01dbf6b`)
 **692/692 pytest** (648 + 44), **1335/1335 vitest** (1287 + 48), typecheck and web build green. No SQL, API or answer
 change: the only production file is `web/src/budgetBaseline.ts`. Checked in headless Edge, old build against new.
 - **Was** (reproduced in the browser): `plain()` dropped vowel signs, so "दाल" -> "दिल" read "Category formatting changed", and so
@@ -59,41 +73,25 @@ change: the only production file is `web/src/budgetBaseline.ts`. Checked in head
   `python tests/test_contracts.py` does not write this file. Any other new file there still fails a test.
 - **Limit:** the final "s" is the only plural it knows, so कपड़ा -> कपड़े now reads "Looks renamed" (it was "formatting changed").
   The old priority is still suggested when the whole category moved.
-- **Found, not fixed:** a merchant mapping's category is only trimmed and upper-cased (`models.MatchKey`), so one with two spaces
-  inside is stored with both. A priority given to it lands on the name with one space (`budget_advisor._names`).
-- **Next:** V3-7, the target limit. From the V3 plan:
-  - The web app takes over the server's limit of 10^13 paise (`MAX_TARGET_PAISE`), which it does not know today, so a target the
-    server always refuses can be saved. An older draft above it keeps its priorities and shows the "too large" message.
-  - Files: `budgetView.ts` and `budgetDraft.ts`. Cases: exactly 10^13 paise, and one paisa above.
-  - Still open from V3-5: the merchant cap (see there).
+- A merchant mapping's names did not go through `normalize_text` yet; they do since `defc179` (After V3, above).
 
-## V3-5: a renamed category gets one question in every view (2026-12-26, uncommitted, `feat/budget-draft-persistence` on `2cf6e25`)
+## V3-5: a renamed category gets one question in every view (2026-12-26, committed `ccd8b59`)
 **648/648 pytest** (641 + 7), **1287/1287 vitest** (1276 + 11), typecheck and web build green. No SQL, request or field
 change. The fix is in the API alone: the built web app is byte for byte that of `2cf6e25`. Checked in headless Edge.
 - **Was** (reproduced through the API and in the browser): the same data asked "Confirm" in the 3-month view and "Assign
   tier", or nothing, in the 6-month one. Leaving a month out changed it too. An answer given in the 3-month view also
   dropped the old name's own priority, which the 6-month view still used.
 - **Fix:** `recorded_categories` (`budget_advisor.plan_budget`) is the stored categories with spending in the latest six
-  complete months or the month in progress, whatever is asked. Before, it was those in the months on screen. This closes
-  the V3-5 note at the end of the V3-2 section, and replaces "the months on screen" in the Phase 2 polish section.
+  complete months or the month in progress, whatever is asked. Before, it was those in the months on screen.
 - So an old name is in use until it has had no spending for six complete months. Until then the new name reads "Assign
   tier", or is not asked about if it was there before; after that, "Confirm".
 - No new field, so `contracts.py` and `contracts.ts` are as they were. `budget-plan.json` has two more real answers, one
   renamed category in both windows (`renamed_3_months`, `renamed_6_months`); the other five did not change.
 - **Limit:** with months left out, a view can reach back further than six complete months and still show the old name's
   row while the question calls it renamed.
-- **Not done:** the other half of V3-5 in the V3 plan, the merchant cap, which the brief did not list.
-  `dataset.merchant_categories` has the 1,000 merchants used last and does not say when it was cut, so a move by one that
-  was left out can go unnoticed. It needs a new `dataset` field, and a limit on how many of those a saved draft may keep.
-- **Next:** V3-6, name matching. Its notes:
-  - Shared name samples are to run in both Python and TypeScript.
-  - `normalize_text` stays the only identity rule; `plain()` only shapes suggestions.
-  - `plain()` treats "दाल" and "दिल" as the same name, and also "&" and "/". The planned fix is to keep vowel signs and
-    never match empty results.
-  - If the samples go into `web/src/contracts/`, extend `test_there_is_no_file_that_is_not_checked`, which allows only the
-    two files there now.
+- **Not done:** the other half of V3-5 in the V3 plan, the merchant cap: parked, see Open items.
 
-## V3-4: response contracts (2026-12-26, uncommitted, `feat/budget-draft-persistence` on `62f30ef`)
+## V3-4: response contracts (2026-12-26, committed `2cf6e25`)
 **641/641 pytest** (620 + 21), **1276/1276 vitest** (1223 + 53), typecheck and web build green. No SQL, request or answer
 change: 20 raw answers are byte for byte what they were. Not checked in a browser.
 - Server: `src/cc_engine/contracts.py`, set as `response_model` on `/budget-plan` and the five `/merchant-map` routes. An
@@ -104,9 +102,22 @@ change: 20 raw answers are byte for byte what they were. Not checked in a browse
 - Both sides are tested against `web/src/contracts/*.json`, real answers written by `python tests/test_contracts.py`
   (use the `.venv` python). pytest fails on any difference and never writes them.
 - **To change an answer:** `contracts.py`, then `types.ts` and `contracts.ts` (a new field as optional), then write the files again.
-- **Next:** V3-5. The month-window note at the end of the V3-2 section still holds, and the kept answers pin today's behaviour.
 
-## V3-2: alert records v2 (2026-12-26, uncommitted, `feat/budget-draft-persistence` on `30c7670`)
+## V3-3: one tab at a time, and no shared tags (2026-12-26, committed `62f30ef`)
+**1223/1223 vitest** (1007 + 216; `noWebLocks.test.ts` runs the alert tests a second time without Web Locks). No Python, SQL
+or API change.
+- **Turns:** `deliver` in `web/src/notify.ts` is async and the only way a page sends alerts. It waits for a Web Lock named after
+  the scope's record (`cc.notified.v2.<scope>`), then asks for switch and figures again, and reads, decides and writes in
+  that turn. While alerts are off it asks for no lock.
+- **Write hold:** a turn that wrote keeps the lock 100 ms more (`LOCK_HOLD_MS`), because browsers copy `localStorage` between
+  tabs in their own time. A turn that wrote nothing frees it at once.
+- **Fallback:** without Web Locks, when they refuse, or after waiting 2 s (`LOCK_WAIT_MS`), it goes on without the lock. See Open
+  items for what that can cost.
+- **First drawing:** a page waits at most 50 ms (`FIRST_DRAW_MS`) for the outcome, then draws what is known without it.
+- **Tags:** a notification is tagged with the newest statement it is news of and how often that has been news. So an older
+  statement turning up, or a repeat, no longer replaces one still showing without a sound.
+
+## V3-2: alert records v2 (2026-12-26, committed `184f9f5`)
 **1007/1007 vitest** (963 + 44), typecheck and web build green. No Python, SQL or API change, so pytest not run. The
 screens were not checked in a browser; the write guard was, in headless Edge with its storage full.
 - `cc.notified.v2.<scope>` holds `{run, alerts: [{key, against?, live, again?, day?, upTo?}]}`. No amounts in keys: the
@@ -127,7 +138,8 @@ screens were not checked in a browser; the write guard was, in headless Edge wit
 - **Write guard:** a write the storage refuses is tried once more without history; active and cleared records are never
   given up for it. Refused again, nothing is written, the old record stays, and the alert shows on the page only.
 - v1 keys are taken over in silence at the first check and left in place; profile deletion removes both.
-- `deliver` in `web/src/notify.ts` is the one synchronous read, decide and write: V3-3 puts its lock around it.
+- One read, decide and write (`send` in `web/src/notify.ts`), called only by `deliver`, which is async since V3-3 and gives it
+  one tab at a time.
 - **Two audit findings left as they are**, in neither V3-2's rules nor its preserve list. They come from the read-only
   audit of `4cc3a79`, whose report is not in the repo. Both were reproduced on this code on 2026-12-26 with a scratch
   test; the suite covers only the credit limit half of the first.
@@ -135,13 +147,6 @@ screens were not checked in a browser; the write guard was, in headless Edge wit
      (due soon, overdue), sends a new alert for the same condition. Carry-forward does not: its key has no due date.
   2. Improvement: going from over the limit down to high use sends "High utilization", once, if it was not sent before
      in that cycle.
-- **Found, not fixed:** a card's overdue or carried statements can reuse a notification tag (`repeats` in `notifyOnce`):
-  an older statement turning up after the newest was sent, or another one's repeat. If the earlier notification is still
-  showing, the browser replaces it without a sound.
-- **Next:** V3-3. For V3-4: `api.ts` has list, create, update and delete mapping wrappers and no get; keep get
-  schema/endpoint-only, add no wrapper for the test. For V3-5: `recorded_categories` covers only the months on screen
-  (`budget_advisor.py:335`, read by `inUse` in `budgetBaseline.ts`), so a rename can show "Confirm" in the 3-month view
-  and "Assign tier", or no question, in the 6-month view. Read from the code, not reproduced.
 
 ## V3-1: "Notify me" held back by the latest run (2026-12-26, committed `30c7670`)
 **963/963 vitest** (941 + 22), typecheck and web build green. No Python, SQL or API change, so pytest not run. Not
@@ -183,8 +188,9 @@ Python source changed), typecheck and web build green. No API, SQL or pipeline c
 **619/619 pytest** (617 + 2), **844/844 vitest** (822 + 22), typecheck and web build green. No SQL, pipeline, reward or
 date-cutoff change.
 - Fixed: a merchant sorted into an unused category, then Save or Keep, noted that category as existing, and a later real
-  move into it was not asked about. The plan now has `recorded_categories` (stored categories with spending in the months
-  on screen, whatever the request's `category_overrides`), and `budgetBaseline.inUse` uses it instead of the rows on screen.
+  move into it was not asked about. The plan now has `recorded_categories` (stored categories with spending in the latest six
+  complete months or the current one since V3-5, whatever the request's `category_overrides`), and `budgetBaseline.inUse`
+  uses it instead of the rows on screen.
 - Spelling changes: names alike once case, spaces, punctuation and a final "s" are ignored (`budgetBaseline.plain`; short
   names keep the "s") are one category: "Category formatting changed (A -> B). Prior tier was X - confirm if you want to
   keep it.", stored names as they are, the tier suggested and not applied, also while rows are left under the old spelling.
