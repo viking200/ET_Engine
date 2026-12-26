@@ -37,6 +37,7 @@ from .models import (
     UserConfig,
     profile_name_key,
 )
+from .parsing import match_key
 
 log = logging.getLogger(__name__)
 
@@ -206,14 +207,14 @@ def lint_config(cfg: UserConfig) -> list[ConfigIssue]:
             issues.append(ConfigIssue("WARN", "LABEL_SHARED_CAP", subject,
                                       "The name says it shares a cap, but no other active rule on this card shares it."))
 
-    categories = {m.category for m in cfg.mappings if m.is_active}
-    merchants = {m.canonical_merchant for m in cfg.mappings if m.is_active}
+    categories = {match_key(m.category) for m in cfg.mappings if m.is_active}
+    merchants = {match_key(m.canonical_merchant) for m in cfg.mappings if m.is_active}
     if cfg.mappings:
         for r in active:
-            if r.match_type == "CATEGORY" and r.match_value not in categories:
+            if r.match_type == "CATEGORY" and match_key(r.match_value) not in categories:
                 issues.append(ConfigIssue("WARN", "DEAD_RULE", f"rule {r.rule_id}",
                                           f"None of your merchant mappings uses the category “{r.match_value}”."))
-            if r.match_type == "MERCHANT" and r.match_value not in merchants:
+            if r.match_type == "MERCHANT" and match_key(r.match_value) not in merchants:
                 issues.append(ConfigIssue("WARN", "DEAD_RULE", f"rule {r.rule_id}",
                                           f"None of your merchant mappings uses the merchant “{r.match_value}”."))
 

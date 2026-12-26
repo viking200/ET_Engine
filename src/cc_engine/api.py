@@ -63,6 +63,7 @@ from .models import (
     CardSpec, EntityId, Mcc, MerchantMapping, MerchantMappingSpec, Name, PositivePaise, RewardRule, RewardRuleSpec,
     UserConfig, UserId, blank_to_none, split_mccs,
 )
+from .parsing import normalize_text
 from .pipeline import (
     DEFAULT_DB, DEFAULT_SQL_DIR, PROJECT_ROOT, DeleteRefused, PipelineError, PipelineResult, connect,
     delete_transaction, run_pipeline,
@@ -661,7 +662,7 @@ def _add_cap_names(con: duckdb.DuckDBPyConnection, uid: str, rows: list[dict[str
         mine = [r for r in rules if (r["card_id"], r["cap_group"]) == bucket]
         used = [s for s in spent if (s["card_id"], s["cap_group"]) == bucket
                 and s["cap_window_key"] == row["cap_window_key"]]
-        targets = lambda kind: {r["match_value"] for r in mine if r["match_type"] == kind}  # noqa: E731
+        targets = lambda kind: {normalize_text(r["match_value"]) for r in mine if r["match_type"] == kind}  # noqa: E731
         row.update(rule_names=list(dict.fromkeys(r["rule_name"] for r in mine)),
                    merchants=sorted(targets("MERCHANT") | {s["merchant_key"] for s in used}),
                    categories=sorted(targets("CATEGORY") | {s["category"] for s in used}))
@@ -1252,20 +1253,21 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 (flat route table)
             out = {r["name"]: {**r, "source": "HISTORY"} for r in seen}
             cfg = read_config(con, user_id)
             mappings = [m for m in cfg.mappings if m.is_active]
-            rules = [r for r in cfg.rules if r.is_active and r.match_type == "MERCHANT"]
+            # named as in the history: a rule keeps the spaces typed inside its merchant (models.RuleTarget)
+            rules = [(normalize_text(r.match_value), r.mcc_code) for r in cfg.rules
+                     if r.is_active and r.match_type == "MERCHANT"]
             unused = {"uses": 0, "last_used": None}
             for m in mappings:
                 out.setdefault(m.canonical_merchant, {"name": m.canonical_merchant, "category": m.category,
                                                       "entry_text": m.merchant_pattern, **unused, "source": "MAPPING"})
-            for r in rules:
-                out.setdefault(r.match_value, {"name": r.match_value, "category": "", "entry_text": r.match_value,
-                                               **unused, "source": "RULE"})
+            for name, _ in rules:
+                out.setdefault(name, {"name": name, "category": "", "entry_text": name, **unused, "source": "RULE"})
             given = _rows(con, """
                 SELECT merchant_key AS name, txn_mcc_code AS mcc_code FROM silver_transactions
                 WHERE user_id = ? AND txn_mcc_code IS NOT NULL
                 GROUP BY merchant_key, txn_mcc_code ORDER BY max(txn_date) DESC, txn_mcc_code""", [user_id])
             codes: dict[str, dict[str, None]] = {name: {} for name in out}  # per merchant, ordered and de-duplicated
-            for name, listed in ([(r.match_value, r.mcc_code) for r in rules]  # a rule may list several codes
+            for name, listed in (rules  # a rule may list several codes
                                  + [(m.canonical_merchant, m.mcc_code) for m in mappings]
                                  + [(g["name"], g["mcc_code"]) for g in given]):
                 if name in codes:

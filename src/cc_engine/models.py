@@ -19,7 +19,9 @@ import re
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints, field_validator, model_validator
+
+from .parsing import clean, normalize_text
 
 INT64_MAX = 2**63 - 1
 
@@ -33,8 +35,24 @@ StrictCount = Annotated[int, Field(strict=True, ge=0)]
 UserId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
 EntityId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_.-]{1,64}$")]
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
-# Match keys are normalised to upper case; the pipeline compares against upper-cased merchant text.
-MatchKey = Annotated[str, StringConstraints(strip_whitespace=True, to_upper=True, min_length=1, max_length=120)]
+
+
+def _as_in_statements(value: object) -> object:
+    return normalize_text(value) if isinstance(value, str) else value
+
+
+def _as_typed(value: object) -> object:
+    return clean(value).upper() if isinstance(value, str) else value
+
+
+# A merchant or category name of a mapping, written the way silver writes those of a statement. Put in that form first, so
+# that the length checked is the length stored (a letter can be two in upper case). An accent stays as it was typed: names
+# are told apart by ``normalize_text`` everywhere, and only matching (``parsing.match_key``) looks past that.
+MatchKey = Annotated[str, StringConstraints(min_length=1, max_length=120), BeforeValidator(_as_in_statements)]
+# The merchant or category a reward rule names. It matches as if it were a MatchKey, but the spaces typed inside it are kept:
+# one card may hold two active rules that differ only in those (dq.py reports it when their MCCs disagree). Made equal here,
+# the second would be refused as a duplicate, and a config that already holds such a pair could no longer be read.
+RuleTarget = Annotated[str, StringConstraints(min_length=1, max_length=120), BeforeValidator(_as_typed)]
 
 RewardUnit = Literal["CASHBACK", "POINTS"]
 MatchType = Literal["MERCHANT", "CATEGORY", "DEFAULT"]
@@ -171,7 +189,7 @@ class RewardRuleSpec(_Base):
     card_id: EntityId
     rule_name: Name
     match_type: MatchType
-    match_value: MatchKey | None = None  # canonical merchant or category; None only for DEFAULT
+    match_value: RuleTarget | None = None  # canonical merchant or category; None only for DEFAULT
     # Auto-assigned from (match_type, is_excluded) by ``rule_rank``; any value supplied by a client or an older
     # YAML file is accepted for compatibility and overwritten, so precedence never depends on user input.
     priority: Annotated[int, Field(strict=True, ge=0)] | None = None

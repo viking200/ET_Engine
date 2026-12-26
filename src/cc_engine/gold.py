@@ -7,7 +7,8 @@ Reward evaluation (one ACCRUAL per PURCHASE, EMI-converted purchases earn on the
     matching: they get no ledger row, i.e. they always accrue 0, whatever rules match their merchant/category.
   * Rule resolution: active rules of the card in fixed precedence, derived from the rule type alone
     (``models.rule_rank``): excluded MERCHANT > excluded CATEGORY > MERCHANT > CATEGORY > DEFAULT, then rule_id.
-    No user-entered priority is consulted. The first rule whose match applies AND whose ``min_txn_paise`` <=
+    No user-entered priority is consulted. Names match however their spaces and accents were typed
+    (``select_rule``). The first rule whose match applies AND whose ``min_txn_paise`` <=
     amount wins; a rule gated out by ``min_txn_paise`` falls through to the next one. No rule at all ->
     match_type NONE, 0 bps.
   * raw_reward = floor(amount * bps / 10000). An is_excluded rule -> EXCLUDED, 0.
@@ -42,11 +43,13 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, timedelta
+from functools import cached_property
 
 import duckdb
 
 from .control import insert_rows, require_run
 from .models import rule_rank
+from .parsing import match_key
 from .settlement import AVAILABLE_CREDIT_SQL, PAYMENT_STATUS_SQL, payment_status  # noqa: F401 (re-export)
 from .silver import statement_quarter
 
@@ -73,22 +76,36 @@ class Rule:
     cap_window_type: str
     cap_group: str | None
 
+    @cached_property
+    def rank(self) -> int:
+        return rule_rank(self.match_type, self.is_excluded)
+
+    @cached_property
+    def target(self) -> str | None:
+        """``match_value`` as it is compared: however its spaces and accents were typed."""
+        return None if self.match_value is None else match_key(self.match_value)
+
 
 def order_rules(rules: list[Rule]) -> list[Rule]:
-    return sorted(rules, key=lambda r: (rule_rank(r.match_type, r.is_excluded), r.rule_id))
+    return sorted(rules, key=lambda r: (r.rank, r.rule_id))
 
 
 def select_rule(ordered: list[Rule], merchant_key: str, category: str, amount_paise: int) -> Rule | None:
-    """First applicable rule in precedence order; ``min_txn_paise`` gates a rule out (falls through)."""
+    """First applicable rule in precedence order; ``min_txn_paise`` gates a rule out (falls through). Among rules of one
+    rank, one that names the merchant or category just as the purchase has it comes before one that only matches it
+    (``parsing.match_key``), so a second spelling never takes a purchase over from the first."""
+    names = {"MERCHANT": merchant_key, "CATEGORY": category}
+    keys = {match_type: match_key(name) for match_type, name in names.items()}
+    found: Rule | None = None
     for r in ordered:
-        if r.match_type == "MERCHANT" and r.match_value != merchant_key:
+        if found is not None and r.rank != found.rank:
+            break
+        if r.target != keys.get(r.match_type) or amount_paise < r.min_txn_paise:
             continue
-        if r.match_type == "CATEGORY" and r.match_value != category:
-            continue
-        if amount_paise < r.min_txn_paise:
-            continue
-        return r
-    return None
+        if r.match_value == names.get(r.match_type):
+            return r
+        found = found or r
+    return found
 
 
 def raw_reward_paise(amount_paise: int, rate_bps: int) -> int:

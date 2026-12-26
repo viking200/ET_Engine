@@ -7,6 +7,7 @@ Nothing here is card-, merchant- or category-specific.
 from __future__ import annotations
 
 import re
+import unicodedata
 from datetime import date
 
 TXN_TYPES = ("PURCHASE", "REFUND", "PAYMENT", "FEE")
@@ -42,6 +43,15 @@ def clean(value: str | None) -> str:
 def normalize_text(value: str | None) -> str:
     """Trim, collapse internal whitespace, upper-case. Used for merchant matching and hashing."""
     return _WS_RE.sub(" ", clean(value)).upper()
+
+
+def match_key(value: str | None) -> str:
+    """What two names are compared by when a mapping or a reward rule is matched: ``normalize_text``, with an accent typed
+    after its letter taken for the same accent typed with it (Unicode NFC).
+
+    Only ever compared. A name is stored, shown and hashed as ``normalize_text`` has it: with this in ``row_hash``, rows
+    imported before would come in a second time."""
+    return unicodedata.normalize("NFC", normalize_text(value))
 
 
 def check_text(value: str | None, field: str = "text") -> None:

@@ -7,6 +7,26 @@ Baseline on `main`: **515 pytest** (509 + 6 from PR G), **595/595 vitest**, `npm
 Sections below headed "uncommitted" were written before their commit; all of that work is now on `main`, except the
 Overview section and the five Budget Plotter sections directly below.
 
+## After V3: names in mappings and reward rules (2026-12-26, uncommitted, `feat/budget-draft-persistence` on `888ccfb`)
+**756/756 pytest** (694 + 62, no existing test changed), **1364/1364 vitest** (no web file changed). No SQL, `row_hash`,
+contract or API schema change. Closes "Found, not fixed" of the V3-6 section.
+- **Was** (reproduced through the API): a name typed with two spaces, a tab or a no-break space inside kept them
+  (`models.MatchKey`). A mapping pattern or reward rule written so never matched, and a priority given to such a category
+  landed on another name. An accent typed after its letter did not match one typed with it. A name that only upper case
+  makes too long was a 500; it is a 422 now.
+- **Stored:** a mapping's pattern, merchant and category are what `normalize_text` makes of them. A reward rule keeps the
+  spaces typed inside its name (`models.RuleTarget`): `test_mcc.py` has two active rules on one card that differ only in
+  those. Made equal, the second would be refused, and a config that already has such a pair could not be read any more.
+- **Matched** by `parsing.match_key`, `normalize_text` + NFC, on both sides, in silver, gold, DQ and the dead-rule check.
+  It is only compared, never stored, shown or hashed: `normalize_text` is still the only rule of which names are one.
+- **Order** as before (mapping priority, rule rank). On a tie the one written just as the statement has it, then the ID.
+- **Rows stored before** are not migrated or rewritten, but read as if they were saved now. At the next rebuild, a mapping
+  or rule (an exclusion too) that never worked because of how it was typed starts to work.
+- No two names in the live and demo databases, `config/` or the fixture files collide; both databases rebuild identically.
+- **Merchant cap (V3-5):** parked by the user at 0, left-out merchants are dropped on save, no `dataset` change. One
+  exception, as the code was: a category whose merchants are all left out keeps its last list (`budgetBaseline.rebased`).
+- **Next:** manual QA and a pull request. `01dbf6b` (V3-6) still has the message `<commit-message>`.
+
 ## V3-7: the web app has the server's limit on a target (2026-12-26, uncommitted, `feat/budget-draft-persistence` on `01dbf6b`)
 **694/694 pytest** (692 + 2), **1364/1364 vitest** (1335 + 29), typecheck and web build green. No Python source, SQL, contract
 or answer change. Checked in headless Edge, old build against new.
