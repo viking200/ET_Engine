@@ -269,7 +269,8 @@ describe("a renamed category", () => {
     const buttons = (p: BudgetPlan) => tags(view(d, p), "button").map(text);
     expect(buttons(suggested)).toContain("Apply suggested tiers");
     expect(buttons({ ...suggested, categories: suggested.categories.slice(0, 1) })).not.toContain("Apply suggested tiers");
-    expect(text(row(view(d, suggested), "Restaurants"))).not.toContain("Suggested:");
+    const asked = tags(row(view(d, suggested), "Restaurants"), "option"); // the list still marks what is suggested; what is chosen is the open question
+    expect([asked.map(text), asked.filter((o) => o.attrs.selected).map(text)]).toEqual([["Low (not confirmed)", "High (Suggested)", "Medium", "Low", "No priority"], ["Low (not confirmed)"]]);
     const others = suggested.categories.filter((c) => !questions(d, suggested).has(c.category));
     expect(withSuggested(d, others).tiers).toEqual({ ...TIERS, FUEL: "MEDIUM" });
     expect(pageSrc).toContain("plan.categories.filter((c) => !asked.has(c.category))");
@@ -620,7 +621,7 @@ describe("on the page (source text: there is no DOM here)", () => {
 
   it("the reminder is about the saved draft, sits below the buttons, and is no browser notification", () => {
     expect(pageSrc).toContain('stored.status === "saved" ? draftReview(stored.saved, plan) : null');
-    expect(pageSrc).toContain("problem, targetNote, draftNote, review);");
+    expect(pageSrc).toContain('h("div", { class: "budget-plot" }, remove, save, plotButton),\n    targetNote, draftNote, review.el);');
     expect(pageSrc).not.toMatch(/Notification|alert\(|confirm\(/);
   });
 

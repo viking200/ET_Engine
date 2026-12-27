@@ -23,6 +23,7 @@
   /* Overview tones, by what a figure means: late = overdue, due = to pay, clear = credit left or paid, reward = earned.
      Plain name: rails and dots. -text: words on -bg or on a panel. -line: hairline borders. */
   --late: #e2553f; --late-text: #a83220; --late-bg: #fff1ee; --late-line: #f5c6bc;
+  --severe: #b0123b; --severe-text: #fff; --severe-bg: #a11238; --severe-line: #7d0c2a; /* Budget Plotter only: past late, and filled */
   --due: #c2740a; --due-text: #8f4c06; --due-bg: #fff7e8; --due-line: #f1d39c;
   --clear: #0d9488; --clear-text: #0f675f; --clear-bg: #edfaf7; --clear-line: #b5e2da;
   --reward: #6d5ae6; --reward-text: #5140c4; --reward-bg: #f4f2ff; --reward-line: #d5cef9;
@@ -49,6 +50,7 @@
   --entry-glow-b: color-mix(in srgb, var(--entry-violet) 24%, transparent);
   --entry-dot: rgba(148, 163, 184, .2);
   --late: #ff7a66; --late-text: #ffa594; --late-bg: #321d22; --late-line: #633640;
+  --severe: #e0244f; --severe-text: #ffe6eb; --severe-bg: #7e1233; --severe-line: #c22a50;
   --due: #f5a524; --due-text: #fcc766; --due-bg: #2b2317; --due-line: #594524;
   --clear: #2dd4bf; --clear-text: #5eead4; --clear-bg: #112a30; --clear-line: #1f5054;
   --reward: #9d8cff; --reward-text: #beb3ff; --reward-bg: #222140; --reward-line: #423c7a;
@@ -253,6 +255,7 @@ th, td { text-align: left; padding: .5rem .6rem; border-bottom: 1px solid var(--
 .toast { grid-area: 1 / 1; align-self: end; position: relative; pointer-events: auto; padding: .7rem 2rem .7rem .9rem; border-radius: var(--radius); border: 1px solid var(--border); background: var(--panel); box-shadow: var(--pop-shadow); font-size: .9em; line-height: 1.45; max-height: calc(100dvh - 2rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); overflow-y: auto; animation: toast-in 180ms ease-out backwards; transition: transform 180ms ease-in; }
 .toast.leaving { transform: translateX(calc(100% + 2rem + env(safe-area-inset-right, 0px))); pointer-events: none; }
 .toast.leaving:not(:last-child) { visibility: hidden; }  /* replaced: its successor is already in its place */
+.toast.in-turn { transition: transform var(--motion-base); }  /* Budget Plotter: it leaves first, and the next one comes after it (toastInTurn) */
 @keyframes toast-in { from { transform: translateY(8px); } }
 /* over a modal the banner moves to the top, so it never sits on the dialog's Save / Cancel row */
 dialog .toasts { top: calc(.75rem + env(safe-area-inset-top, 0px)); bottom: auto; }
@@ -300,17 +303,17 @@ dialog.dlg.wide { width: min(760px, calc(100vw - 1.5rem)); max-height: 92vh; } d
 .txn-page .band { border-color: var(--tone-line); box-shadow: inset 3px 0 0 var(--tone), var(--lift); }
 .txn-page .band-head { margin: -1rem -1rem .9rem; padding: .7rem 1rem .75rem 1.15rem; border-bottom: 1px solid var(--tone-line); border-radius: calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0 0; background: var(--tone-bg); box-shadow: inset 3px 0 0 var(--tone); }
 .txn-page .band-head h2 { margin: 0; } .txn-page .band-head p { margin: .1rem 0 0; color: var(--tone-text); font-size: .88em; }
-:is(.layered, .txn-page) .tone-badge { display: inline-flex; align-items: center; gap: .4rem; padding: .1rem .6rem; border: 1px solid var(--tone-line); background: var(--tone-bg); color: var(--tone-text); }
-:is(.layered, .txn-page) .tone-badge::before { content: ""; width: .42rem; height: .42rem; border-radius: 50%; background: var(--tone); }
+:is(.layered, .txn-page, .budget-page) .tone-badge { display: inline-flex; align-items: center; gap: .4rem; padding: .1rem .6rem; border: 1px solid var(--tone-line); background: var(--tone-bg); color: var(--tone-text); }
+:is(.layered, .txn-page, .budget-page) .tone-badge::before { content: ""; width: .42rem; height: .42rem; border-radius: 50%; background: var(--tone); }
 .txn-page .band-head .tone-badge { background: var(--panel); }
 .txn-page .tone-clear .btn.primary { background: var(--clear-cta); border-color: var(--clear-cta); color: var(--clear-cta-text); }
 .txn-page .band :is(input, select):focus-visible { outline-color: var(--tone); border-color: var(--tone); }
 /* what is wrong with a box, right under it */
 .txn-page .field > .slide { margin-top: -.2rem; }
-.txn-page input[aria-invalid="true"] { border-color: var(--late); box-shadow: 0 0 0 3px color-mix(in srgb, var(--late) 18%, transparent); }
+:is(.txn-page, .budget-page) input[aria-invalid="true"] { border-color: var(--late); box-shadow: 0 0 0 3px color-mix(in srgb, var(--late) 18%, transparent); }
 .txn-page .band input[aria-invalid="true"]:focus-visible { outline-color: var(--late); border-color: var(--late); }
-.txn-page .field-error { display: flex; align-items: baseline; gap: .45rem; margin-top: .4rem; padding: .35rem .6rem; border: 1px solid var(--late-line); border-radius: 8px; background: var(--late-bg); color: var(--late-text); font-weight: 600; }
-.txn-page .field-error::before { content: "!" / ""; flex: none; width: 1.05rem; height: 1.05rem; border-radius: 50%; background: var(--late-text); color: var(--late-bg); font-size: .72rem; font-weight: 800; line-height: 1.05rem; text-align: center; }
+:is(.txn-page, .budget-page) .field-error { display: flex; align-items: baseline; gap: .45rem; margin-top: .4rem; padding: .35rem .6rem; border: 1px solid var(--late-line); border-radius: 8px; background: var(--late-bg); color: var(--late-text); font-weight: 600; }
+:is(.txn-page, .budget-page) .field-error::before { content: "!" / ""; flex: none; width: 1.05rem; height: 1.05rem; border-radius: 50%; background: var(--late-text); color: var(--late-bg); font-size: .72rem; font-weight: 800; line-height: 1.05rem; text-align: center; }
 .btn.highlight { border-color: var(--accent); color: var(--accent); font-weight: 600; }
 .note { display: block; margin-top: .3rem; padding: .4rem .6rem; border-radius: 8px; background: var(--off-bg); color: var(--text); font-size: .85em; }
 .combo { position: relative; min-width: 0; }
@@ -454,12 +457,12 @@ dialog.slip.open::backdrop { opacity: 1; }
 .emi-sched li.upcoming { color: var(--muted); }
 .list-count { margin: .25rem 0 0; }
 
-/* The layered look, shared by the pages whose root has .layered (Overview, Transactions, Rewards); no other page changes. A tone (what a figure means, see the tokens) sets four properties that
+/* The layered look, shared by the pages whose root has .layered (Overview, Transactions, Rewards, Budget Plotter); no other page changes. A tone (what a figure means, see the tokens) sets four properties that
    rails, tints and pills are drawn from. Panels are opaque: the backdrop never shows behind a table or an input. */
-.layered { --tone: var(--border-hover); --tone-text: var(--off); --tone-bg: var(--off-bg); --tone-line: var(--border); }
-.layered .tone-late, .txn-page.tone-late { --tone: var(--late); --tone-text: var(--late-text); --tone-bg: var(--late-bg); --tone-line: var(--late-line); }
-.layered .tone-due, .txn-page.tone-due { --tone: var(--due); --tone-text: var(--due-text); --tone-bg: var(--due-bg); --tone-line: var(--due-line); }
-.layered .tone-clear, .txn-page.tone-clear { --tone: var(--clear); --tone-text: var(--clear-text); --tone-bg: var(--clear-bg); --tone-line: var(--clear-line); }
+.layered, .budget-page.slip { --tone: var(--border-hover); --tone-text: var(--off); --tone-bg: var(--off-bg); --tone-line: var(--border); }
+.layered .tone-late, .budget-page.tone-late, .txn-page.tone-late { --tone: var(--late); --tone-text: var(--late-text); --tone-bg: var(--late-bg); --tone-line: var(--late-line); }
+.layered .tone-due, .budget-page.tone-due, .txn-page.tone-due { --tone: var(--due); --tone-text: var(--due-text); --tone-bg: var(--due-bg); --tone-line: var(--due-line); }
+.layered .tone-clear, .budget-page.tone-clear, .txn-page.tone-clear { --tone: var(--clear); --tone-text: var(--clear-text); --tone-bg: var(--clear-bg); --tone-line: var(--clear-line); }
 .layered .tone-reward { --tone: var(--reward); --tone-text: var(--reward-text); --tone-bg: var(--reward-bg); --tone-line: var(--reward-line); }
 .layered .tone-now { --tone: var(--accent); }
 .layered .tone-spend, .txn-page.tone-spend { --tone: var(--accent); --tone-text: var(--spend-text); --tone-bg: var(--spend-bg); --tone-line: var(--spend-line); }
@@ -791,22 +794,116 @@ html.theme-revealing, html.theme-revealing *, html.theme-revealing *::before, ht
 .text-link { color: var(--accent); }
 .q-detail { display: grid; gap: .6rem; overflow-wrap: anywhere; } .q-detail p { margin: 0; }
 
-/* Budget Plotter: rows with a choice in them, and a detail dialog of fixed length (it never scrolls) */
-.budget-page p { margin: .25rem 0 0; } .budget-results:focus { outline: none; } .budget-results[aria-busy] { opacity: .6; transition: opacity var(--ease-ui); }
-.budget-page .budget-banner { margin: 0 0 .5rem; } .budget-over { color: var(--err); } .budget-cap { font-weight: 600; }
-.budget-page .budget-plot { align-self: end; } .budget-page .note .row { margin-top: .5rem; }
+/* Budget Plotter: the target, what came of it, then the months, categories and merchants behind it. The detail dialog is a
+   `slip` with .budget-page of its own. Light mode has the values Rewards has; dark mode those of :root. */
+:root:not([data-theme="dark"]) .budget-page { --canvas: #e8edf4; --border: #bcc8d6; --border-hover: #8494a8; --field-border: #a5b3c4; --field-border-hover: #64748b; --muted: #475569;
+  --lift: inset 0 1px 0 #fff, 0 1px 3px rgba(15, 23, 42, .12), 0 18px 32px -20px rgba(15, 23, 42, .5);
+  --clear-bg: #e0f5f1; --clear-line: #7cc4b8; --due-bg: #fff1d6; --due-line: #dcab4e; --late-bg: #ffe7e2; --late-line: #ea9586; --spend-line: #8fb3f7; }
+.budget-page::before { background-color: var(--canvas, transparent); }
+.budget-page p { margin: .25rem 0 0; } .budget-page h2 { margin: 0; } .budget-results:focus { outline: none; } .budget-results[aria-busy] { opacity: .6; transition: opacity var(--motion-base); }
+.budget-over { color: var(--err); } .budget-page .budget-over { color: var(--late-text); }
+.budget-page .tone-severe { --tone: var(--severe); --tone-text: var(--severe-text); --tone-bg: var(--severe-bg); --tone-line: var(--severe-line); }
+/* the boxes: under each a place of two lines, so that words coming or going move no button being clicked */
+.budget-page .budget-boxes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: 0 1rem; margin-top: .6rem; }
+.budget-page .budget-slot { min-height: 3.5rem; } .budget-page .budget-boxes > :last-child .budget-slot { min-height: 1.6rem; }
+.budget-page .budget-slot .hint { display: block; padding-top: .15rem; font-size: .85em; } .budget-page .budget-slot .budget-ask { color: var(--spend-text); font-weight: 600; } .budget-page .field-error { margin-top: .2rem; padding-block: .25rem; line-height: 1.35; }
+/* what each button does: plot is the page's own action, teal keeps, coral removes and stands apart. One that cannot be used
+   has no fill and no colour, only a dashed outline. */
+.budget-page .budget-plot { display: flex; justify-content: flex-end; gap: .6rem; padding-top: .8rem; border-top: 1px solid var(--border); } .budget-page .budget-plot .btn { font-weight: 600; } .budget-page .budget-delete { margin-right: auto; }
+.budget-page .budget-plot .btn:disabled { border: 1px dashed var(--border-hover); background: none; color: var(--muted); font-weight: 500; opacity: .7; }
+.budget-page .budget-save:not(:disabled) { border-color: var(--clear-cta); background: var(--clear-cta); color: var(--clear-cta-text); box-shadow: 0 6px 16px -8px var(--clear-cta); }
+.budget-page .budget-delete:not(:disabled) { border-color: var(--danger-cta); background: color-mix(in srgb, var(--late) 18%, var(--panel)); color: var(--late-text); box-shadow: inset 0 0 0 1px var(--danger-cta), 0 6px 16px -10px var(--danger-cta); }
+/* what a row or a list offers: small, with an edge that shows without pointing at it */
+.budget-page .budget-outlined { border-color: color-mix(in srgb, var(--muted) 65%, var(--panel)); font-weight: 600; } .budget-page .row.end { margin-top: .6rem; }
+.budget-page .budget-apply { border-color: var(--spend-line); background: var(--spend-bg); color: var(--spend-text); font-weight: 600; }
+/* a note says what kind it is by its rail and tint */
+.budget-page .note { margin-top: .6rem; padding: .6rem .8rem .65rem 1rem; border: 1px solid var(--tone-line); border-radius: var(--radius); background: var(--tone-bg); box-shadow: inset 3px 0 0 var(--tone); overflow-wrap: anywhere; }
+.budget-page .note > p:first-child { margin-top: 0; } .budget-page .note .muted { color: var(--tone-text); } .budget-page .note .row { margin-top: .5rem; } .budget-page .budget-banner { margin: 0 0 .75rem; font-size: .92em; }
+/* the answer: one sentence and what follows from it, then the figures it rests on */
+.budget-page .budget-callout { padding: .85rem 1rem .9rem 1.2rem; border: 1px solid var(--tone-line); border-radius: var(--radius); background: var(--tone-bg); box-shadow: inset 4px 0 0 var(--tone); overflow-wrap: anywhere; }
+.budget-page .budget-callout h2 { font-size: clamp(1.15rem, 1.05rem + .5vw, 1.4rem); } .budget-page .budget-callout.tone-clear h2 { color: var(--clear-text); }
+.budget-page .budget-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); grid-auto-rows: 1fr; gap: .75rem; margin-top: .75rem; font-size: 1em; }
+.budget-page .budget-tile { padding: .65rem .8rem .7rem 1rem; border: 1px solid var(--tone-line); border-radius: var(--radius); background: var(--panel); box-shadow: inset 3px 0 0 var(--tone); overflow-wrap: anywhere; }
+.budget-page .budget-tile :is(dt, .budget-sub) { color: var(--muted); font: inherit; font-size: .85em; font-weight: 600; } .budget-page .budget-tile .budget-sub { font-weight: 500; }
+.budget-page .budget-tile dd:not(.budget-sub) { font-family: var(--font-display); font-size: 1.2rem; font-weight: 700; line-height: 1.3; } .budget-page .budget-tile.tone-late dd:not(.budget-sub) { color: var(--tone-text); }
+/* the months over the target: teal, amber, coral, then crimson and filled; the word under the figure says so too */
+.budget-page .budget-tile.budget-band { background: var(--tone-bg); } .budget-page .budget-tile.budget-band :is(dt, dd, .budget-sub) { color: var(--tone-text); } .budget-page .budget-tile.budget-band .budget-sub { font-weight: 700; }
+.budget-page .budget-tiles + p { margin-top: .6rem; }
+.budget-page .budget-order { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem 1.35rem; margin: .7rem 0 .35rem; color: var(--muted); font-size: .95em; } .budget-page .budget-order > span { font-weight: 600; }
+.budget-page .budget-order ul { display: flex; flex-wrap: wrap; gap: .2rem 1.35rem; list-style: none; margin: 0; padding: 0; } .budget-page .budget-order strong { margin-right: .15rem; color: var(--tone-text); font-size: 1.08em; }
+.budget-page .budget-order li::before { content: ""; display: inline-block; width: .65rem; height: .65rem; margin-right: .4rem; border-radius: 50%; background: var(--tone); }
+/* rows with a choice in them; a category's rail is the colour of its priority */
+.budget-page .item { position: relative; padding: .6rem .25rem .6rem .9rem; } .budget-page .budget-merchants .item { padding-left: .25rem; }
+.budget-page :is(.budget-categories .item:not(.undecided), .item.counted)::before { content: ""; position: absolute; left: 0; top: .65rem; bottom: .65rem; width: 3px; border-radius: 3px; background: var(--tone); }
+/* a category: its name, what it usually takes, and the choice in the colour of the priority picked */
+.budget-page .budget-row strong { font-size: 1.02rem; }
+.budget-page .budget-figures { display: flex; flex-wrap: wrap; gap: .2rem .9rem; margin: .25rem 0 0; } .budget-page .budget-figures > div { min-width: 5.5rem; }
+.budget-page .budget-figures dt { color: var(--muted); font-size: .8em; line-height: 1.3; } .budget-page .budget-figures dd { margin: 0; font-weight: 500; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.budget-page .budget-figures :is(.budget-typical, .budget-cap) dd { font-weight: 700; } .budget-page .budget-figures .budget-cap dd { color: var(--tone-text); }
+.budget-page .budget-categories .item[class*="tone-"] .filter-select { border-color: var(--tone-line); background-color: var(--tone-bg); color: var(--tone-text); font-weight: 600; }
+/* its list opens under it, or above it when there is room for all of it among the rows: never over the priority order. The
+   browser's own rule is the side with more room. With room on neither side it is as high as fits below (keepListWhole scrolls). */
+.budget-page .budget-categories > .items { anchor-name: --budget-rows; }
+.budget-page .budget-categories .filter-select::picker(select) { max-height: min(16rem, 60vh); position-try-order: normal; position-try-fallbacks: --budget-above, --budget-below; font-weight: 400; }
+@position-try --budget-above { position-area: block-start span-inline-end; top: max(0px, anchor(--budget-rows top)); align-self: end; }
+@position-try --budget-below { max-height: calc(100% - 8px); }
+.budget-page .budget-spend { margin-top: .1rem; color: var(--muted); font-size: .85em; } .budget-page .budget-spend .num { margin-right: .1rem; color: var(--text); font-size: 1.12em; font-weight: 600; }
 .budget-row { flex-wrap: wrap; } .budget-row .item-main { flex: 1 1 12rem; } .budget-row .filter-select { flex: 0 1 13rem; min-width: 0; }
 /* a renamed or split category whose priority waits for the user: marked by its badge and note, not by colour alone */
-.budget-row.undecided { margin: .35rem 0; padding: .6rem .75rem; border: 1px solid var(--warn); border-left-width: 4px; border-radius: 8px; background: var(--warn-bg); }
-.budget-row.undecided .badge { margin-left: .5rem; background: var(--panel); border: 1px solid var(--warn); } .budget-why { margin: .15rem 0; font-size: .9em; }
-.budget-notes { margin: .25rem 0 .5rem; color: var(--warn-text); } .item.left-out { color: var(--muted); }
-.budget-committed { margin-top: .75rem; padding-top: .5rem; border-top: 1px solid var(--border); }
+.budget-page .budget-row.undecided { margin: .35rem 0; padding: .6rem .75rem; border: 1px solid var(--due-line); border-left: 4px solid var(--due); border-radius: 8px; background: var(--due-bg); }
+.budget-page .undecided .badge { margin-left: .5rem; background: var(--panel); border: 1px solid var(--due-line); color: var(--due-text); } .budget-why { margin: .15rem 0; font-size: .9em; }
+.budget-page .budget-committed { margin-top: .5rem; padding-top: .6rem; border-top: 1px solid var(--border); }
+/* the months: in the plan (teal rail, nothing to say), left out (greyed), and the one not over yet (dashed, with nothing to
+   choose). The buttons are equally wide, so the amounts end on one line. */
+.budget-page .budget-notes { list-style: none; margin: 0; padding: 0; } .budget-page .budget-months strong { margin-right: .5rem; } .budget-page .budget-months .tone-badge { vertical-align: 1px; } .budget-page .budget-months .btn { min-width: 7.1rem; margin-left: .35rem; }
+.budget-page .budget-months .num { font-weight: 700; } .budget-page .left-out { color: var(--muted); } .budget-page .left-out .num { font-weight: 400; } .budget-page .left-out strong { font-weight: 500; } .budget-page .left-out .btn { color: var(--accent); }
+.budget-page .partial { margin-top: .5rem; padding: .6rem .8rem; border: 1px dashed var(--border-hover); border-radius: 8px; background: color-mix(in srgb, var(--off-bg) 55%, var(--panel)); font-size: .92em; } .budget-page .partial .item-main { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .75rem; } .budget-page .partial .tone-badge { border-style: dashed; }
+.budget-page .budget-how { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: .5rem 1.75rem; } .budget-page .budget-how h3 { margin: .35rem 0 0; font-size: .95rem; } .budget-page .budget-how ul { margin: .15rem 0 .4rem; font-size: .92em; }
+/* the dialog of a category: the surface, rail and hairlines of the one of a transaction. It fits a screen; only a very low
+   window scrolls it. It opens over rows as wide as the page, so what is behind it is dimmed until it cannot be read and blurred,
+   and its edge and shadow show on every side, not only below. */
+.budget-page.slip { width: min(560px, calc(100vw - 1.5rem)); max-height: calc(100dvh - 1.5rem); overflow-y: auto; font-variant-numeric: tabular-nums;
+  border-color: color-mix(in srgb, var(--text) 26%, var(--panel)); background: var(--panel); box-shadow: inset 3px 0 0 var(--tone), inset 0 3px 0 var(--tone), 0 0 0 1px rgba(2, 6, 23, .4), 0 6px 28px rgba(2, 6, 23, .45), 0 32px 64px -12px rgba(2, 6, 23, .7); }
+.budget-page.slip::backdrop { background: rgba(2, 6, 23, .7); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); } .budget-page.slip .btn { transition: background-color var(--motion-fast), border-color var(--motion-fast); }
+.budget-detail .slip-cell dd { font-size: 1.15rem; font-weight: 700; }
+.budget-detail .budget-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: .75rem 1.75rem; }
+.budget-detail h4 { margin: 0 0 .15rem; color: var(--muted); font-size: .88em; font-weight: 600; } .budget-detail ul { list-style: none; margin: 0; padding: 0; }
+.budget-detail li { display: flex; justify-content: space-between; gap: .75rem; padding: .28rem 0; border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); } .budget-detail li:first-child { border-top: 0; } .budget-detail li .num { font-weight: 600; }
+.budget-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* the switch */
+.budget-page .budget-notify-row input { appearance: none; position: relative; flex: none; width: 2.3rem; height: 1.3rem; margin: 0; border: 1px solid var(--muted); border-radius: 999px; background: var(--off-bg); cursor: pointer; transition: background-color var(--motion-fast), border-color var(--motion-fast); }
+.budget-page .budget-notify-row input::before { content: ""; position: absolute; left: .15rem; top: 50%; width: .85rem; height: .85rem; margin-top: -.425rem; border-radius: 50%; background: var(--muted); transition: transform var(--motion-base), background-color var(--motion-base); }
+.budget-page .budget-notify-row input:checked { background: var(--accent); border-color: var(--accent); } .budget-page .budget-notify-row input:checked::before { transform: translateX(1rem); background: var(--accent-text); }
+.budget-page .budget-notify-row input:disabled { cursor: not-allowed; }
+.budget-page .budget-plot .btn { transition: transform var(--motion-fast), background-color var(--motion-fast), border-color var(--motion-fast), color var(--motion-fast), box-shadow var(--motion-fast), opacity var(--motion-fast); } .budget-page .item { transition: background-color var(--motion-fast); }
+.budget-page .redrawn .panel { animation: none; }
+@media (hover: hover) {
+  .budget-page .budget-save:hover:not(:disabled) { border-color: var(--clear-text); } .budget-page .budget-delete:hover:not(:disabled) { border-color: var(--danger-cta); background: var(--danger-cta); color: var(--danger-cta-text); }
+  .budget-page .item:not(.undecided, .partial):hover { background: color-mix(in srgb, var(--off-bg) 60%, transparent); }
+}
+@media (min-width: 1000px) {
+  .budget-page :is(.budget-categories, .budget-merchants) > .items { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 2rem; } .budget-page :is(.budget-categories, .budget-merchants) > .items .item:not(.undecided) { border-top: 1px solid var(--border); }
+  .budget-page .budget-row.undecided { grid-column: 1 / -1; }
+}
+@media (min-width: 1000px) and (max-width: 1179px) { .budget-page .budget-categories .filter-select { flex-basis: 11.4rem; font-size: .92em; } } /* "Medium (Suggested)" on one line, and Details beside it */
+@media (max-width: 640px) {
+  .budget-page .budget-plot { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: .5rem; } .budget-page .budget-delete { margin-right: 0; } .budget-page .budget-plot .btn.primary { grid-column: 1 / -1; }
+  .budget-page .budget-merchants .item-main { flex: 1 1 0; } .budget-page .budget-merchants .filter-select { flex: 0 0 48%; font-size: .9em; }
+  .budget-page .budget-tiles { gap: .6rem; } .budget-page .budget-tile { padding: .55rem .6rem .6rem .8rem; } .budget-page .budget-tile dd:not(.budget-sub) { font-size: 1.05rem; }
+  .budget-page .budget-months .item:not(.partial) { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; row-gap: 0; } .budget-page .budget-months .item:not(.partial) .item-main { display: contents; } .budget-page .budget-months .item:not(.partial) .muted { grid-area: 2 / 1 / auto / -1; } .budget-page .budget-months .btn { margin-left: 0; }
+  .budget-page .budget-order, .budget-page .budget-order ul { flex-direction: column; } .budget-detail li { padding: .12rem 0; }
+}
+/* two tiles to a row: a range takes a whole one, and so does a last tile that would stand alone */
+@media (max-width: 900px) {
+  .budget-page .budget-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } .budget-page .budget-tile.wide, .budget-page .budget-tile:first-child:not(.wide) ~ .budget-tile:last-child:nth-child(odd), .budget-page .budget-tile.wide ~ .budget-tile:last-child:nth-child(even) { grid-column: 1 / -1; }
+}
+@media (prefers-reduced-motion: reduce) { .budget-page.slip::backdrop { transition: none; } } /* `*` does not reach it */
+@media (max-width: 720px), (pointer: coarse) { .budget-page .disclosure > summary { min-height: 44px; } }
+@media (max-width: 359px) { .budget-page .budget-boxes > :not(:last-child) .budget-slot { min-height: 4.4rem; } /* three lines there */ .budget-page .budget-tile :is(dt, .budget-sub) { font-size: .75em; } }
+@media (forced-colors: active) { .budget-page .budget-notify-row input { appearance: auto; } .budget-page .budget-notify-row input::before { content: none; } }
 /* Notify me (Budget Plotter, Overview): a switch and its few words stay on one line on a phone */
 .budget-notify-row .check, .notify-row .check { flex: none; white-space: nowrap; }
 .budget-notify-state, .notify-state { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: .85em; }
-.budget-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: .25rem 1.5rem; }
-.budget-detail h4 { margin: .6rem 0 .2rem; } .budget-detail ul { list-style: none; margin: 0; padding: 0; font-size: .9em; } .budget-detail p { margin: .2rem 0 0; font-size: .9em; }
-.budget-detail li { display: flex; justify-content: space-between; gap: .75rem; padding: .1rem 0; } .budget-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Safe areas (viewport-fit=cover): every inset is 0 on screens without a notch or system bars. */
 .toasts { right: calc(1rem + env(safe-area-inset-right, 0px)); bottom: calc(1rem + env(safe-area-inset-bottom, 0px));

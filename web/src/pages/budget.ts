@@ -4,21 +4,42 @@ import { draftReview, questions, rebased } from "../budgetBaseline";
 import { buttonStates, deleteDraft, draftSession, keepDraft, saveDraft } from "../budgetDraft";
 import { notifyNote, notifyToggle } from "../budgetNotifyView";
 import {
-  ADVICE_NOTE, TARGET_NOTE, BUDGET_TITLE, CALENDAR_NOTE, categoryLabel, DELETE_DRAFT, draftStatusText, FUTURE_ROWS_NOTE, NOTIFY_NOT_SAVED,
-  PLOT_BUDGET, reviewText, SAVE_DRAFT, STORAGE_BLOCKED_NOTE,
+  ADVICE_NOTE, TARGET_NOTE, BUDGET_TITLE, CALENDAR_NOTE, DELETE_DRAFT, draftBadge, draftStatusText, FROM_HINT, FUTURE_ROWS_NOTE,
+  NOTIFY_NOT_SAVED, PLOT_BUDGET, reviewText, SAVE_DRAFT, STORAGE_BLOCKED_NOTE, toHint, WINDOW_HINT,
 } from "../budgetText";
 import {
-  type BudgetActions, budgetQuery, budgetView, categoryDetail, createLatest, type Draft, parseTarget, reviewNote, TargetHint, withAnswer,
-  withCategory, withMonth, withRaisedTarget, withSuggested,
+  type BudgetActions, budgetQuery, budgetView, categoryDetail, createLatest, DETAIL_TITLE, detailTone, type Draft, fromAmount, parseTarget, reviewNote,
+  targetProblem, type TargetProblem, toExample, withAnswer, withCategory, withMonth, withRaisedTarget, withSuggested,
 } from "../budgetView";
 import { loadError } from "../errorView";
 import { ParseError } from "../money";
+import { keepArrowStep, keepListWhole } from "../selectKeys";
 import type { Ctx } from "../state";
 import type { BudgetPlan } from "../types";
-import { field, h, openModal, select, textInput, toast } from "../ui";
+import { h, openSlip, select, slideRoom, textInput, toastInTurn as toast } from "../ui";
 
 /** The choices of this visit, per profile: kept while moving between tabs, gone after a reload unless saved as a draft. */
 const drafts = new Map<string, Draft>();
+
+/** A box with its label and, under it, one place for either a hint or what is wrong. The place keeps its height, so nothing
+ *  below moves when the words change: a button must not slip away from under a click that ends the typing. */
+function targetBox(label: string, control: HTMLElement, id: string, hint: string) {
+  const words = h("small", { class: "hint", id: `${id}-hint` }, hint), wrong = h("small", { class: "field-error", id: `${id}-error`, role: "alert", hidden: true });
+  control.id = id;
+  control.setAttribute("aria-describedby", `${id}-hint ${id}-error`);
+  return {
+    el: h("div", { class: "field" }, h("label", { class: "lbl", for: id }, label), control, h("div", { class: "budget-slot" }, words, wrong)),
+    /** `error` marks the box; without one the hint shows, `strong` when it asks for something. */
+    say(text: string, error: string | null, strong = false): void {
+      words.textContent = text;
+      words.hidden = !!error;
+      words.classList.toggle("budget-ask", strong);
+      if (wrong.textContent !== (error ?? "")) wrong.textContent = error ?? ""; // the same words are not read out again
+      wrong.hidden = !error;
+      if (error) control.setAttribute("aria-invalid", "true"); else control.removeAttribute("aria-invalid");
+    },
+  };
+}
 
 /** Read-only advice. The only request made from here is the plan itself. */
 export async function renderBudget(ctx: Ctx): Promise<HTMLElement> {
@@ -27,6 +48,9 @@ export async function renderBudget(ctx: Ctx): Promise<HTMLElement> {
   let draft = session.open();
   let plan: BudgetPlan | null = null;
   const latest = createLatest();
+  const root = h("div", { class: "stack budget-page layered" });
+  keepArrowStep(root);
+  keepListWhole(root, ".budget-categories select");
   const results = h("div", { class: "budget-results", tabIndex: -1 }, h("p", { class: "muted" }, "Loading…"));
 
   const focusOn = (key: string | undefined): void => {
@@ -40,7 +64,10 @@ export async function renderBudget(ctx: Ctx): Promise<HTMLElement> {
     if (!plan) return;
     const active = document.activeElement as HTMLElement | null;
     const key = active && results.contains(active) ? active.dataset.key : undefined;
+    const how = (): HTMLDetailsElement | null => results.querySelector("details"), open = how()?.open;
+    results.classList.toggle("redrawn", open !== undefined); // the panels rise into place the first time only
     results.replaceChildren(budgetView<HTMLElement>(h, plan, draft, on));
+    if (open) how()!.open = true; // as the user left it
     focusOn(key);
   };
   const load = (): void => {
@@ -59,23 +86,29 @@ export async function renderBudget(ctx: Ctx): Promise<HTMLElement> {
 
   // --- target and window. Not a <form>: these are choices to look at, not edits that could be lost.
   const min = textInput("budget_min", draft.min, { inputmode: "decimal", placeholder: "e.g. 40000" });
-  const max = textInput("budget_max", draft.max, { inputmode: "decimal", placeholder: "e.g. 45000" });
+  const max = textInput("budget_max", draft.max, { inputmode: "decimal" });
   const windowSel = select("budget_months", [["3", "Last 3 months"], ["6", "Last 6 months"]], String(draft.months));
-  const problem = h("small", { class: "field-error", id: "budget-target-error", role: "alert", hidden: true });
-  for (const el of [min, max]) el.setAttribute("aria-describedby", problem.id);
-  /** The line under the boxes: an error marks them; a hint only says what is still missing. */
-  const showProblem = (wrong: string | null, hint = false): void => {
-    problem.textContent = wrong ?? "";
-    problem.hidden = !wrong;
-    problem.className = hint ? "muted" : "field-error";
-    for (const el of [min, max]) if (wrong && !hint) el.setAttribute("aria-invalid", "true"); else el.removeAttribute("aria-invalid");
+  const fromBox = targetBox("Monthly target from ₹", min, "budget-from", FROM_HINT);
+  const toBox = targetBox("to ₹ (optional)", max, "budget-to", toHint(null));
+  const windowBox = targetBox("Based on", windowSel, "budget-window", WINDOW_HINT);
+  let problem: TargetProblem | null = null;
+  /** The lines under the boxes. "to" goes by what "from" holds now: its hint, and its example while it is empty. */
+  const showProblem = (wrong: TargetProblem | null): void => {
+    problem = wrong;
+    const low = fromAmount(min.value);
+    fromBox.say(wrong?.hint ?? FROM_HINT, wrong?.from ?? null, !!wrong?.hint);
+    toBox.say(toHint(low), wrong?.to ?? null);
+    max.placeholder = toExample(low);
   };
   /** The target in the two boxes; undefined, with the reason shown under them, when they cannot be read. */
   const readTarget = (): Draft["target"] | undefined => {
-    let target: Draft["target"];
-    try { target = parseTarget(min.value, max.value); } catch (e) { if (!(e instanceof ParseError)) throw e; showProblem(e.message, e instanceof TargetHint); return undefined; }
-    showProblem(null);
-    return target;
+    showProblem(targetProblem(min.value, max.value));
+    try { return parseTarget(min.value, max.value); } catch (e) { if (!(e instanceof ParseError)) throw e; return undefined; }
+  };
+  /** While typing: what is plainly wrong is said at once, and what was wrong is taken back as soon as it is right. */
+  const typing = (): void => {
+    const found = targetProblem(min.value, max.value);
+    showProblem(found && (found.now || problem) ? found : null);
   };
   const plot = (): void => {
     const target = readTarget();
@@ -84,14 +117,16 @@ export async function renderBudget(ctx: Ctx): Promise<HTMLElement> {
   for (const el of [min, max, windowSel]) el.addEventListener("change", plot);
   // a disabled button swallows the click that would have ended the typing, so the buttons follow every keystroke
   for (const el of [min, max]) el.addEventListener("input", () => syncDraft());
+  for (const el of [min, max]) el.addEventListener("input", typing);
 
   // --- the saved draft: written only by Save draft, removed only by Delete draft (and with the profile)
   const targetNote = h("p", { class: "muted", hidden: true }, TARGET_NOTE);
   const draftNote = h("p", { class: "muted", hidden: true });
-  const review = h("div", { role: "status" });
+  const review = slideRoom({ role: "status" });
+  const badge = h("span", { class: "badge tone-badge" });
   let reviewing = "";
   const plotButton = h("button", { type: "button", class: "btn primary", disabled: true, onclick: plot }, PLOT_BUDGET);
-  const save = h("button", { type: "button", class: "btn", disabled: true, onclick: () => {
+  const save = h("button", { type: "button", class: "btn budget-save", disabled: true, onclick: () => {
     // boxes that cannot be read hold something other than the target last plotted: save nothing
     if (!plan || readTarget() === undefined) return;
     draft = rebased(draft, plan);
@@ -100,7 +135,7 @@ export async function renderBudget(ctx: Ctx): Promise<HTMLElement> {
     void syncNotify(); // the saved target is what is watched
     if (save.disabled) panel.focus({ preventScroll: true }); // nothing left to save: the focus must not be lost
   } }, SAVE_DRAFT);
-  const remove = h("button", { type: "button", class: "btn", disabled: true, onclick: () => deleteDraft(session, { toast, reset: (fresh) => {
+  const remove = h("button", { type: "button", class: "btn budget-delete", disabled: true, onclick: () => deleteDraft(session, { toast, reset: (fresh) => {
     min.value = fresh.min; max.value = fresh.max; windowSel.value = String(fresh.months);
     showProblem(null);
     change(fresh);
@@ -118,6 +153,9 @@ export async function renderBudget(ctx: Ctx): Promise<HTMLElement> {
     targetNote.hidden = !can.noTarget;
     draftNote.textContent = line ?? "";
     draftNote.hidden = !line;
+    const { text, tone } = draftBadge(stored.status, can.save, targetProblem(min.value, max.value) !== null);
+    badge.textContent = text;
+    badge.className = `badge tone-badge${tone ? ` tone-${tone}` : ""}`;
     // redrawn only when it says something else: this runs on every keystroke, and each redraw is read out
     const due = plan && stored.status === "saved" ? draftReview(stored.saved, plan) : null, says = due ? reviewText(due) : "";
     if (says !== reviewing) review.replaceChildren(...(due ? [reviewNote<HTMLElement>(h, due, keepAsIs)] : []));
@@ -131,7 +169,7 @@ export async function renderBudget(ctx: Ctx): Promise<HTMLElement> {
 
   // --- Notify me: about the saved target (budgetAlerts.ts). Permission is asked for only when the switch is clicked.
   const notifySwitch = h("div", null);
-  const notifyStatus = h("div", { role: "status" });
+  const notifyStatus = slideRoom({ role: "status" });
   let showing = "";
   const held = (): Held => ({ plan, stored: session.stored() });
   const syncNotify = async (): Promise<void> => drawNotify(await checkBudgetAlerts(uid, held));
@@ -139,14 +177,19 @@ export async function renderBudget(ctx: Ctx): Promise<HTMLElement> {
     const now = JSON.stringify(state);
     if (now === showing) return; // the same words are not read out again
     showing = now;
-    const focused = notifySwitch.contains(document.activeElement);
-    notifySwitch.replaceChildren(notifyToggle<HTMLElement>(h, state, (wanted) => {
+    const next = notifyToggle<HTMLElement>(h, state, (wanted) => {
       showing = ""; // the box was clicked: draw it from what was kept, even when that is what was there before
       void setBudgetNotify(uid, wanted, syncNotify).then((kept) => { if (!kept) toast("error", NOTIFY_NOT_SAVED, [STORAGE_BLOCKED_NOTE]); });
-    }));
+    });
+    const box = notifySwitch.querySelector("input"), to = next.querySelector("input")!;
+    if (!box) notifySwitch.replaceChildren(next);
+    else { // brought up to date where it is, so it keeps the focus and its motion
+      box.checked = to.checked; box.disabled = to.disabled;
+      const words = notifySwitch.querySelectorAll("span");
+      next.querySelectorAll("span").forEach((s, i) => { words[i]!.textContent = s.textContent; });
+    }
     const note = notifyNote<HTMLElement>(h, state);
     notifyStatus.replaceChildren(...(note ? [note] : []));
-    if (focused) notifySwitch.querySelector("input")?.focus({ preventScroll: true });
   };
 
   const on: BudgetActions = {
@@ -161,28 +204,28 @@ export async function renderBudget(ctx: Ctx): Promise<HTMLElement> {
     month: (month, include) => change(withMonth(draft, month, include)),
     raise: (paise) => { change(withRaisedTarget(draft, paise)); min.value = draft.min; max.value = draft.max; showProblem(null); syncDraft(); },
     toggle: (list) => change({ ...draft, open: { ...draft.open, [list]: !draft.open[list] } }, false),
-    details: (c) => {
-      openModal(categoryLabel(c.category), () => categoryDetail<HTMLElement>(h, c, plan?.merchants ?? []));
-      // the browser gives the focus back to the button; this also covers a plan redrawn behind the dialog
-      [...document.querySelectorAll("dialog[open]")].pop()?.addEventListener("close", () => focusOn(`details:${c.category}`));
-    },
+    // the browser gives the focus back to the button; focusOn also covers a plan redrawn behind the dialog
+    details: (c) => openSlip({ class: `slip budget-page${detailTone(c)}`, "aria-labelledby": DETAIL_TITLE },
+      (close) => categoryDetail<HTMLElement>(h, c, plan?.merchants ?? [], close), () => focusOn(`details:${c.category}`)),
     health: () => ctx.go("health"),
   };
 
-  const panel = h("section", { class: "panel", role: "group", "aria-label": "Target and window", tabIndex: -1 },
-    h("div", { class: "form grid2" }, field("Monthly target from ₹", min), field("to ₹ (optional)", max), field("Based on", windowSel),
-      // beside Plot budget, above the lines below: one coming or going never moves a button being clicked
-      h("div", { class: "row end wrap budget-plot" }, remove, save, plotButton)),
-    problem, targetNote, draftNote, review);
+  const panel = h("section", { class: "panel budget-target", role: "group", "aria-label": "Target and window", tabIndex: -1 },
+    h("div", { class: "row between wrap" }, h("h2", null, "Your target"), badge),
+    h("div", { class: "budget-boxes" }, fromBox.el, toBox.el, windowBox.el),
+    // above the lines below: one coming or going never moves a button being clicked
+    h("div", { class: "budget-plot" }, remove, save, plotButton),
+    targetNote, draftNote, review.el);
 
   syncDraft();
   readTarget(); // the boxes may open with a target above the limit, from an older draft: it is marked like one just typed
   drawNotify(peekBudgetAlerts(uid, held()).state); // there is nothing to send before the plan arrives
   load();
-  return h("div", { class: "stack budget-page" },
+  root.append(
     h("div", null, h("h1", null, BUDGET_TITLE), h("p", { class: "muted" }, ADVICE_NOTE), h("p", { class: "muted" }, CALENDAR_NOTE),
       h("p", { class: "muted" }, FUTURE_ROWS_NOTE)),
     panel,
-    h("section", { class: "panel compact", "aria-label": "Budget notifications" }, notifySwitch, notifyStatus),
+    h("section", { class: "panel compact", "aria-label": "Budget notifications" }, notifySwitch, notifyStatus.el),
     results);
+  return root;
 }

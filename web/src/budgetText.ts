@@ -3,7 +3,8 @@
 import type { Fallback, Reading } from "./budgetAlerts";
 import type { DraftReview, Question } from "./budgetBaseline";
 import type { StoredDraft } from "./budgetDraft";
-import { cycleLabel } from "./cycleView";
+import { displayCase } from "./combo";
+import { cycleLabel, type Tone } from "./cycleView";
 import { formatPaise } from "./money";
 import type { Pause } from "./notify";
 import type { BudgetMerchant, BudgetNote, BudgetPlan, BudgetTarget, BudgetTier } from "./types";
@@ -82,12 +83,25 @@ export function draftStatusText(status: StoredDraft["status"]): string | null {
   }
 }
 
+/** The draft at a glance, beside the heading. "Unsaved changes" is there exactly while Save draft can be pressed (`canSave`);
+ *  `notReady`: the target boxes cannot be read as they are. */
+export function draftBadge(status: StoredDraft["status"], canSave: boolean, notReady: boolean): { text: string; tone: Tone } {
+  if (canSave) return { text: "Unsaved changes", tone: "due" };
+  if (status === "unreadable" || status === "targetTooLarge") return { text: "Draft needs attention", tone: "late" };
+  if (notReady) return { text: "Target not ready", tone: "due" };
+  return status === "saved" ? { text: "Draft saved", tone: "clear" } : { text: "No draft saved", tone: "" };
+}
+
 export const NO_HISTORY_BANNER = "No spending history yet — start with our recommended priority mapping, then adjust any category before plotting.";
 export const NO_HISTORY_CONFIDENCE = "Confidence: Low (no complete months yet) — savings estimates stay paused until you have import history.";
 export const REBUILD_FAILED_BANNER = "Your last update did not finish, so there are no reliable figures to plan from.";
 export const REBUILD_FAILED_FIX = "Try your last change again. If it keeps failing, open System Health.";
 
 export const APPLY_SUGGESTED = "Apply suggested tiers";
+/** The suggested priority, where it can be picked: in the list of a category's dropdown. */
+export const suggestedTier = (tier: BudgetTier): string => `${TIER_LABEL[tier]} (Suggested)`;
+/** What that button does, and what it does not. */
+export const APPLY_NOTE = "“Apply suggested tiers” sets each category without a priority to the one marked (Suggested) in its list, and updates this plan at once. Nothing is saved until you press Save draft.";
 export const OPEN_HEALTH = "Open System Health";
 export const PAUSED = "Paused";
 export const MERCHANTS_NOTE = "For this plan only: your transactions, reward rules and rewards stay as they are.";
@@ -97,15 +111,20 @@ export const TIER_LABEL: Record<BudgetTier, string> = { HIGH: "High", MEDIUM: "M
 export const TIER_OPTIONS: [BudgetTier | "", string][] = [
   ["", "No priority"], ["HIGH", TIER_LABEL.HIGH], ["MEDIUM", TIER_LABEL.MEDIUM], ["LOW", TIER_LABEL.LOW],
 ];
-export const PRIORITY_ORDER = "Priority order: High – Protected from reductions · Medium – Requires user review · Low – Trim first";
+export const PRIORITY_ORDER = "Priority order";
+/** What each priority means, in that order. */
+export const TIER_MEANS: Record<BudgetTier, string> = { HIGH: "Protected from reductions", MEDIUM: "Requires user review", LOW: "Trim first" };
+export const tierPriority = (tier: BudgetTier | null): string => (tier ? `${TIER_LABEL[tier]} priority` : "No priority");
 
-/** How spend is counted, for the "How this is worked out" disclosure. */
-export const HOW_IT_WORKS = [
-  "A typical month is the middle one of the complete months in the window, so one odd month does not move it.",
-  "Refunds count against the category of the purchase they reverse, in the month the money came back.",
-  "EMIs count instalment by instalment, not as one big purchase. EMIs and card fees have no priority: they are already committed.",
-  "Repayments to your card are not spending and are left out.",
-  "High is never cut. Medium is never cut unless you choose to. Low is cut first, but never below its lowest month.",
+/** How spend is counted, for the "How this is worked out" disclosure, by what one may want to know. */
+export const HOW_IT_WORKS: { title: string; lines: string[] }[] = [
+  { title: "A typical month", lines: ["A typical month is the middle one of the complete months in the window, so one odd month does not move it."] },
+  { title: "What counts as spending", lines: [
+    "Refunds count against the category of the purchase they reverse, in the month the money came back.",
+    "EMIs count instalment by instalment, not as one big purchase. EMIs and card fees have no priority: they are already committed.",
+    "Repayments to your card are not spending and are left out.",
+  ] },
+  { title: "What your priorities do", lines: ["High is never cut. Medium is never cut unless you choose to. Low is cut first, but never below its lowest month."] },
 ];
 
 const count = (n: number, one: string): string => `${n} ${n === 1 ? one : `${one}s`}`;
@@ -151,8 +170,14 @@ export function waitingText(categories: readonly string[]): string {
   return `${listed(more > 0 ? [...names.slice(0, 3), `${more} more`] : names)} ${names.length === 1 ? "has" : "have"} no priority in this plan yet, because categories changed since you set your priorities. Choose under “Categories and priorities” when you are ready; everything else works as usual.`;
 }
 
-/** The merchant as the user's own entries name it; entries without one share a stored placeholder. */
-export const merchantLabel = (name: string): string => (name === "UNKNOWN" ? "No merchant name" : name);
+/** The merchant as one would write it (stored names are all in capitals); entries without one share a stored placeholder. */
+export const merchantLabel = (name: string): string => (name === "UNKNOWN" ? "No merchant name" : displayCase(name));
+
+/** Under the two target boxes while there is nothing wrong with them. */
+export const FROM_HINT = "The most you want to spend in a month.";
+export const toHint = (from_paise: number | null): string =>
+  (from_paise === null ? "Optional. Fill it in to plan with a range." : `Optional. ${formatPaise(from_paise)} or more makes it a range.`);
+export const WINDOW_HINT = "Complete calendar months only.";
 
 export const TARGET_NEEDS_FROM = "Enter a starting target in “Monthly target from ₹” first.";
 export const TARGET_ZERO = "The target must be more than ₹0";
@@ -212,24 +237,26 @@ export function headline(p: BudgetPlan): string | null {
 export const culpritsText = (p: BudgetPlan): string | null => (p.gap.culprits.length
   ? `Biggest buckets in a typical month: ${p.gap.culprits.map((c) => `${categoryLabel(c.category)} (${formatPaise(c.median_paise)})`).join(", ")}.` : null);
 
-/** Always conditional: an overrun that would be avoided, never money already saved. Null while paused. */
-export function savingsText(p: BudgetPlan): string | null {
+/** Always conditional: an overrun that would be avoided, never money already saved. Null while paused. `suggested`: the
+ *  priorities the rows below still suggest. Those are not caps, which only a category set to Low has. */
+export function savingsText(p: BudgetPlan, suggested: readonly BudgetTier[] = []): string | null {
   const amount = p.savings.amount_paise;
   switch (p.savings.kind) {
     case "PAUSED": return null;
     case "OVER_BUDGET":
       if (amount !== null) return `Conditional: keeping to the suggested caps would avoid ${formatPaise(amount)} of that overrun in a typical month.`;
-      return p.categories.some((c) => c.tier === "LOW")
-        ? "No cap is suggested: your Low categories are already at their lowest month."
-        : "No cap is suggested yet. Set a category to Low to see how much of the overrun a cap could avoid.";
+      if (p.categories.some((c) => c.tier === "LOW")) return "No cap is suggested: your Low categories are already at their lowest month.";
+      return `${suggested.length ? "Priorities are suggested below, but no spending cap is calculated yet" : "No spending cap is calculated yet"}: only a category set to Low gets one. ${
+        suggested.includes("LOW") ? "Apply the suggested tiers, or set a category to Low," : "Set a category to Low"} to see how much of the overrun a cap could avoid.`;
     case "AVOIDED_OVERRUN": return amount === null || !p.totals.max_month ? null
       : `Conditional: staying at a typical month would avoid an overrun like the one in ${cycleLabel(p.totals.max_month.month)} (${formatPaise(amount)} over).`;
     case "WITHIN_TARGET": return "No month in the window went over, so there is no overrun to avoid.";
   }
 }
 
-export const uncoveredText = (paise: number): string =>
-  `${formatPaise(paise)} a month is still not covered by the suggested caps. You decide how to close it: cap a Medium category, or raise your target.`;
+export const uncoveredText = (paise: number, capped: boolean): string => (capped
+  ? `${formatPaise(paise)} a month is still not covered by the suggested caps. You decide how to close it: cap a Medium category, or raise your target.`
+  : `${formatPaise(paise)} a month is not covered by any cap yet. You decide how to close it: set a category to Low, or raise your target.`);
 export const capLabel = (category: string, room: number): string => `Cap ${categoryLabel(category)} (up to ${formatPaise(room)})`;
 export const raiseLabel = (paise: number): string => `Raise target to ${formatPaise(paise)}`;
 
@@ -237,9 +264,29 @@ export const floorText = (p: BudgetPlan): string => (p.floor.paise === null
   ? `Usual month-to-month change: not enough history (needs ${p.floor.months_needed} complete months).`
   : `Usual month-to-month change: ${formatPaise(p.floor.paise)}. A high month is pointed out only when it is at least this far above a typical one.`);
 
+/** What is out of the ordinary about a month. One that the plan uses needs no words. */
+export const LEFT_OUT = "Left out", NOT_OVER = "Not over yet";
+export const LEAVE_OUT = "Leave out", INCLUDE_AGAIN = "Include again";
+/** Beside the heading of the months: how many the figures above rest on. */
+export const monthsUsed = (p: BudgetPlan): string => {
+  const out = p.months.filter((m) => !m.included).length;
+  return `${count(p.months.length - out, "month")} in the plan${out ? ` · ${out} left out` : ""}`;
+};
+
+// --- the figures under the answer: each has a line of its own below the amount ---------------------------------------
+/** What the count of months over the target says, by the count itself: three or more is one step, whatever the window. */
+export const OVER_BANDS = ["On track", "Watch", "Overrun", "Severe"] as const;
+export const PER_MONTH = "Per month";
+/** How the typical month stands to the target, or how many months it is the middle one of. */
+export function typicalNote(p: BudgetPlan): string {
+  if (p.target && p.data_state === "READY") return p.gap.total_paise ? "Over your target" : "Within your target";
+  return p.window.used.length === 1 ? "The only month in use" : `Middle of ${count(p.window.used.length, "month")}`;
+}
+export const PAUSED_NOTE = "Needs more months";
+
 export const currentMonthText = (p: BudgetPlan): string =>
   `${cycleLabel(p.current_month.month)} so far: ${formatPaise(p.current_month.spent_paise)}. It is not over yet, so the plan does not use it.`;
 
-/** What was spent at a merchant: over the window, or this month while there is no complete month yet. */
-export const merchantSpend = (m: BudgetMerchant, monthsUsed: number): string =>
-  (monthsUsed ? `${formatPaise(m.spent_paise)} in the window` : `${formatPaise(m.current_paise)} so far this month`);
+/** What was spent at a merchant, and when: over the window, or this month while there is no complete month yet. */
+export const merchantSpend = (m: BudgetMerchant, monthsUsed: number): [amount: string, when: string] =>
+  (monthsUsed ? [formatPaise(m.spent_paise), "in the window"] : [formatPaise(m.current_paise), "so far this month"]);

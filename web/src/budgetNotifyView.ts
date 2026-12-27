@@ -22,7 +22,8 @@ export function notifyToggle<N>(h: MakeEl<N>, s: NotifyState, toggle: (on: boole
 /** Where the months stand, and why that shows here when the browser would not. Null while it is off. */
 export function notifyNote<N>(h: MakeEl<N>, s: NotifyState): N | null {
   if (!s.on) return null;
-  return h("div", { class: "note" },
+  const tone = s.pause || s.fallback ? "due" : s.lines.some((line) => line.over) ? "late" : "now";
+  return h("div", { class: `note tone-${tone}` },
     s.pause ? h("p", null, NOTIFY_PAUSED[s.pause]) : null,
     s.fallback ? h("p", null, NOTIFY_FALLBACK[s.fallback]) : null,
     s.lines.map((line) => h("p", { class: line.over ? "budget-over" : "" }, line.text)),

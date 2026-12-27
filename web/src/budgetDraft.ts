@@ -144,7 +144,7 @@ export function draftSession(userId: string, visit: Map<string, Draft>, store: K
 }
 
 export type DraftSession = ReturnType<typeof draftSession>;
-export interface DraftUi { toast(kind: "ok" | "error", title: string, lines: string[]): void }
+export interface DraftUi { toast(kind: "ok" | "removed" | "error", title: string, lines: string[]): void }
 
 /** The Save draft button. */
 export function saveDraft(session: DraftSession, draft: Draft, periodId: string, ui: DraftUi): void {
@@ -165,5 +165,5 @@ export function deleteDraft(session: DraftSession, ui: DraftUi & { reset(fresh: 
   const fresh = session.discard();
   if (!fresh) { ui.toast("error", DRAFT_NOT_DELETED, [STORAGE_BLOCKED_NOTE]); return; }
   ui.reset(fresh);
-  ui.toast("ok", DRAFT_DELETED, [DRAFT_DELETED_NOTE]);
+  ui.toast("removed", DRAFT_DELETED, [DRAFT_DELETED_NOTE]);
 }

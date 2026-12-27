@@ -26,7 +26,42 @@ before their commit; all of that work is on `main`.
   that alert may go out again.
 - **Commit title:** `01dbf6b` (V3-6) keeps its original remote subject, `<commit-message>`. Deferred to PR/merge cleanup.
 
-## Rewards: strip, cap meters, ledger (2026-12-26, uncommitted)
+## Budget Plotter: guards, callout, months, draft buttons (2026-12-26, uncommitted)
+Five passes; this describes how it is now. **1539/1539 vitest** (1494 + 45), typecheck and web build green;
+`tests/test_budget_advisor.py` 114 passed (it reads two of the changed files). No Python, SQL, contract, API or budget calculation
+change. Checked in headless Edge and Chrome against the build before it.
+- **Target boxes** (`targetProblem` in `budgetView.ts`): each box has its own line. Letters, too many decimals and too large an
+  amount are named while typing; zero and a range upside down once the box is left. It only words things: `parseTarget` still
+  decides. The example and hint for "to" follow "from". The place under a box keeps two lines (three
+  below 360px), so no button moves under a click.
+- **Draft:** a pill (`draftBadge`) says none, unsaved, saved, not ready or needs attention. "Unsaved changes" shows exactly while
+  Save draft can be pressed; then the button is filled teal. Delete draft has a coral surface and edge while there is a draft to
+  delete, and the amber `removed` toast. Either one is dashed and grey when off. What is stored, and when, is as before.
+- **Months over target** (`OVER_BANDS`, `overBand`): four colours by the count itself, 0 / 1 / 2 / 3 and more, not by the share of the
+  window. Three or more is crimson and filled (`--severe*`, used on this page only). The word under the figure names the band. Every tile
+  has three lines, so they are equally high and their lines stand level.
+- **Caps and priorities:** while no category is Low there is no cap, and the callout says so (`savingsText`, `uncoveredText`). The
+  suggested priority is marked in the dropdown ("High (Suggested)"), always: also while it is the one picked.
+- **The list of a priority** opens under its box, or above it when all of it fits among the rows, so never over "Priority order"
+  (`@position-try --budget-above` in `style.css`). With room on neither side the page scrolls by what is missing (`keepListWhole` in
+  `selectKeys.ts`). The other dropdowns still open to the side with more room, which is the browser's own rule.
+- **Toasts of this page take turns** (`toastInTurn` in `ui.ts`, `banner.ts`): one that is up leaves in 180 ms before the next comes;
+  of several in a row only the last is shown. With reduced motion they swap at once. Every other page swaps at once, as before.
+- **Details of a category** is a `dialog.slip` like the one of a transaction, through `openSlip` in `ui.ts`. It leaves out the typical
+  month, which is on the row. Its backdrop is darker than the shared one and blurred, because it opens over rows as wide as the
+  page (`.budget-page.slip::backdrop`). The first blur after a browser start takes about 0.2 s to prepare, whatever its
+  size; later ones cost nothing. Transactions still has a copy of its own (`slipDialog`); the two could become one when that page is next worked on.
+- **Native menus in a capture:** a stale load, not this page. `web/public/sw.js` answers `/` from its cache and refreshes it
+  behind, so the first load after a production build is the build before it. Open: whether to ask the network first.
+- **"Apply suggested tiers"** changes the plan on screen at once and stores nothing; a line beside it says so.
+- **Months:** a badge only for "Left out" and "Not over yet" (the current month); the count is in a pill. When one is left out the server takes the next
+  older one in, so the count in the plan can stay the same.
+- **Merchant names** go through `displayCase`; the stored name is still what is sent.
+- **"How this is worked out"** is the last panel, in three groups, and stays open when the plan is redrawn.
+- **Light mode** has the values Rewards has, in a rule of its own (`:root:not([data-theme="dark"]) .budget-page`). A test keeps
+  the two equal: change both.
+
+## Rewards: strip, cap meters, ledger (2026-12-26, committed `606d7f6`)
 Rebuilt, revamped and polished the same day; this describes how it is now. **1494/1494 vitest** (1462 + 32), typecheck and web build
 green. pytest not run: no Python, SQL, contract or API change. Checked in headless Edge against the build before it.
 - **Cap meter** (`capMeter` in `rewardsView.ts`): three zones that part at 75% and 90%. In words: Near cap, Almost used up, Cap

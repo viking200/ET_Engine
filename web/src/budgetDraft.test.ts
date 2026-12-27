@@ -11,6 +11,7 @@ import type { KeyValueStore } from "./dismissals";
 import { users } from "./state";
 import type { BudgetCategory } from "./types";
 import mainSrc from "./main.ts?raw";
+import { draftBadge } from "./budgetText";
 import pageSrc from "./pages/budget.ts?raw";
 
 const NOW = new Date("2026-12-24T10:30:00Z");
@@ -200,7 +201,7 @@ describe("Delete draft", () => {
     session.keep({ ...withCategory(chosen(), "CAFE", "RENT"), months: 6 });
     const steps: unknown[] = [];
     deleteDraft(session, { reset: (fresh) => steps.push(fresh), toast: (kind, title) => steps.push([kind, title]) });
-    expect(steps).toEqual([newDraft(), ["ok", DRAFT_DELETED]]);
+    expect(steps).toEqual([newDraft(), ["removed", DRAFT_DELETED]]); // the amber rail; saving has the teal one
     expect([...store.data.keys()]).toEqual([budgetDraftKey("u2")]);
     expect(visit.has("u1")).toBe(false);
     expect(session.open()).toEqual(newDraft());
@@ -417,13 +418,32 @@ describe("on the page", () => {
     expect(draftStatusText("unreadable")).toMatch(/could not be read, so it was not restored/);
   });
 
+  it("a pill beside the heading says at a glance whether the draft is saved", () => {
+    expect(draftBadge("none", false, false)).toEqual({ text: "No draft saved", tone: "" });
+    expect(draftBadge("saved", false, false)).toEqual({ text: "Draft saved", tone: "clear" });
+    for (const status of ["none", "saved"] as const) expect(draftBadge(status, false, true)).toEqual({ text: "Target not ready", tone: "due" });
+    for (const status of ["unreadable", "targetTooLarge"] as const) for (const notReady of [true, false]) expect(draftBadge(status, false, notReady)).toEqual({ text: "Draft needs attention", tone: "late" });
+    expect(pageSrc).toContain("draftBadge(stored.status, can.save, targetProblem(min.value, max.value) !== null)");
+  });
+
+  it("“Unsaved changes” is there exactly while Save draft can be pressed", () => {
+    for (const status of ["none", "saved", "unreadable", "targetTooLarge"] as const) for (const canSave of [true, false]) for (const notReady of [true, false])
+      expect(draftBadge(status, canSave, notReady).text === "Unsaved changes").toBe(canSave);
+  });
+
+  it("each button looks like what it does, and Delete stands apart from the other two", () => {
+    expect(pageSrc).toContain('class: "btn primary", disabled: true, onclick: plot }, PLOT_BUDGET)');
+    expect(pageSrc).toMatch(/class: "btn budget-save"[\s\S]+?\}, SAVE_DRAFT\);/);
+    expect(pageSrc).toMatch(/class: "btn budget-delete"[\s\S]+?\}, DELETE_DRAFT\);/);
+  });
+
   it("words the notices and the no-target note exactly", () => {
     const toast = vi.fn(), session = draftSession("u1", new Map(), memoryStore());
     saveDraft(session, chosen(), "2026-12", { toast });
     deleteDraft(session, { toast, reset: vi.fn() });
     expect(toast.mock.calls).toEqual([
       ["ok", "Draft saved", ["Saved target and category priorities locally. Window selection, excluded months, and sorting remain session-only."]],
-      ["ok", "Draft deleted", ["Removed the saved draft and reset the plotter to defaults."]],
+      ["removed", "Draft deleted", ["Removed the saved draft and reset the plotter to defaults."]],
     ]);
     expect(TARGET_NOTE).toBe("Enter a monthly target to plot a budget. A target or a category priority can be saved as a draft.");
   });

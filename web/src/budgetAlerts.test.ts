@@ -411,6 +411,9 @@ describe("the control", () => {
     const note = notifyNote<El>(h, state)!;
     expect(text(note)).toContain("Notifications are blocked for this site, so alerts show here.");
     expect(tags(note, "p").find((p) => text(p) === "Over.")!.attrs.class).toBe("budget-over");
+    // amber while something is in the way of an alert, coral over the target, else plain
+    const tone = (o: Partial<NotifyState>) => String(notifyNote<El>(h, { ...state, fallback: null, lines: [], ...o })!.attrs.class);
+    expect([tone({ fallback: "denied" }), tone({ pause: "data" }), tone({ lines: state.lines }), tone({})]).toEqual(["note tone-due", "note tone-due", "note tone-late", "note tone-now"]);
   });
 
   it("with permission it says so, with no fallback text", () => {

@@ -57,9 +57,11 @@ function bannerHost(): HTMLElement {
   return toastHost;
 }
 
+const stillPage = (): boolean => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
 const banner = createBannerSlot<HTMLElement>({
-  mount(spec, dismiss) {
-    const el: HTMLElement = h("div", { class: `toast ${spec.kind}` },
+  mount(spec, dismiss, inTurn) {
+    const el: HTMLElement = h("div", { class: `toast ${spec.kind}${inTurn ? " in-turn" : ""}` },
       h("button", { class: "x", "aria-label": "Dismiss", onclick: () => dismiss(el) }, "×"),
       h("strong", null, spec.title),
       ...spec.lines.map((l) => h("div", null, l)));
@@ -68,10 +70,14 @@ const banner = createBannerSlot<HTMLElement>({
     return el;
   },
   retire(el) {
+    // one that is still on its way in leaves from there: a running entrance would take the place of the exit
+    const inTurn = el.classList.contains("in-turn");
+    if (inTurn) { for (const a of el.getAnimations()) a.finish(); void el.offsetWidth; }
     el.classList.add("leaving");
     el.setAttribute("aria-hidden", "true");
-    setTimeout(() => el.remove(), BANNER_LEAVE_MS);
+    setTimeout(() => el.remove(), inTurn && stillPage() ? 0 : BANNER_LEAVE_MS);
   },
+  exitMs: () => (stillPage() ? 0 : BANNER_LEAVE_MS),
 }, {
   set: (fn, ms) => setTimeout(fn, ms),
   clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
@@ -79,6 +85,11 @@ const banner = createBannerSlot<HTMLElement>({
 
 export function toast(kind: ToastKind, title: string, lines: string[] = [], ms = kind === "error" ? 9000 : 4500): void {
   banner.show({ kind, title, lines, ms });
+}
+
+/** As `toast`, but one that is up leaves before this one comes (Budget Plotter: a draft saved right after one was deleted). */
+export function toastInTurn(kind: ToastKind, title: string, lines: string[] = [], ms = kind === "error" ? 9000 : 4500): void {
+  banner.show({ kind, title, lines, ms }, true);
 }
 
 export function toastError(e: unknown): void {
@@ -171,6 +182,27 @@ export function openModal(title: string, build: (close: () => void) => HTMLEleme
   dlg.addEventListener("cancel", close);  // Esc: closing it first gives the focus back to what opened it
   document.body.append(dlg);
   dlg.showModal();
+}
+
+const SLIP_MS = 180;  // keep in step with --slip-ms in style.css
+/** A small dialog about one thing (`dialog.slip`): it fades and settles in, and plays that back before it is removed. Escape, a
+ *  click on the backdrop and the buttons inside all go through one close(); `closed` is called once, however it was closed. */
+export function openSlip(attrs: Attrs, build: (close: () => void) => HTMLElement, closed: () => void): void {
+  const dlg = h("dialog", attrs);
+  let closing = false;
+  const close = (): void => {
+    if (closing) return;
+    closing = true;
+    dlg.classList.remove("open");
+    setTimeout(() => dlg.close(), stillPage() ? 0 : SLIP_MS);
+  };
+  dlg.append(build(close));
+  dlg.addEventListener("close", () => { dlg.remove(); closed(); }, { once: true });
+  dlg.addEventListener("cancel", (e) => { e.preventDefault(); close(); });
+  dlg.addEventListener("click", (e) => { if (e.target === dlg) close(); });  // the backdrop is the dialog itself
+  document.body.append(dlg);
+  dlg.showModal();
+  requestAnimationFrame(() => requestAnimationFrame(() => { if (!closing) dlg.classList.add("open"); }));
 }
 
 // --- form helpers -------------------------------------------------------------------------------
