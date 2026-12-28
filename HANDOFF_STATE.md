@@ -26,7 +26,35 @@ before their commit; all of that work is on `main`.
   that alert may go out again.
 - **Commit title:** `01dbf6b` (V3-6) keeps its original remote subject, `<commit-message>`. Deferred to PR/merge cleanup.
 
-## Budget Plotter: guards, callout, months, draft buttons (2026-12-26, uncommitted)
+## Setup: tables, form checks, dialogs, coverage (2026-12-28, uncommitted)
+Three passes; this describes how it is now. **1613/1613 vitest** (1539 + 74), typecheck and web build green; new `tests/test_setup_limits.py` 14 passed. No Python source, SQL, contract or
+API change. Checked in headless Edge and Chrome against the build before it: the same entries in both store the same cards and rules.
+- **Files:** `setupForm.ts` (what is wrong with a box, when it is said, what is sent), `setupView.ts` (rows, coverage, health, delete
+  question), `pages/setup.ts` (wiring). The first two are pure and tested without a DOM.
+- **Checks under each box:** a value is refused exactly when it was before (the parsers of `money.ts` and `mcc.ts` decide); a test runs the old
+  form's rules beside the new ones. What typing on cannot make right is said at once, the rest when the box is left. Each box keeps one
+  line of its own, so Save never moves. Remarks (amber, blue) stop nothing.
+- **Limits** (names 120, day 31, due 60, tenure 120) are copies of those in `models.py`; `tests/test_setup_limits.py` fails when one side changes.
+- **Save** is off (dashed) while something is missing or wrong, and the line beside it says what and goes there. An edit without changes can
+  still be saved, because System Health tells people to do that to recalculate. While a new one is typed in, the line reads "Typing…" until the
+  box is left, a name is picked or 700 ms pass (`createTyping`); Save works meanwhile, since a button that is off would swallow the click.
+- **A new form asks for nothing until someone begins** (types, picks, leaves a box or presses Enter); until then the line reads "Boxes marked
+  optional can stay empty." One object per opening (`createAttempt`) knows that and which boxes were left; closing the dialog ends it.
+- **An empty box that is asked for** shows no example (`exampleFor`), so none passes for a name. The boxes are read again when the focus moves and
+  before the buttons are reached, because a browser can fill one in without an event.
+- **Changed on purpose:** a new rule starts without a rate (it was 0); a second active rule for the same name on one card is refused in the
+  form (the server refuses it anyway); a name longer than 120 characters is marked, not cut.
+- **Names** in capitals are shown in normal casing (`displayCase`); the kept name is what is sent.
+- **Dialogs** are `dialog.slip` through `openSlip`, which takes `beside: false` for a form: a click next to it does not close it. The notice of
+  a save waits until the dialog has closed.
+- **Setup coverage** counts active cards that have rules, a base rule, a limit and EMI terms, with at most one line per kind however many
+  cards. A base rule dismissed in System Health is not suggested again. A rule that is switched off reads "inactive", never "no rule".
+- **"Inactive" is said once:** by the heading ("1 inactive", "All 3 inactive") when it is true of every row, else by a badge on the rows it is true of.
+- **System Health** has a panel here, so the link at the foot of the page is hidden on Setup only (`.content:has(> .setup-page) ~ .foot`).
+- **Light mode** has the values Rewards has, in a third copy of them (`.rewards-page`, `.budget-page`, `.setup-page`); tests keep them equal.
+- **Left as it was:** Escape and Cancel drop what was typed without asking.
+
+## Budget Plotter: guards, callout, months, draft buttons (2026-12-26, committed `380606f`)
 Five passes; this describes how it is now. **1539/1539 vitest** (1494 + 45), typecheck and web build green;
 `tests/test_budget_advisor.py` 114 passed (it reads two of the changed files). No Python, SQL, contract, API or budget calculation
 change. Checked in headless Edge and Chrome against the build before it.

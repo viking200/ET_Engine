@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import main from "./main.ts?raw";
 import setup from "./pages/setup.ts?raw";
 import { filterCaps, windowPeriod, windowType, windowValue } from "./rewardsView";
+import { WINDOWS } from "./setupForm";
 import type { CapUsage } from "./types";
 
 const cap = (merchant: string, key: string, type: CapUsage["cap_window_type"] = "BILLING_QUARTER"): CapUsage => ({
@@ -14,7 +15,8 @@ const cap = (merchant: string, key: string, type: CapUsage["cap_window_type"] = 
 
 describe("billing quarter caps", () => {
   it("is offered in the rule modal", () => {
-    expect(setup).toContain('["BILLING_QUARTER", "Per billing quarter"]');
+    expect(WINDOWS).toContainEqual(["BILLING_QUARTER", "Per billing quarter"]);
+    expect(setup).toContain('select("cap_window", WINDOWS, was.cap_window)');
   });
 
   it("shows the statement quarter's own dates, including across a year end", () => {

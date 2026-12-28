@@ -1,29 +1,152 @@
 import { done, lintToast, type ToastNote } from "../actionToast";
 import { ApiError, api } from "../api";
-import { ruleTargetOptions } from "../combo";
-import { bpsToInput, formatBps, formatPaise, paiseToInput, ParseError, parsePercentToBps, parseRupeesToPaise, parseWholeNumber } from "../money";
-import {
-  mccChoices, mccDraft, type MccDraft, mccHelp, mccSuggestions, merchantsSharingMcc, pickMcc, ruleMcc, toggleMultiple, undoMccClear,
-} from "../mcc";
+import { type ComboOption, displayCase, ruleTargetOptions } from "../combo";
+import { dqWarnings, latestUpdate, MCC_CHECK, setupChecks } from "../healthWarnings";
+import { mccChoices, mccDraft, type MccDraft, mccSuggestions, merchantsSharingMcc, pickMcc, toggleMultiple, undoMccClear } from "../mcc";
 import { ruleNameSuggestions } from "../ruleNames";
-import type { Ctx } from "../state";
-import type { CapWindowType, Card, DeleteResult, KnownMerchant, MatchType, Rule } from "../types";
+import { keepArrowStep } from "../selectKeys";
 import {
-  badge, busy, check, checked, combobox, confirmDialog, disclosure, empty, field, h, kebab, openModal, select, textInput, toast,
-  toastError, val,
-} from "../ui";
+  BASE_RULE_NAME, cardBody, type CardBox, cardNotes, cardProblems, type CardValues, cardValues, createAttempt, createTyping, emiLine, exampleFor, EXCLUDE_BY, FEE_KINDS,
+  type FeeKind, firstToFix, isChanged, isSaid, NO_RATE, type Note, type Problem, type Problems, RULE_KINDS, RULE_ORDER, ruleBody, type RuleBox, type RuleKind, ruleNotes, ruleProblems,
+  type RuleValues, ruleValues, type SaveState, saveState, START_NOTE, targetOf, WINDOWS,
+} from "../setupForm";
+import {
+  activeCount, cardList, coveragePanel, type DeleteCopy, deleteCardCopy, deleteRuleCopy, deleteView, type Health, healthPanel, isBaseCheckOf, NO_BASE_CHECK,
+  ruleList, setupCoverage, type Suggestion,
+} from "../setupView";
+import type { Ctx } from "../state";
+import type { CapWindowType, Card, ConfigCheck, DeleteResult, KnownMerchant, MatchType, MccMismatch, Rule } from "../types";
+import { busy, check, combobox, empty, h, kebab, openSlip, select, slideRoom, textInput, toast, toastError } from "../ui";
 
-/** Run a form submit: parse errors (our own) become a warning toast; API errors the standard error toast. */
-function submitter(form: HTMLFormElement, fn: (btn: HTMLButtonElement) => Promise<void>) {
-  form.addEventListener("submit", (ev) => {
-    ev.preventDefault();
-    const btn = (ev.submitter as HTMLButtonElement | null) ?? form.querySelector<HTMLButtonElement>("button[type=submit]");
-    void busy(btn, async () => {
-      try { await fn(btn!); } catch (e) {
-        if (e instanceof ParseError) toast("warn", "Check your input", [e.message]); else throw e;
-      }
+// --- a form in a dialog ------------------------------------------------------------------------------------------------
+/** A box with one place under it for a hint, a remark or what is wrong. The place keeps its height, so nothing below moves
+ *  while someone types. */
+interface Box<K extends string> {
+  key: K; el: HTMLElement; input: HTMLInputElement | HTMLSelectElement;
+  /** What the line beside the buttons calls it. */
+  name: string;
+  rename(label: string): void;
+  say(note: Note, problem: Problem | null): void;
+}
+
+function box<K extends string>(key: K, label: string, input: HTMLInputElement | HTMLSelectElement,
+  o: { name?: string; control?: HTMLElement; beside?: HTMLElement; undo?: () => void } = {}): Box<K> {
+  const id = `setup-${key}`, caption = h("label", { class: "lbl", for: id }, label);
+  const words = h("small", { class: "hint", id: `${id}-hint` }), bad = h("small", { class: "field-error", id: `${id}-error`, role: "alert", hidden: true });
+  input.id = id;
+  input.setAttribute("aria-describedby", `${id}-hint ${id}-error`);
+  let said = "", example = "";
+  return {
+    key, input, name: o.name ?? label,
+    el: h("div", { class: "field" }, h("div", { class: "setup-label" }, caption, o.beside), o.control ?? input, h("div", { class: "setup-slot" }, words, bad)),
+    rename(text) { caption.textContent = this.name = text; },
+    say(note, problem) {
+      if (bad.textContent !== (problem?.text ?? "")) bad.textContent = problem?.text ?? ""; // the same words are not read out again
+      bad.hidden = !problem;
+      words.hidden = !!problem;
+      if (problem) input.setAttribute("aria-invalid", "true"); else input.removeAttribute("aria-invalid");
+      if (input instanceof HTMLInputElement) { example = input.placeholder || example; input.placeholder = exampleFor(example, problem); }
+      const now = JSON.stringify(note);
+      if (now === said) return;
+      said = now;
+      words.className = `hint${note.tone ? ` tone-${note.tone}` : ""}`;
+      words.replaceChildren(note.text, ...(note.undo ? [" ", h("button", { type: "button", class: "setup-inline", onclick: o.undo }, "Undo")] : []));
+    },
+  };
+}
+
+interface SetupForm<K extends string> {
+  tag: string; title: string; tone: "spend" | "reward"; save: string;
+  boxes: Box<K>[]; fields: HTMLElement[];
+  /** Shows and hides what the choices ask for; runs before every look. */
+  arrange(): void;
+  /** `changed`: whether saving would change what is stored; null for something new. */
+  look(): { problems: Problems<K>; notes: Record<K, Note>; changed: boolean | null };
+  /** Sends it, and returns what is left to do once the dialog has closed. */
+  send(): Promise<() => Promise<void>>;
+  /** The box to start in. Left out: the title, so that no list opens and no keyboard comes up by itself. */
+  first?: K;
+}
+
+/** A form in a dialog: the title and the buttons stay, and what is between them scrolls. Save can be pressed when nothing is
+ *  wrong; the line beside it says what is, and goes there. A click next to the dialog does not close it. */
+function openForm<K extends string>(make: (sync: () => void, attempt: ReturnType<typeof createAttempt<K>>) => SetupForm<K>): void {
+  let sync = (): void => {}, closed = (): void => {};
+  const attempt = createAttempt<K>(), f = make(() => sync(), attempt), gone = new Promise<void>((resolve) => { closed = resolve; });
+  openSlip({ class: `slip setup-page setup-sheet layered tone-${f.tone}`, "aria-labelledby": "setup-title" }, (close) => {
+    const title = h("h3", { id: "setup-title", tabIndex: -1 }, f.title), state = h("p", { class: "setup-state", role: "status" });
+    const save = h("button", { type: "submit", class: "btn primary" }, f.save);
+    const form = h("form", { class: "setup-form", autocomplete: "off", noValidate: true },
+      h("div", { class: "slip-head" }, h("div", { class: "slip-title" }, h("span", { class: "badge tone-badge" }, f.tag), title),
+        h("button", { type: "button", class: "btn ghost slip-close", "aria-label": "Close", onclick: close }, "×")),
+      h("div", { class: "setup-fields" }, f.fields),
+      h("div", { class: "setup-foot" }, state, h("div", { class: "setup-buttons" }, h("button", { type: "button", class: "btn slip-cancel", onclick: close }, "Cancel"), save)));
+    /** To the box the line names first, with everything that is wrong said. */
+    const goTo = (): void => {
+      attempt.leave(...f.boxes.map((b) => b.key));
+      sync();
+      const { problems } = f.look(), first = firstToFix(f.boxes, (b) => problems[b.key]);
+      if (!first) return;
+      const folded = first.input.closest("details");
+      if (folded) folded.open = true;
+      // a box in a section that was closed takes the focus only once that has been drawn: some frames later, how many varies
+      let tries = 30;
+      const reach = (): void => { first.input.focus(); if (document.activeElement !== first.input && tries-- > 0) requestAnimationFrame(reach); };
+      reach();
+    };
+    let shown = "";
+    const typing = createTyping(() => sync(), { set: (fn, ms) => setTimeout(fn, ms), clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>) });
+    const tell = (s: SaveState): void => {
+      const now = `${s.tone}:${s.text}`;
+      if (now === shown) return;
+      shown = now;
+      state.className = `setup-state${s.tone ? ` tone-${s.tone}` : ""}`;
+      state.replaceChildren(s.ready || s.text === START_NOTE ? s.text : h("button", { type: "button", class: "setup-inline", onclick: goTo }, s.text));
+    };
+    sync = () => {
+      f.arrange();
+      const { problems, notes, changed } = f.look();
+      for (const b of f.boxes) b.say(notes[b.key], isSaid(problems[b.key], attempt.hasLeft(b.key)) ? problems[b.key]! : null);
+      const s = saveState(f.boxes.flatMap((b) => (problems[b.key] ? [{ label: b.name, problem: problems[b.key]! }] : [])), changed, typing.on(), attempt.begun());
+      tell(s);
+      if (!save.classList.contains("loading")) save.disabled = !s.ready;
+    };
+    form.addEventListener("input", (e) => { // on the way down, so before a box with a list looks at itself
+      attempt.begin();
+      if (e.target instanceof HTMLInputElement && e.target.type !== "checkbox") typing.typed();
+    }, true);
+    form.addEventListener("input", () => sync());
+    form.addEventListener("change", typing.settle);
+    form.addEventListener("mousedown", typing.settle, true); // a pick from a list is not typing
+    form.addEventListener("keydown", (e) => { if (e.key === "Enter") typing.settle(); }, true);
+    form.addEventListener("focusout", (e) => {
+      if ((e.relatedTarget as Element | null)?.closest(".slip-close, .slip-cancel")) return; // on the way out: nothing to say
+      const b = f.boxes.find((x) => x.input === e.target);
+      if (b) attempt.leave(b.key);
+      typing.settle();
     });
-  });
+    // a browser can fill a box in without an event: the boxes are read again wherever someone goes next
+    form.addEventListener("focusin", () => sync());
+    form.querySelector(".setup-foot")!.addEventListener("pointerenter", () => sync());
+    form.addEventListener("keydown", (e) => { // Enter does nothing in a browser while Save is off: say what is missing
+      if (e.key !== "Enter" || e.defaultPrevented || !save.disabled || !(e.target instanceof HTMLInputElement) || e.target.type === "checkbox") return;
+      e.preventDefault();
+      goTo();
+    });
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      void busy(save, async () => { // the notice goes up over the page, so the dialog closes first
+        const rest = await f.send();
+        close();
+        await gone;
+        await rest();
+      }).then(() => sync());
+    });
+    keepArrowStep(form);
+    sync();
+    (f.boxes.find((b) => b.key === f.first)?.input ?? title).autofocus = true;
+    return form;
+  }, () => { attempt.end(); closed(); }, false); // however it was closed: Cancel, ×, Escape or a save
 }
 
 /** The acknowledgement of a delete, plus why it was only switched off when history kept it. */
@@ -33,111 +156,73 @@ function reportDelete(kind: string, name: string, r: DeleteResult): [string, Toa
     { kind: "info", lines: ["Not deleted: it has transaction or reward history, so it was kept and switched off. You can reactivate it any time."], ms: 8000 }];
 }
 
-/** Internal ids are generated, never typed: lower-case slug of a name, made unique among `taken`. Server pattern: [A-Za-z0-9_.-]{1,64}. */
-export function slugId(name: string, taken: Iterable<string>, fallback: string, prefix = ""): string {
-  const used = new Set(taken);
-  const slug = name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
-  const base = `${prefix}${slug || fallback}`.slice(0, 56).replace(/-+$/, "") || fallback;
-  if (!used.has(base)) return base;
-  for (let n = 2; ; n++) { const id = `${base}-${n}`; if (!used.has(id)) return id; }
-}
+/** Asks before a delete. Cancel, Escape and a click next to the dialog all mean no. */
+const askDelete = (copy: DeleteCopy): Promise<boolean> => new Promise((resolve) => {
+  let agreed = false;
+  openSlip({ class: "slip setup-page layered tone-late", role: "alertdialog", "aria-labelledby": "setup-delete-title", "aria-describedby": "setup-delete-lines" },
+    (close) => deleteView<HTMLElement>(h, copy, close, () => { agreed = true; close(); }), () => resolve(agreed));
+});
 
 // --- cards ----------------------------------------------------------------------------------------
-// Fields the form no longer asks for. New cards get these defaults; edits keep whatever is stored.
-const CARD_DEFAULTS = { issuer: "Unspecified", network: null, currency: "INR", reward_unit: "CASHBACK", unit_value_paise_num: 1, unit_value_paise_den: 1 } as const;
-
-type FeeKind = "NONE" | "FLAT" | "PERCENT";
-const FEE_HELP: Record<FeeKind, string> = {
-  NONE: "No processing fee is charged when a purchase is converted to EMI.",
-  FLAT: "A fixed amount charged once per EMI plan, whatever the purchase size. It is added to the first installment.",
-  PERCENT: "A percentage of the purchase amount, charged once per plan and added to the first installment. If you also set a minimum, you pay whichever is higher.",
-};
-
-function cardForm(ctx: Ctx, cards: Card[], existing: Card | null, close: () => void): HTMLElement {
-  const c = existing;
-  const f = h("form", { class: "form grid2", autocomplete: "off" });
-  const e = c?.emi;
-  const kind0: FeeKind = e?.processing_fee_flat_paise ? "FLAT" : (e?.processing_fee_bps || e?.processing_fee_min_paise) ? "PERCENT" : "NONE";
-  const feeKind = select("fee_kind", [["NONE", "No fee"], ["FLAT", "Flat ₹"], ["PERCENT", "% of purchase"]], kind0);
-  const feeFlat = textInput("fee_flat", e?.processing_fee_flat_paise ? paiseToInput(e.processing_fee_flat_paise) : "", { inputmode: "decimal", placeholder: "e.g. 499" });
-  const feePct = textInput("fee_pct", e?.processing_fee_bps ? bpsToInput(e.processing_fee_bps) : "", { inputmode: "decimal", placeholder: "e.g. 1" });
-  const feeMin = textInput("fee_min", e?.processing_fee_min_paise ? paiseToInput(e.processing_fee_min_paise) : "", { inputmode: "decimal", placeholder: "optional" });
-  const flatField = field("Flat fee (₹)", feeFlat);
-  const pctField = field("Fee (% of purchase)", feePct);
-  const minField = field("Minimum fee (₹, optional)", feeMin);
-  const feeHelp = h("small", { class: "hint span2" });
-  const syncFee = () => {
-    const k = feeKind.value as FeeKind;
-    flatField.hidden = k !== "FLAT";
-    pctField.hidden = minField.hidden = k !== "PERCENT";
-    feeHelp.textContent = FEE_HELP[k];
-  };
-  feeKind.addEventListener("change", syncFee); syncFee();
-
-  f.append(
-    field("Display name", textInput("display_name", c?.display_name ?? "", { required: true, maxLength: 120, placeholder: "e.g. HDFC Regalia" })),
-    field("Billing Cycle Start Day", textInput("cycle_start_day", String(c?.cycle_start_day ?? 1), { inputmode: "numeric", required: true }),
-      "1–31. In shorter months the cycle starts on the last day (e.g. 31 → Feb 28/29)."),
-    field("Due days after cycle end", textInput("due_days", String(c?.due_days_after_cycle_end ?? 20), { inputmode: "numeric", required: true }), "0–60"),
-    field("Credit limit (₹, optional)", textInput("credit_limit", c?.credit_limit_paise ? paiseToInput(c.credit_limit_paise) : "", { inputmode: "decimal", placeholder: "e.g. 200000" }),
-      "Used to show your available credit on Overview."),
-    h("div", { class: "span2" }, disclosure("EMI terms (optional)",
-      h("div", { class: "form grid2" },
-        field("Processing fee", feeKind), flatField, pctField, minField, feeHelp,
-        field("Interest (% p.a.)", textInput("interest_pct", e?.interest_rate_bps_annual ? bpsToInput(e.interest_rate_bps_annual) : "", { inputmode: "decimal", placeholder: "e.g. 15" }),
-          "Yearly rate, not monthly: 15 means 15% a year."),
-        field("Allowed tenures (months)", textInput("tenures", (e?.allowed_tenures_months ?? []).join(", "), { placeholder: "3, 6, 9, 12" }),
-          "Comma-separated. Leave empty if EMI is not offered.")))),
-    ...(c ? [h("div", { class: "span2" }, check("is_active", c.is_active, "Active (inactive cards keep history but refuse new purchases)"))] : []),
-    h("div", { class: "row end span2" },
-      h("button", { type: "button", class: "btn", onclick: close }, "Cancel"),
-      h("button", { type: "submit", class: "btn primary" }, existing ? "Save card" : "Create card")));
-
-  submitter(f, async () => {
-    const name = val(f, "display_name").trim();
-    const day = parseWholeNumber(val(f, "cycle_start_day"), "Billing Cycle Start Day");
-    if (day < 1 || day > 31) throw new ParseError("Billing Cycle Start Day must be between 1 and 31");
-    const due = parseWholeNumber(val(f, "due_days"), "Due days");
-    if (due > 60) throw new ParseError("Due days must be between 0 and 60");
-    const tenures = [...new Set(val(f, "tenures").split(/[,\s]+/).map((s) => s.trim()).filter(Boolean).map((s) => parseWholeNumber(s, "Tenure")))].sort((a, b) => a - b);
-    if (tenures.some((t) => t < 1 || t > 120)) throw new ParseError("Each tenure must be between 1 and 120 months");
-    const kind = feeKind.value as FeeKind;
-    const nonEmpty = (n: string) => val(f, n).trim() !== "";
-    const flat = kind === "FLAT" && nonEmpty("fee_flat") ? parseRupeesToPaise(val(f, "fee_flat")) : 0;
-    const bps = kind === "PERCENT" && nonEmpty("fee_pct") ? parsePercentToBps(val(f, "fee_pct")) : 0;
-    const min = kind === "PERCENT" && nonEmpty("fee_min") ? parseRupeesToPaise(val(f, "fee_min")) : 0;
-    if (kind === "FLAT" && !flat) throw new ParseError("Enter the flat fee amount, or choose “No fee”");
-    if (kind === "PERCENT" && !bps) throw new ParseError("Enter the fee percentage, or choose “No fee”");
-    const limit = nonEmpty("credit_limit") ? parseRupeesToPaise(val(f, "credit_limit")) : null;
-    if (limit === 0) throw new ParseError("Credit limit must be more than ₹0, or leave it empty");
-    const id = existing ? existing.card_id : slugId(name, cards.map((x) => x.card_id), "card");
-    const body: Card = {
-      ...(existing ?? CARD_DEFAULTS),
-      card_id: id,
-      display_name: name,
-      cycle_start_day: day,
-      due_days_after_cycle_end: due,
-      emi: {
-        processing_fee_flat_paise: flat,
-        processing_fee_bps: bps,
-        processing_fee_min_paise: min,
-        interest_rate_bps_annual: nonEmpty("interest_pct") ? parsePercentToBps(val(f, "interest_pct")) : 0,
-        allowed_tenures_months: tenures,
+function openCard(ctx: Ctx, cards: Card[], existing: Card | null, first?: CardBox): void {
+  const was = cardValues(existing), others = cards.filter((c) => c !== existing).map((c) => c.display_name);
+  openForm<CardBox | "fee_kind">(() => {
+    const amount = { inputmode: "decimal" }, whole = { inputmode: "numeric", required: true };
+    const name = box("display_name", "Display name", textInput("display_name", was.display_name, { required: true, placeholder: "e.g. HDFC Regalia" }));
+    const day = box("cycle_start_day", "Billing cycle start day", textInput("cycle_start_day", was.cycle_start_day, whole), { name: "Start day" });
+    const due = box("due_days", "Due days after cycle end", textInput("due_days", was.due_days, whole), { name: "Due days" });
+    const limit = box("credit_limit", "Credit limit (₹, optional)", textInput("credit_limit", was.credit_limit, { ...amount, placeholder: "e.g. 200000" }), { name: "Credit limit" });
+    const feeKind = select("fee_kind", FEE_KINDS, was.fee_kind), fee = box("fee_kind", "Processing fee", feeKind);
+    const flat = box("fee_flat", "Flat fee (₹)", textInput("fee_flat", was.fee_flat, { ...amount, placeholder: "e.g. 499" }), { name: "Flat fee" });
+    const pct = box("fee_pct", "Fee (% of purchase)", textInput("fee_pct", was.fee_pct, { ...amount, placeholder: "e.g. 1" }), { name: "Fee" });
+    const min = box("fee_min", "Minimum fee (₹, optional)", textInput("fee_min", was.fee_min, { ...amount, placeholder: "e.g. 99" }), { name: "Minimum fee" });
+    const interest = box("interest_pct", "Interest (% p.a.)", textInput("interest_pct", was.interest_pct, { ...amount, placeholder: "e.g. 15" }), { name: "Interest" });
+    const tenures = box("tenures", "Allowed tenures (months)", textInput("tenures", was.tenures, { placeholder: "3, 6, 9, 12" }), { name: "Tenures" });
+    const active = check("is_active", was.is_active, "Active (inactive cards keep history but refuse new purchases)"), activeIn = active.querySelector("input")!;
+    // the fee asked for depends on its kind: the box beside the choice, and the minimum under that
+    const feeRoom = slideRoom(), minRoom = slideRoom();
+    minRoom.el.classList.add("setup-right");
+    const folded = h("span", { class: "muted when-closed" });
+    let feeShown: FeeKind | null = null;
+    const read = (): CardValues => ({
+      display_name: name.input.value, cycle_start_day: day.input.value, due_days: due.input.value, credit_limit: limit.input.value, fee_kind: feeKind.value as FeeKind,
+      fee_flat: flat.input.value, fee_pct: pct.input.value, fee_min: min.input.value, interest_pct: interest.input.value, tenures: tenures.input.value, is_active: activeIn.checked,
+    });
+    return {
+      tag: "Card", title: existing ? `Edit ${existing.display_name}` : "New card", tone: "spend", save: existing ? "Save card" : "Create card",
+      boxes: [name, day, due, limit, fee, flat, pct, min, interest, tenures],
+      fields: [
+        h("div", { class: "setup-grid" }, name.el, day.el, due.el, limit.el),
+        h("details", { class: "disclosure show-all" }, h("summary", null, "EMI terms (optional)", folded),
+          h("div", { class: "disclosure-body" }, h("div", { class: "setup-grid" }, fee.el, feeRoom.el, minRoom.el, interest.el, tenures.el))),
+        ...(existing ? [h("div", { class: "setup-switch" }, active)] : []),
+      ],
+      arrange() {
+        const kind = feeKind.value as FeeKind, line = emiLine(read());
+        folded.textContent = line ?? "Something in here needs fixing";
+        folded.classList.toggle("tone-late", line === null);
+        if (kind === feeShown) return;
+        feeShown = kind;
+        feeRoom.replaceChildren(...(kind === "FLAT" ? [flat.el] : kind === "PERCENT" ? [pct.el] : []));
+        minRoom.replaceChildren(...(kind === "PERCENT" ? [min.el] : []));
       },
-      is_active: existing ? checked(f, "is_active") : true,
-      credit_limit_paise: limit,
+      look() {
+        const v = read(), problems = cardProblems(v), fine = Object.keys(problems).length === 0;
+        return { problems, notes: cardNotes(v, others), changed: existing && (!fine || isChanged(cardBody(v, existing, cards), existing)) };
+      },
+      async send() {
+        const body = cardBody(read(), existing, cards), uid = ctx.user.user_id;
+        const r = existing ? await api.updateCard(uid, body) : await api.createCard(uid, body);
+        return () => ctx.afterWrite(done(`Card “${body.display_name}”`, existing ? "saved" : "created"), r.pipeline, lintToast(r.lint_warnings.length));
+      },
+      // a new card starts in its name, except where that would bring up the keyboard of a phone
+      first: first ?? (existing || !window.matchMedia("(pointer: fine)").matches ? undefined : "display_name"),
     };
-    const r = existing ? await api.updateCard(ctx.user.user_id, body) : await api.createCard(ctx.user.user_id, body);
-    close();
-    await ctx.afterWrite(done(`Card “${name}”`, existing ? "saved" : "created"), r.pipeline, lintToast(r.lint_warnings.length));
   });
-  return f;
 }
 
-async function deleteCard(ctx: Ctx, c: Card): Promise<void> {
-  const ok = await confirmDialog(`Delete “${c.display_name}”?`,
-    "A card with no history is deleted. If it has transactions it is only deactivated (history is kept). A card that still has reward rules cannot be deleted until its rules are removed.", "Delete", true);
-  if (!ok) return;
+async function deleteCard(ctx: Ctx, c: Card, rules: Rule[]): Promise<void> {
+  if (!(await askDelete(deleteCardCopy(c, rules)))) return;
   try {
     const r = await api.deleteCard(ctx.user.user_id, c.card_id);
     const [what, note] = reportDelete("Card", c.display_name, r);
@@ -154,248 +239,179 @@ async function toggleCard(ctx: Ctx, c: Card): Promise<void> {
 }
 
 // --- rules ----------------------------------------------------------------------------------------
-const WINDOWS: [CapWindowType, string][] = [
-  ["CYCLE", "Per billing cycle"], ["BILLING_QUARTER", "Per billing quarter"], ["MONTH", "Per calendar month"], ["QUARTER", "Per calendar quarter"], ["YEAR", "Per calendar year"], ["ROLLING_90D", "Per rolling 90 days"],
-];
-const windowLabel = (w: CapWindowType): string => (WINDOWS.find(([k]) => k === w)?.[1] ?? w).toLowerCase();
+interface RuleParts { cards: Card[]; rules: Rule[]; merchants: KnownMerchant[] }
 
-/** What a rule does, as one user-facing choice. Precedence (automatic): Excluded > Merchant > Category > Base/Default. */
-type RuleKind = "EXCLUDED" | "MERCHANT" | "CATEGORY" | "DEFAULT";
-const KINDS: [RuleKind, string][] = [["EXCLUDED", "Excluded (earns nothing)"], ["MERCHANT", "Merchant"], ["CATEGORY", "Category"], ["DEFAULT", "Base / Default (everything else)"]];
-
-function ruleForm(ctx: Ctx, cards: Card[], rules: Rule[], merchants: KnownMerchant[], existing: Rule | null, close: () => void): HTMLElement {
-  const r = existing;
-  const f = h("form", { class: "form grid2", autocomplete: "off" });
-  const kind0: RuleKind = r?.is_excluded && r.match_type !== "DEFAULT" ? "EXCLUDED" : r?.is_excluded ? "EXCLUDED" : (r?.match_type ?? "MERCHANT");
-  const kind = select("kind", KINDS, kind0);
-  const exclBy = select("excl_by", [["MERCHANT", "A merchant"], ["CATEGORY", "A category"], ["DEFAULT", "Everything else"]], r?.is_excluded ? r.match_type : "MERCHANT");
-  // the merchants / categories already in use are listed as soon as the box is focused; a new name can be typed
-  const match = combobox("match_value", [], { maxLength: 120, onChange: () => { syncShared(); syncMcc(); } });
-  const matchValue = match.input;
-  matchValue.value = r?.match_value ?? "";
-  matchValue.id = "rule-match-value";
-  const rate = textInput("rate", bpsToInput(r?.reward_rate_bps ?? 0), { inputmode: "decimal", required: true });
-  const capped = check("is_capped", r?.is_capped ?? false, "Cap the reward");
-  const capAmt = textInput("cap_amount", r?.cap_amount_paise ? paiseToInput(r.cap_amount_paise) : "", { inputmode: "decimal", placeholder: "₹ per window" });
-  const capWin = select("cap_window", WINDOWS, r && r.cap_window_type !== "NONE" ? r.cap_window_type : "CYCLE");
-  const exclField = field("Exclude", exclBy);
-  // a div, not a wrapping label: a click on a suggestion must not be forwarded back to the input
-  const valueField = h("div", { class: "field" }, h("label", { class: "lbl", for: matchValue.id }, "Merchant or category name"), match.el,
-    h("small", { class: "hint" }, "Matches the merchant/category your transactions are mapped to (not case-sensitive)."));
-  const rateField = field("Reward rate (%)", rate, "e.g. 1.5 for 1.5% — up to 2 decimals");
-  // MCC: one 4-digit code (or blank), or with "Multiple MCC" a comma list; clicking the box lists the codes known for
-  // the chosen merchant. A local draft until "Save rule". No maxLength: a too-long code is refused, never cut short.
-  let draft = mccDraft(r?.mcc_code);
-  let codes: string[] = [];
-  const mcc = combobox("mcc_code", [], {
-    onChange: () => { draft = { ...draft, text: mccIn.value }; syncShared(); syncMcc(); },
-    suggest: (text, typing) => mccChoices(codes, text, draft.multiple, typing).map((c) => ({ value: c, label: c })),
-    merge: (text, code) => pickMcc(text, code, draft.multiple),
-  });
-  const mccIn = mcc.input;
-  mccIn.id = "rule-mcc";
-  const multiBox = check("mcc_multiple", draft.multiple, "Multiple MCC");
-  const multiIn = multiBox.querySelector<HTMLInputElement>("input")!;
-  const clearedNote = h("small", { class: "hint grow", role: "status" });
-  const undoRow = h("div", { class: "row mcc-undo" }, clearedNote,
-    h("button", { type: "button", class: "btn sm", onclick: () => showDraft(undoMccClear(draft)) }, "Undo"));
-  const mccHint = h("small", { class: "hint" });
-  const mccShared = h("small", { class: "info-note", role: "status", hidden: true });
-  const mccField = h("div", { class: "field" }, h("label", { class: "lbl", for: mccIn.id }, "MCC (optional)"), mcc.el, multiBox,
-    undoRow, mccHint, mccShared);
-  function showDraft(next: MccDraft): void {
-    draft = next;
-    mccIn.value = draft.text;
-    mccIn.placeholder = draft.multiple ? "e.g. 5311, 5411, 5811" : "e.g. 5411";
-    mccIn.inputMode = draft.multiple ? "text" : "numeric";  // a number pad has no comma
-    multiIn.checked = draft.multiple;
-    undoRow.hidden = draft.cleared === null;
-    clearedNote.textContent = draft.cleared === null ? "" : `Cleared “${draft.cleared}”.`;
-    syncShared();
-    syncMcc();
-  }
-  multiIn.addEventListener("change", () => showDraft(toggleMultiple({ ...draft, text: mccIn.value }, multiIn.checked)));
-  const capBox = h("div", { class: "span2 stack tight" }, capped);
-  const quarterHelp = "A billing quarter is 3 statement cycles, starting in Mar, Jun, Sep or Dec.";
-  const capWinField = field("Cap resets", capWin, quarterHelp);
-  const capWinHint = capWinField.querySelector<HTMLElement>(".hint")!;
-  const syncWindowHint = () => { capWinHint.hidden = capWin.value !== "BILLING_QUARTER"; };
-  const capFields = h("div", { class: "span2 form grid2" }, field("Cap amount (₹)", capAmt), capWinField);
-  const cb = capped.querySelector<HTMLInputElement>("input")!;
-
-  const targetNow = (): MatchType => (kind.value === "EXCLUDED" ? (exclBy.value as MatchType) : (kind.value as MatchType));
-  /** A heads-up only: saving is never blocked by a shared code. */
-  function syncShared(): void {
-    const others = targetNow() === "MERCHANT" ? merchantsSharingMcc(rules, mccIn.value, matchValue.value, r?.rule_id) : [];
-    mccShared.textContent = others.length ? `Also used by ${others.join(", ")}. Merchants can share an MCC, so you can still save.` : "";
-    mccShared.hidden = !others.length;
-  }
-  function syncMcc(): void {
-    codes = targetNow() === "MERCHANT" ? mccSuggestions(merchants, matchValue.value) : [];
-    const what = draft.multiple ? "4-digit merchant category codes, separated by commas" : "4-digit merchant category code";
-    // "click to pick" only while a click would still offer something
-    mccHint.textContent = mccHelp(`${what}. This does not change which purchases the rule matches.`,
-      mccChoices(codes, mccIn.value, draft.multiple, false));
-  }
-
-  const sync = () => {
-    const k = kind.value as RuleKind;
-    const excluded = k === "EXCLUDED";
-    const target: MatchType = excluded ? (exclBy.value as MatchType) : (k as MatchType);
-    exclField.hidden = !excluded;
-    valueField.hidden = mccField.hidden = target === "DEFAULT";
-    matchValue.required = target !== "DEFAULT";
-    matchValue.placeholder = target === "CATEGORY" ? "Choose or type a category" : "Choose or type a merchant";
-    match.setOptions(ruleTargetOptions(target, merchants, rules));
-    rateField.hidden = excluded;
-    rate.required = !excluded;
-    capBox.hidden = excluded;
-    capFields.hidden = excluded || !cb.checked;
-    syncShared();
-    syncMcc();
-  };
-  kind.addEventListener("change", sync); exclBy.addEventListener("change", sync); cb.addEventListener("change", sync);
-  capWin.addEventListener("change", syncWindowHint);
-  syncWindowHint();
-
-  // Rule name: any text. The list only saves typing: six common names on an empty box, matches as you type.
-  const ruleName = combobox("rule_name", [], { maxLength: 120, placeholder: "e.g. Online shopping 5%",
-    suggest: (text) => ruleNameSuggestions(text).map((n) => ({ value: n, label: n })) });
-  ruleName.input.value = r?.rule_name ?? "";
-  ruleName.input.required = true;
-  ruleName.input.id = "rule-name";
-
-  f.append(
-    h("div", { class: "field" }, h("label", { class: "lbl", for: ruleName.input.id }, "Rule name"), ruleName.el),
-    field("Card", select("card_id", cards.map((c) => [c.card_id, `${c.display_name}${c.is_active ? "" : " (inactive)"}`]), r?.card_id ?? cards[0]?.card_id ?? "")),
-    field("Rule applies to", kind, "If several rules match, the first wins: Excluded › Merchant › Category › Base/Default."),
-    exclField, valueField, mccField, rateField,
-    field("Minimum transaction (₹)", textInput("min_txn", r?.min_txn_paise ? paiseToInput(r.min_txn_paise) : "", { inputmode: "decimal", placeholder: "optional" }), "Smaller purchases fall through to the next rule."),
-    capBox, capFields,
-    ...(r ? [h("div", { class: "span2" }, check("is_active", r.is_active, "Active"))] : []),
-    h("div", { class: "row end span2" },
-      h("button", { type: "button", class: "btn", onclick: close }, "Cancel"),
-      h("button", { type: "submit", class: "btn primary" }, existing ? "Save rule" : "Create rule")));
-  showDraft(draft);
-  sync();
-
-  submitter(f, async () => {
-    const k = val(f, "kind") as RuleKind;
-    const excluded = k === "EXCLUDED";
-    const matchType: MatchType = excluded ? (val(f, "excl_by") as MatchType) : (k as MatchType);
-    const value = val(f, "match_value").trim();
-    if (matchType !== "DEFAULT" && !value) throw new ParseError("Enter the merchant or category name this rule applies to");
-    const isCapped = !excluded && cb.checked;
-    const name = val(f, "rule_name").trim();
-    const cardId = val(f, "card_id");
-    if (!cardId) throw new ParseError("Choose a card first");
-    const ruleId = existing ? existing.rule_id : slugId(name, rules.map((x) => x.rule_id), "rule", `${cardId}-`);
-    const body: Rule = {
-      rule_id: ruleId,
-      card_id: cardId,
-      rule_name: name,
-      match_type: matchType,
-      match_value: matchType === "DEFAULT" ? null : value,
-      reward_rate_bps: excluded ? 0 : parsePercentToBps(val(f, "rate")),
-      is_excluded: excluded,
-      min_txn_paise: val(f, "min_txn").trim() ? parseRupeesToPaise(val(f, "min_txn")) : 0,
-      is_capped: isCapped,
-      cap_amount_paise: isCapped ? parseRupeesToPaise(val(f, "cap_amount")) : null,
-      cap_window_type: isCapped ? (val(f, "cap_window") as CapWindowType) : "NONE",
-      // each capped rule gets its own bucket; a pooled group set earlier (API/YAML) is preserved on edit
-      cap_group: isCapped ? (existing?.cap_group ?? ruleId) : null,
-      is_active: existing ? checked(f, "is_active") : true,
-      mcc_code: ruleMcc(matchType, val(f, "mcc_code"), checked(f, "mcc_multiple")),
+/** `start`: what a new rule opened from a suggestion begins with. */
+function openRule(ctx: Ctx, { cards, rules, merchants }: RuleParts, existing: Rule | null, start: Partial<RuleValues> = {}, first?: RuleBox): void {
+  const was: RuleValues = { ...ruleValues(existing, cards), ...start };
+  openForm<RuleBox>((sync, attempt) => {
+    const changed = (): void => { attempt.begin(); sync(); }; // a pick from a list comes without an event of its own
+    const amount = { inputmode: "decimal" };
+    // any text is a name; the list only saves typing: six common names on an empty box, matches as you type
+    const nameIn = combobox("rule_name", [], { placeholder: "e.g. Online shopping 5%", onChange: changed, suggest: (text) => ruleNameSuggestions(text).map((n) => ({ value: n, label: n })) });
+    const name = box("rule_name", "Rule name", nameIn.input, { control: nameIn.el });
+    const card = box("card_id", "Card", select("card_id", cards.map((c) => [c.card_id, `${c.display_name}${c.is_active ? "" : " (inactive)"}`]), was.card_id));
+    const kindIn = select("kind", RULE_KINDS, was.kind), kind = box("kind", "Rule applies to", kindIn);
+    const exclIn = select("excl_by", EXCLUDE_BY, was.excl_by), excl = box("excl_by", "Exclude", exclIn);
+    // the merchants / categories already in use are listed as soon as the box is focused; a new name can be typed
+    let known: ComboOption[] = [], picked = false;
+    const matchIn = combobox("match_value", [], {
+      merge: (_typed, value) => { picked = true; return displayCase(value); },
+      onChange: () => { if (picked) { picked = false; attempt.leave("match_value"); } changed(); }, // a pick is finished, unlike what is typed
+    });
+    const match = box("match_value", "Merchant", matchIn.input, { control: matchIn.el });
+    // MCC: one 4-digit code (or blank), or with "Multiple MCC" a comma list; clicking the box lists the codes known for the
+    // chosen merchant. A local draft until Save rule. Too long a code is said to be wrong, never cut short.
+    let draft = mccDraft(existing?.mcc_code);
+    const codes = (): string[] => (targetNow() === "MERCHANT" ? mccSuggestions(merchants, matchIn.input.value) : []);
+    const mccIn = combobox("mcc_code", [], {
+      onChange: () => { draft = { ...draft, text: mccIn.input.value }; changed(); },
+      suggest: (text, typing) => mccChoices(codes(), text, draft.multiple, typing).map((c) => ({ value: c, label: c })),
+      merge: (text, code) => pickMcc(text, code, draft.multiple),
+    });
+    const multi = check("mcc_multiple", draft.multiple, "Multiple MCC"), multiIn = multi.querySelector("input")!;
+    multi.classList.add("setup-multi");
+    const showDraft = (next: MccDraft): void => {
+      draft = next;
+      mccIn.input.value = draft.text;
+      mccIn.input.placeholder = draft.multiple ? "e.g. 5311, 5411, 5811" : "e.g. 5411";
+      mccIn.input.inputMode = draft.multiple ? "text" : "numeric";  // a number pad has no comma
+      multiIn.checked = draft.multiple;
     };
-    if (isCapped && !body.cap_amount_paise) throw new ParseError("Enter a cap amount greater than ₹0");
-    const res = existing ? await api.updateRule(ctx.user.user_id, body) : await api.createRule(ctx.user.user_id, body);
-    close();
-    await ctx.afterWrite(done(`Rule “${name}”`, existing ? "saved" : "created"), res.pipeline, lintToast(res.lint_warnings.length));
+    multiIn.addEventListener("change", () => showDraft(toggleMultiple({ ...draft, text: mccIn.input.value }, multiIn.checked)));
+    const mcc = box("mcc", "MCC (optional)", mccIn.input, { name: "MCC", control: mccIn.el, beside: multi, undo: () => { showDraft(undoMccClear(draft)); sync(); multiIn.focus(); } });
+    const rate = box("rate", "Reward rate (%)", textInput("rate", was.rate, { ...amount, required: true, placeholder: "e.g. 1.5" }), { name: "Reward rate" });
+    const min = box("min_txn", "Minimum transaction (₹, optional)", textInput("min_txn", was.min_txn, { ...amount, placeholder: "e.g. 500" }), { name: "Minimum transaction" });
+    const capped = check("is_capped", was.is_capped, "Cap the reward"), cappedIn = capped.querySelector("input")!;
+    const capAmount = box("cap_amount", "Cap amount (₹)", textInput("cap_amount", was.cap_amount, { ...amount, placeholder: "e.g. 1000" }), { name: "Cap amount" });
+    const capWindow = box("cap_window", "Cap resets", select("cap_window", WINDOWS, was.cap_window));
+    const active = check("is_active", was.is_active, "Active"), activeIn = active.querySelector("input")!;
+    nameIn.input.value = was.rule_name;
+    matchIn.input.value = was.match_value;
+    for (const i of [nameIn.input, matchIn.input]) i.required = true;
+    showDraft(draft);
+
+    // two places that say something else for an exclusion, and what comes and goes with a choice
+    const order = h("p", { class: "setup-aside" }, RULE_ORDER), noRate = h("p", { class: "setup-aside" }, NO_RATE);
+    const room = () => { const r = slideRoom({ class: "setup-grid" }); r.el.classList.add("span2"); return r; };
+    const targetRoom = room(), capRoom = room(), capBoxes = room(), capSwitch = h("div", { class: "setup-switch span2" }, capped);
+    const open = new Map<object, boolean>();
+    /** Puts them in or takes them out; again for the same answer would take the focus off them. */
+    const fill = (r: ReturnType<typeof room>, on: boolean, ...els: HTMLElement[]): void => { if (open.get(r) !== on) { open.set(r, on); r.replaceChildren(...(on ? els : [])); } };
+    const targetNow = (): MatchType => targetOf({ kind: kindIn.value as RuleKind, excl_by: exclIn.value as MatchType });
+    let target: MatchType | null = null;
+
+    const read = (): RuleValues => ({
+      rule_name: nameIn.input.value, card_id: card.input.value, kind: kindIn.value as RuleKind, excl_by: exclIn.value as MatchType, match_value: matchIn.input.value,
+      mcc: mccIn.input.value, mcc_multiple: draft.multiple, rate: rate.input.value, min_txn: min.input.value, is_capped: cappedIn.checked,
+      cap_amount: capAmount.input.value, cap_window: capWindow.input.value as CapWindowType, is_active: activeIn.checked,
+    });
+    return {
+      tag: "Reward rule", title: existing ? `Edit ${existing.rule_name}` : "New reward rule", tone: "reward", save: existing ? "Save rule" : "Create rule",
+      boxes: [name, card, kind, excl, match, mcc, rate, min, capAmount, capWindow],
+      fields: [h("div", { class: "setup-grid" }, name.el, card.el, kind.el, h("div", null, order, excl.el), targetRoom.el, h("div", null, rate.el, noRate), min.el, capRoom.el),
+        ...(existing ? [h("div", { class: "setup-switch" }, active)] : [])],
+      arrange() {
+        const excluded = kindIn.value === "EXCLUDED", now = targetNow();
+        order.hidden = excluded; excl.el.hidden = !excluded;
+        rate.el.hidden = excluded; noRate.hidden = !excluded;
+        if (now !== target) {
+          target = now;
+          known = ruleTargetOptions(now, merchants, rules);
+          matchIn.setOptions(known);
+          if (now !== "DEFAULT") {
+            match.rename(now === "MERCHANT" ? "Merchant" : "Category");
+            matchIn.input.placeholder = `Choose or type a ${now === "MERCHANT" ? "merchant" : "category"}`;
+          }
+        }
+        fill(targetRoom, now !== "DEFAULT", match.el, mcc.el);
+        fill(capBoxes, cappedIn.checked, capAmount.el, capWindow.el);
+        fill(capRoom, !excluded, capSwitch, capBoxes.el);
+      },
+      look() {
+        const v = read(), problems = ruleProblems(v, rules, existing?.rule_id), fine = Object.keys(problems).length === 0;
+        return {
+          problems, changed: existing && (!fine || isChanged(ruleBody(v, existing, rules, known), existing)),
+          notes: ruleNotes(v, {
+            cards, known, named: attempt.hasLeft("match_value"), picks: mccChoices(codes(), v.mcc, draft.multiple, false), cleared: draft.cleared,
+            sharing: targetNow() === "MERCHANT" ? merchantsSharingMcc(rules, v.mcc, v.match_value, existing?.rule_id).map(displayCase) : [],
+          }),
+        };
+      },
+      async send() {
+        const body = ruleBody(read(), existing, rules, known), uid = ctx.user.user_id;
+        const r = existing ? await api.updateRule(uid, body) : await api.createRule(uid, body);
+        return () => ctx.afterWrite(done(`Rule “${body.rule_name}”`, existing ? "saved" : "created"), r.pipeline, lintToast(r.lint_warnings.length));
+      },
+      first,
+    };
   });
-  return f;
 }
 
-async function deleteRule(ctx: Ctx, r: Rule): Promise<void> {
-  if (!(await confirmDialog(`Delete “${r.rule_name}”?`, "If rewards were already granted under this rule it is deactivated instead of deleted. Rewards are recomputed.", "Delete", true))) return;
+async function deleteRule(ctx: Ctx, r: Rule, cardName: string): Promise<void> {
+  if (!(await askDelete(deleteRuleCopy(r, cardName)))) return;
   const res = await api.deleteRule(ctx.user.user_id, r.rule_id);
   const [what, note] = reportDelete("Rule", r.rule_name, res);
   await ctx.afterWrite(what, res.pipeline, note);
 }
 
-// Display order only: the server assigns each rule's rank (priority) from its type.
-const byPrecedence = (rules: Rule[]): Rule[] => [...rules].sort((a, b) =>
-  a.card_id.localeCompare(b.card_id) || (a.priority ?? 0) - (b.priority ?? 0) || a.rule_id.localeCompare(b.rule_id));
+async function toggleRule(ctx: Ctx, r: Rule): Promise<void> {
+  const res = await api.updateRule(ctx.user.user_id, { ...r, is_active: !r.is_active });
+  await ctx.afterWrite(done(`Rule “${r.rule_name}”`, r.is_active ? "deactivated" : "reactivated"), res.pipeline);
+}
 
 // --- page -----------------------------------------------------------------------------------------
-type Fact = [label: string, value: string];
-
-function item(main: Node, facts: Fact[], status: Node | null, menu: Node): HTMLElement {
-  return h("li", { class: "item" },
-    h("div", { class: "item-main" },
-      h("div", { class: "item-title" }, main, status),
-      h("dl", { class: "facts" }, facts.map(([k, v]) => h("div", { class: "fact" }, h("dt", null, k), h("dd", null, v))))),
-    menu);
+/** The latest update, with the warnings System Health still shows. Null when it cannot be read: the page works without it. */
+async function readHealth(uid: string): Promise<Health | null> {
+  try {
+    const env = await api.dqResults(uid);
+    // the purchases behind the MCC warning only tell one that was dismissed from a new one, so they are asked for only then
+    const compare = env.warnings.some((w) => w.check_name === MCC_CHECK) && latestUpdate.log(uid).length > 0;
+    const mismatches = compare ? await api.mccMismatches(uid).catch(() => [] as MccMismatch[]) : [];
+    return { run: env.run, failing: env.failing_checks, warnings: latestUpdate.active(uid, dqWarnings(env.warnings, mismatches)) };
+  } catch { return null; }
 }
 
-function cardFacts(c: Card): Fact[] {
-  const e = c.emi;
-  const facts: Fact[] = [["Cycle starts", `Day ${c.cycle_start_day}`], ["Due", `${c.due_days_after_cycle_end} days after cycle end`]];
-  if (c.credit_limit_paise) facts.push(["Credit limit", formatPaise(c.credit_limit_paise)]);
-  if (!e.allowed_tenures_months.length) return [...facts, ["EMI", "Not offered"]];
-  const fee = e.processing_fee_flat_paise ? `${formatPaise(e.processing_fee_flat_paise)} flat`
-    : e.processing_fee_bps ? `${formatBps(e.processing_fee_bps)}${e.processing_fee_min_paise ? `, min ${formatPaise(e.processing_fee_min_paise)}` : ""}` : "None";
-  return [...facts, ["EMI tenures", `${e.allowed_tenures_months.join(", ")} months`], ["Processing fee", fee], ["Interest", `${formatBps(e.interest_rate_bps_annual)} p.a.`]];
-}
+const heading = (title: string, count: string, action: string, disabled: boolean, onclick: () => void): HTMLElement =>
+  h("div", { class: "setup-head" }, h("div", { class: "setup-heading" }, h("h2", null, title), count ? h("span", { class: "muted" }, count) : null),
+    h("button", { type: "button", class: "btn sm primary", disabled, onclick }, action));
 
-function ruleFacts(r: Rule, cardName: string): Fact[] {
-  const facts: Fact[] = [["Card", cardName],
-    ["Applies to", r.match_type === "DEFAULT" ? "Everything else" : `${r.match_type === "MERCHANT" ? "Merchant" : "Category"} ${r.match_value}`],
-    ["Reward", r.is_excluded ? "Excluded" : formatBps(r.reward_rate_bps)]];
-  if (r.is_capped) facts.push(["Cap", `${formatPaise(r.cap_amount_paise)} ${windowLabel(r.cap_window_type)}`]);
-  if (r.min_txn_paise) facts.push(["Minimum", formatPaise(r.min_txn_paise)]);
-  if (r.mcc_code) facts.push(["MCC", r.mcc_code]);
-  return facts;
-}
+/** The cards, their reward rules, then what is still missing and how the checks stand. */
 export async function renderSetup(ctx: Ctx): Promise<HTMLElement> {
   const uid = ctx.user.user_id;
-  const [cards, rules, merchants] = await Promise.all([api.listCards(uid), api.listRules(uid),
-    api.merchants(uid).catch(() => [] as KnownMerchant[])]);  // suggestions only: the page works without them
-  const root = h("div", { class: "stack" });
-  const cardName = new Map(cards.map((c) => [c.card_id, c.display_name]));
+  const [cards, rules, merchants, checks, health] = await Promise.all([api.listCards(uid), api.listRules(uid),
+    api.merchants(uid).catch(() => [] as KnownMerchant[]), api.configChecks(uid).catch(() => [] as ConfigCheck[]), readHealth(uid)]);
+  const parts: RuleParts = { cards, rules, merchants }, nameOf = (id: string) => cards.find((c) => c.card_id === id)?.display_name ?? id;
+  const addCard = () => openCard(ctx, cards, null);
 
-  const cardsSec = h("section", { class: "panel compact" },
-    h("div", { class: "row between" }, h("h2", null, "Cards"),
-      h("button", { class: "btn sm primary", onclick: () => openModal("New card", (close) => cardForm(ctx, cards, null, close)) }, "+ Add card")));
-  if (!cards.length) cardsSec.append(empty("No cards yet. Add your first card to start tracking spend and rewards."));
-  else cardsSec.append(h("ul", { class: "items" }, cards.map((c) => item(
-    h("strong", null, c.display_name),
-    cardFacts(c),
-    c.is_active ? null : badge("Inactive", "off"),
-    kebab(`Actions for ${c.display_name}`, [
-      { label: "Edit", run: () => openModal(`Edit ${c.display_name}`, (close) => cardForm(ctx, cards, c, close)) },
-      { label: c.is_active ? "Deactivate" : "Reactivate", run: () => toggleCard(ctx, c) },
-      { label: "Delete", danger: true, run: () => deleteCard(ctx, c) },
-    ])))));
+  const cardMenu = (c: Card) => kebab(`Actions for ${c.display_name}`, [
+    { label: "Edit", run: () => openCard(ctx, cards, c) },
+    { label: c.is_active ? "Deactivate" : "Reactivate", run: () => toggleCard(ctx, c) },
+    { label: "Delete…", danger: true, run: () => deleteCard(ctx, c, rules) },
+  ]);
+  const ruleMenu = (r: Rule) => kebab(`Actions for ${r.rule_name}`, [
+    { label: "Edit", run: () => openRule(ctx, parts, r) },
+    { label: r.is_active ? "Deactivate" : "Reactivate", run: () => toggleRule(ctx, r) },
+    { label: "Delete…", danger: true, run: () => deleteRule(ctx, r, nameOf(r.card_id)) },
+  ]);
 
-  const rulesSec = h("section", { class: "panel compact" },
-    h("div", { class: "row between" }, h("h2", null, "Reward rules"),
-      h("button", { class: "btn sm primary", disabled: !cards.length, onclick: () => openModal("New reward rule", (close) => ruleForm(ctx, cards, rules, merchants, null, close)) }, "+ Add rule")));
-  if (!rules.length) rulesSec.append(empty(cards.length ? "No reward rules yet. Without rules, purchases earn 0 rewards." : "Create a card first, then add its reward rules."));
-  else {
-    rulesSec.append(h("ul", { class: "items" }, byPrecedence(rules).map((r) => item(
-      h("strong", null, r.rule_name),
-      ruleFacts(r, cardName.get(r.card_id) ?? r.card_id),
-      r.is_active ? null : badge("Inactive", "off"),
-      kebab(`Actions for ${r.rule_name}`, [
-        { label: "Edit", run: () => openModal(`Edit ${r.rule_name}`, (close) => ruleForm(ctx, cards, rules, merchants, r, close)) },
-        { label: r.is_active ? "Deactivate" : "Reactivate", run: async () => {
-          const res = await api.updateRule(uid, { ...r, is_active: !r.is_active });
-          await ctx.afterWrite(done(`Rule “${r.rule_name}”`, r.is_active ? "deactivated" : "reactivated"), res.pipeline);
-        } },
-        { label: "Delete", danger: true, run: () => deleteRule(ctx, r) },
-      ])))));
-  }
+  // what is missing. A base rule the user decided against in System Health is not brought up again; the checks it does not
+  // name are counted on the other panel
+  const coverage = setupCoverage(cards, rules, { settled: (c) => checks.some((x) => isBaseCheckOf(x, c) && setupChecks.isDismissed(uid, x)), recorded: !health || !!health.run });
+  const others = setupChecks.active(uid, checks).filter((c) => c.code !== NO_BASE_CHECK).length;
+  const follow = (s: Suggestion): void => {
+    if (s.step === "transaction") ctx.go("transactions");
+    else if (s.step === "card") addCard();
+    else if (s.step === "limit") openCard(ctx, cards, s.card, "credit_limit");
+    else if (s.step === "base") openRule(ctx, parts, null, { card_id: s.card!.card_id, kind: "DEFAULT", rule_name: BASE_RULE_NAME }, "rate");
+    else openRule(ctx, parts, null, { card_id: s.card!.card_id });
+  };
 
-  root.append(cardsSec, rulesSec);
-  return root;
+  return h("div", { class: "stack setup-page layered" },
+    h("section", { class: "panel" }, heading("Cards", activeCount(cards), "+ Add card", false, addCard),
+      cards.length ? cardList<HTMLElement>(h, cards, cardMenu) : empty("No cards yet. Add your first card to start tracking spend and rewards.")),
+    h("section", { class: "panel" }, heading("Reward rules", activeCount(rules), "+ Add rule", !cards.length, () => openRule(ctx, parts, null)),
+      rules.length ? ruleList<HTMLElement>(h, rules, cards, ruleMenu)
+        : empty(cards.length ? "No reward rules yet. Without one, purchases earn nothing." : "Create a card first, then add its reward rules.")),
+    h("div", { class: "setup-below" }, cards.length ? coveragePanel<HTMLElement>(h, coverage, follow) : null, healthPanel<HTMLElement>(h, health, others, () => ctx.go("health"))));
 }

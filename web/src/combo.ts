@@ -37,12 +37,16 @@ export function entryOptions(merchants: KnownMerchant[]): EntryOption[] {
 export const entryText = (options: EntryOption[], typed: string): string => options.find((o) => o.value === typed)?.entry ?? typed;
 
 /** What a merchant or category rule can name: what the user's history and merchant mappings already use, plus what
- *  their other rules name (so a rule made before any transaction is still offered). One entry per name, A to Z. */
+ *  their other rules name (so a rule made before any transaction is still offered). One entry per name, A to Z: the name as
+ *  it is kept, shown in normal casing. */
 export function ruleTargetOptions(target: MatchType, merchants: KnownMerchant[], rules: Rule[]): ComboOption[] {
   if (target === "DEFAULT") return [];
   const known = merchants.map((m) => (target === "MERCHANT" ? m.name : m.category));
   const ruled = rules.filter((r) => r.match_type === target).map((r) => r.match_value ?? "");
   const byKey = new Map<string, string>();
   for (const name of [...known, ...ruled]) if (name && !byKey.has(norm(name))) byKey.set(norm(name), name);
-  return [...byKey.values()].sort((a, b) => a.localeCompare(b)).map((v) => ({ value: v, label: v }));
+  return [...byKey.values()].sort((a, b) => a.localeCompare(b)).map((v) => ({ value: v, label: displayCase(v) }));
 }
+
+/** What is sent for the text in a rule's box: the name as it is kept when the box shows one from the list, else as typed. */
+export const targetText = (options: readonly ComboOption[], typed: string): string => options.find((o) => o.label === typed)?.value ?? typed;

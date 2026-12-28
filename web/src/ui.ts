@@ -186,8 +186,9 @@ export function openModal(title: string, build: (close: () => void) => HTMLEleme
 
 const SLIP_MS = 180;  // keep in step with --slip-ms in style.css
 /** A small dialog about one thing (`dialog.slip`): it fades and settles in, and plays that back before it is removed. Escape, a
- *  click on the backdrop and the buttons inside all go through one close(); `closed` is called once, however it was closed. */
-export function openSlip(attrs: Attrs, build: (close: () => void) => HTMLElement, closed: () => void): void {
+ *  click on the backdrop and the buttons inside all go through one close(); `closed` is called once, however it was closed.
+ *  A form passes `beside: false`: a click next to it would throw away what was typed. */
+export function openSlip(attrs: Attrs, build: (close: () => void) => HTMLElement, closed: () => void, beside = true): void {
   const dlg = h("dialog", attrs);
   let closing = false;
   const close = (): void => {
@@ -199,7 +200,7 @@ export function openSlip(attrs: Attrs, build: (close: () => void) => HTMLElement
   dlg.append(build(close));
   dlg.addEventListener("close", () => { dlg.remove(); closed(); }, { once: true });
   dlg.addEventListener("cancel", (e) => { e.preventDefault(); close(); });
-  dlg.addEventListener("click", (e) => { if (e.target === dlg) close(); });  // the backdrop is the dialog itself
+  if (beside) dlg.addEventListener("click", (e) => { if (e.target === dlg) close(); });  // the backdrop is the dialog itself
   document.body.append(dlg);
   dlg.showModal();
   requestAnimationFrame(() => requestAnimationFrame(() => { if (!closing) dlg.classList.add("open"); }));

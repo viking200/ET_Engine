@@ -261,8 +261,6 @@ th, td { text-align: left; padding: .5rem .6rem; border-bottom: 1px solid var(--
 dialog .toasts { top: calc(.75rem + env(safe-area-inset-top, 0px)); bottom: auto; }
 /* non-blocking notes under a form field */
 .soft-warn { color: var(--warn-text); font-size: .85em; }
-.info-note { color: var(--accent); font-size: .85em; overflow-wrap: anywhere; }
-.mcc-undo .hint { min-width: 0; overflow-wrap: anywhere; }
 /* the rail and the title say what kind it is: teal done, amber removed or look at this, coral failed, blue for
    information */
 .toast.ok { border-color: var(--clear-line); border-left: 4px solid var(--clear); } .toast.ok strong { color: var(--clear-text); }
@@ -276,7 +274,7 @@ dialog.dlg.wide { width: min(760px, calc(100vw - 1.5rem)); max-height: 92vh; } d
 
 [hidden] { display: none !important; }
 
-/* Setup: compact lists with a ⋮ row menu */
+/* Compact panels, lists of rows with facts, and the ⋮ menu of a row (Setup has its own look for the rows, further down) */
 .panel.compact { padding: .75rem .9rem; } .panel.compact h2 { margin: 0; font-size: 1.05rem; }
 .items { list-style: none; margin: .5rem 0 0; padding: 0; }
 .item { display: flex; align-items: center; gap: .5rem; padding: .5rem 0; border-top: 1px solid var(--border); min-width: 0; }
@@ -292,8 +290,6 @@ dialog.dlg.wide { width: min(760px, calc(100vw - 1.5rem)); max-height: 92vh; } d
 .kebab-list { position: fixed; z-index: 60; min-width: 150px; display: flex; flex-direction: column; padding: .3rem; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: 0 6px 20px rgba(0, 0, 0, .16); }
 .kebab-list .menu-item { padding: .5rem .7rem; }
 .menu-item.danger { color: var(--err); }
-.hint.span2 { margin-top: -.25rem; }
-.form.grid2 .form.grid2 { gap: .6rem 1rem; }
 
 /* Transactions */
 .txn-page { min-width: 0; }
@@ -310,10 +306,10 @@ dialog.dlg.wide { width: min(760px, calc(100vw - 1.5rem)); max-height: 92vh; } d
 .txn-page .band :is(input, select):focus-visible { outline-color: var(--tone); border-color: var(--tone); }
 /* what is wrong with a box, right under it */
 .txn-page .field > .slide { margin-top: -.2rem; }
-:is(.txn-page, .budget-page) input[aria-invalid="true"] { border-color: var(--late); box-shadow: 0 0 0 3px color-mix(in srgb, var(--late) 18%, transparent); }
+:is(.txn-page, .budget-page, .setup-page) input[aria-invalid="true"] { border-color: var(--late); box-shadow: 0 0 0 3px color-mix(in srgb, var(--late) 18%, transparent); }
 .txn-page .band input[aria-invalid="true"]:focus-visible { outline-color: var(--late); border-color: var(--late); }
-:is(.txn-page, .budget-page) .field-error { display: flex; align-items: baseline; gap: .45rem; margin-top: .4rem; padding: .35rem .6rem; border: 1px solid var(--late-line); border-radius: 8px; background: var(--late-bg); color: var(--late-text); font-weight: 600; }
-:is(.txn-page, .budget-page) .field-error::before { content: "!" / ""; flex: none; width: 1.05rem; height: 1.05rem; border-radius: 50%; background: var(--late-text); color: var(--late-bg); font-size: .72rem; font-weight: 800; line-height: 1.05rem; text-align: center; }
+:is(.txn-page, .budget-page, .setup-page) .field-error { display: flex; align-items: baseline; gap: .45rem; margin-top: .4rem; padding: .35rem .6rem; border: 1px solid var(--late-line); border-radius: 8px; background: var(--late-bg); color: var(--late-text); font-weight: 600; }
+:is(.txn-page, .budget-page, .setup-page) .field-error::before { content: "!" / ""; flex: none; width: 1.05rem; height: 1.05rem; border-radius: 50%; background: var(--late-text); color: var(--late-bg); font-size: .72rem; font-weight: 800; line-height: 1.05rem; text-align: center; }
 .btn.highlight { border-color: var(--accent); color: var(--accent); font-weight: 600; }
 .note { display: block; margin-top: .3rem; padding: .4rem .6rem; border-radius: 8px; background: var(--off-bg); color: var(--text); font-size: .85em; }
 .combo { position: relative; min-width: 0; }
@@ -457,15 +453,15 @@ dialog.slip.open::backdrop { opacity: 1; }
 .emi-sched li.upcoming { color: var(--muted); }
 .list-count { margin: .25rem 0 0; }
 
-/* The layered look, shared by the pages whose root has .layered (Overview, Transactions, Rewards, Budget Plotter); no other page changes. A tone (what a figure means, see the tokens) sets four properties that
+/* The layered look, shared by the pages whose root has .layered (Overview, Transactions, Rewards, Budget Plotter, Setup); no other page changes. A tone (what a figure means, see the tokens) sets four properties that
    rails, tints and pills are drawn from. Panels are opaque: the backdrop never shows behind a table or an input. */
 .layered, .budget-page.slip { --tone: var(--border-hover); --tone-text: var(--off); --tone-bg: var(--off-bg); --tone-line: var(--border); }
-.layered .tone-late, .budget-page.tone-late, .txn-page.tone-late { --tone: var(--late); --tone-text: var(--late-text); --tone-bg: var(--late-bg); --tone-line: var(--late-line); }
+.layered .tone-late, .budget-page.tone-late, .setup-page.tone-late, .txn-page.tone-late { --tone: var(--late); --tone-text: var(--late-text); --tone-bg: var(--late-bg); --tone-line: var(--late-line); }
 .layered .tone-due, .budget-page.tone-due, .txn-page.tone-due { --tone: var(--due); --tone-text: var(--due-text); --tone-bg: var(--due-bg); --tone-line: var(--due-line); }
 .layered .tone-clear, .budget-page.tone-clear, .txn-page.tone-clear { --tone: var(--clear); --tone-text: var(--clear-text); --tone-bg: var(--clear-bg); --tone-line: var(--clear-line); }
-.layered .tone-reward { --tone: var(--reward); --tone-text: var(--reward-text); --tone-bg: var(--reward-bg); --tone-line: var(--reward-line); }
+.layered .tone-reward, .setup-page.tone-reward { --tone: var(--reward); --tone-text: var(--reward-text); --tone-bg: var(--reward-bg); --tone-line: var(--reward-line); }
 .layered .tone-now { --tone: var(--accent); }
-.layered .tone-spend, .txn-page.tone-spend { --tone: var(--accent); --tone-text: var(--spend-text); --tone-bg: var(--spend-bg); --tone-line: var(--spend-line); }
+.layered .tone-spend, .setup-page.tone-spend, .txn-page.tone-spend { --tone: var(--accent); --tone-text: var(--spend-text); --tone-bg: var(--spend-bg); --tone-line: var(--spend-line); }
 /* two still washes on opposite corners of the viewport, under every surface */
 .layered::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
   background: radial-gradient(min(56rem, 95vw) 32rem at 0 0, var(--wash-a), transparent 72%), radial-gradient(min(52rem, 95vw) 32rem at 100% 100%, var(--wash-b), transparent 72%); }
@@ -904,6 +900,98 @@ html.theme-revealing, html.theme-revealing *, html.theme-revealing *::before, ht
 /* Notify me (Budget Plotter, Overview): a switch and its few words stay on one line on a phone */
 .budget-notify-row .check, .notify-row .check { flex: none; white-space: nowrap; }
 .budget-notify-state, .notify-state { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: .85em; }
+
+/* Setup: the cards, their reward rules, then what is still missing and how the checks stand. Its dialogs are `slip`s with .setup-page
+   and .layered of their own. Light mode has the values Rewards has; dark mode those of :root. */
+:root:not([data-theme="dark"]) .setup-page { --canvas: #e8edf4; --border: #bcc8d6; --border-hover: #8494a8; --field-border: #a5b3c4; --field-border-hover: #64748b; --muted: #475569;
+  --lift: inset 0 1px 0 #fff, 0 1px 3px rgba(15, 23, 42, .12), 0 18px 32px -20px rgba(15, 23, 42, .5);
+  --clear-bg: #e0f5f1; --clear-line: #7cc4b8; --due-bg: #fff1d6; --due-line: #dcab4e; --late-bg: #ffe7e2; --late-line: #ea9586; --reward-bg: #ebe7ff; --reward-line: #ada0f0; --spend-line: #8fb3f7; }
+.setup-page::before { background-color: var(--canvas, transparent); } dialog.setup-page::before { content: none; }
+.content:has(> .setup-page) ~ .foot { display: none; } /* System Health has a panel of its own here */
+.setup-page h2 { margin: 0; } .setup-page .setup-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem .75rem; }
+.setup-page .setup-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .65rem; }
+/* a row: the name, then facts that stand in columns under one line of headings. The rail is blue for a card, violet for a rule that
+   earns, grey for one that does not and for what is switched off */
+.setup-page .setup-list { margin-top: .5rem; } .setup-page .items { margin: 0; }
+.setup-page .setup-cards { --facts: minmax(0, .8fr) minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, 1.4fr); }
+.setup-page .setup-rules { --facts: minmax(0, 1.45fr) minmax(0, 1.15fr) minmax(0, .75fr) minmax(0, 1.5fr); } .setup-page .setup-rules.one-card { --facts: minmax(0, 1.5fr) minmax(0, .75fr) minmax(0, 1.6fr); }
+.setup-page :is(.setup-cols, .setup-row) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2.7fr) 2.25rem; align-items: center; gap: .4rem 1.25rem; }
+.setup-page .setup-cols { padding: .35rem .25rem .35rem 1rem; border-bottom: 1px solid var(--border); color: var(--muted); font-size: .82em; font-weight: 600; }
+.setup-page .setup-cols > :nth-child(2), .setup-page .setup-facts { display: grid; grid-template-columns: var(--facts); align-items: center; gap: .4rem 1.25rem; }
+.setup-page .setup-row { position: relative; padding: .7rem .25rem .7rem 1rem; }
+.setup-page .setup-row::before { content: ""; position: absolute; left: 0; top: .7rem; bottom: .7rem; width: 3px; border-radius: 3px; background: var(--tone); }
+.setup-page .setup-name { min-width: 0; overflow-wrap: anywhere; } .setup-page .setup-name strong { margin-right: .5rem; font-size: 1.05rem; }
+.setup-page .setup-facts { margin: 0; min-width: 0; } .setup-page .setup-facts dd { overflow-wrap: anywhere; } .setup-page .setup-rate { color: var(--reward-text); font-size: 1.1rem; font-variant-numeric: tabular-nums; }
+.setup-page .setup-row.off :is(strong, dd) { color: var(--muted); } .setup-page .setup-row.off strong { font-weight: 600; } .setup-page .menu-item.danger { color: var(--late-text); }
+/* what is missing, beside how the checks stand */
+.setup-page .setup-below { display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr); gap: 1rem; } .setup-page .setup-below > :only-child { grid-column: 1 / -1; }
+.setup-page .setup-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .6rem; margin: .7rem 0 0; }
+.setup-page .setup-tile { min-width: 0; padding: .45rem .6rem .5rem .85rem; border: 1px solid var(--tone-line); border-radius: 8px; background: var(--tone-bg); box-shadow: inset 3px 0 0 var(--tone); overflow-wrap: anywhere; }
+.setup-page .setup-tile dt { color: var(--tone-text); font-size: .82em; font-weight: 600; } .setup-page .setup-tile dd { margin: 0; font-weight: 700; }
+.setup-page .setup-next { list-style: none; margin: .55rem 0 0; padding: 0; } .setup-page .setup-next li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .35rem 1rem; padding: .45rem 0; border-top: 1px solid var(--border); }
+.setup-page .setup-next li:first-child { border-top: 0; } .setup-page .setup-next li:last-child { padding-bottom: 0; } .setup-page .setup-next span { flex: 1 1 15rem; min-width: 0; overflow-wrap: anywhere; }
+.setup-page .setup-outlined { border-color: color-mix(in srgb, var(--muted) 65%, var(--panel)); font-weight: 600; }
+.setup-page .setup-health { display: flex; flex-direction: column; border-color: var(--tone-line); box-shadow: inset 3px 0 0 var(--tone), var(--lift); padding-left: 1.2rem; } .setup-page .setup-health p { margin: .45rem 0 0; } .setup-page .setup-health p + p { margin-top: .15rem; }
+.setup-page .setup-found { list-style: none; margin: .45rem 0 0; padding: 0; overflow-wrap: anywhere; } .setup-page .setup-found li + li { margin-top: .3rem; } .setup-page .setup-found strong { display: block; color: var(--tone-text); font-size: .92em; }
+.setup-page .setup-health .btn { align-self: flex-start; margin-top: auto; } .setup-page .setup-health p:last-of-type { margin-bottom: .7rem; }
+/* the dialogs: opaque, with an edge on every side, over a page that is dimmed and blurred to its corners (as on Budget Plotter) */
+.setup-page.slip { border-color: color-mix(in srgb, var(--text) 26%, var(--panel)); box-shadow: inset 3px 0 0 var(--tone), inset 0 3px 0 var(--tone), 0 0 0 1px rgba(2, 6, 23, .4), 0 6px 28px rgba(2, 6, 23, .45), 0 32px 64px -12px rgba(2, 6, 23, .7); }
+.setup-page.slip::backdrop { background: rgba(2, 6, 23, .7); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
+/* a form: its head and its buttons stay, what is between them scrolls. It hangs from the top, so opening a part moves only its lower edge */
+.setup-page.setup-sheet { --top: clamp(.75rem, 6vh, 3.5rem); --edge: 1.25rem; width: min(760px, calc(100vw - 1.5rem)); max-height: none; margin-block: var(--top) auto; }
+.setup-page .setup-form { display: flex; flex-direction: column; max-height: calc(100dvh - var(--top) - var(--edge) - 2px); } /* 2px: the edge of the dialog */
+.setup-page .setup-form .slip-head { flex: none; align-items: center; padding: .75rem .9rem .65rem 1.25rem; border-bottom: 1px solid var(--tone-line); border-radius: calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0 0; background: var(--tone-bg); box-shadow: inset 3px 0 0 var(--tone), inset 0 3px 0 var(--tone); }
+.setup-page .setup-form .slip-title { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .7rem; } .setup-page .setup-form .slip-title .badge { background: var(--panel); } .setup-page .setup-form h3 { margin: 0; } .setup-page .setup-form h3:focus { outline: none; }
+.setup-page .setup-fields { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: .8rem 1.25rem .85rem; scroll-padding-block: 2.2rem 3.1rem; } /* a box that is gone to shows with its label and what is said under it */
+.setup-page .setup-foot { flex: none; display: flex; align-items: center; gap: .75rem 1rem; padding: .9rem 1.25rem 1rem; border-top: 1px solid var(--border); border-radius: 0 0 calc(var(--radius) - 1px) calc(var(--radius) - 1px); background: color-mix(in srgb, var(--off-bg) 55%, var(--panel)); box-shadow: inset 3px 0 0 var(--tone); }
+.setup-page .setup-state { flex: 1 1 auto; min-width: 0; margin: 0; color: var(--muted); font-size: .9em; overflow-wrap: anywhere; } .setup-page .setup-state[class*="tone-"] { color: var(--tone-text); font-weight: 600; }
+.setup-page .setup-state[class*="tone-"]::before { content: ""; display: inline-block; width: .5rem; height: .5rem; margin-right: .45rem; border-radius: 50%; background: var(--tone); }
+/* words that can be pressed: small to look at, 40px to hit */
+.setup-page .setup-inline { position: relative; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; text-align: left; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; } .setup-page .setup-inline::after { content: ""; position: absolute; inset: -11px -6px; }
+/* Save is filled while it can be pressed; off, it has no fill, only a dashed edge. Delete is the filled coral one */
+.setup-page .setup-buttons { flex: none; display: flex; justify-content: flex-end; gap: .6rem; } .setup-page .setup-buttons .btn { min-width: 6.5rem; border-color: var(--muted); font-weight: 600; }
+.setup-page .setup-buttons .btn.primary { border-color: var(--accent); box-shadow: 0 6px 16px -8px var(--accent); }
+.setup-page .btn.primary:disabled:not(.loading) { border: 1px dashed var(--border-hover); background: none; color: var(--muted); box-shadow: none; font-weight: 500; opacity: .75; }
+.setup-page .setup-buttons .del-btn { border-color: var(--danger-cta); background: var(--danger-cta); color: var(--danger-cta-text); box-shadow: 0 6px 16px -8px var(--danger-cta); }
+.setup-page .del-target, .setup-page .del-target strong { display: block; } .setup-page .del-target strong::after { content: none; } .setup-page .del-line { margin: 0; } .setup-page #setup-delete-title { font-size: 1.15rem; }
+.setup-page .slip-card { gap: .95rem; padding: 1.15rem 1.25rem 1.25rem 1.4rem; } .setup-page .slip-card .setup-buttons { margin-top: .35rem; }
+/* an example is slanted, so that it does not pass for something that is filled in */
+.setup-page input::placeholder { font-style: italic; }
+/* a box: its label, the control, and one line that keeps its place whatever it says */
+.setup-page .setup-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 0 1.1rem; } .setup-page .setup-right { grid-column: 2; }
+.setup-page .setup-label { display: flex; align-items: center; justify-content: space-between; gap: .75rem; min-width: 0; }
+.setup-page .setup-slot { min-height: 2.4rem; } .setup-page .setup-slot .hint { display: block; padding-top: .1rem; font-size: .85em; line-height: 1.35; } .setup-page .hint.tone-due { color: var(--due-text); } .setup-page .hint.tone-now { color: var(--spend-text); }
+.setup-page .field-error { margin-top: .1rem; padding: .2rem .55rem; line-height: 1.35; font-size: .85em; }
+.setup-page .setup-multi { position: relative; flex: none; gap: .4rem; min-height: 0; font-size: .88em; white-space: nowrap; cursor: pointer; } .setup-page .setup-multi input { width: 16px; height: 16px; margin: 0; } .setup-page .setup-multi::after { content: ""; position: absolute; inset: -16px -8px -6px; }
+.setup-page .setup-switch { padding: .2rem 0 .7rem; } .setup-page .setup-switch .check { width: fit-content; cursor: pointer; }
+.setup-page .setup-aside { margin: 1.4rem 0 0; padding: .45rem .75rem .5rem; border: 1px solid var(--border); border-radius: 8px; background: color-mix(in srgb, var(--off-bg) 55%, var(--panel)); color: var(--muted); font-size: .86em; line-height: 1.4; }
+.setup-page .setup-form .disclosure { margin-bottom: .5rem; } .setup-page .setup-form summary { flex-wrap: wrap; row-gap: 0; } .setup-page .setup-form summary .muted { font-weight: 500; } .setup-page .setup-form summary .tone-late { color: var(--late-text); font-weight: 600; }
+/* the list of a box that suggests: over what is below it, like the dropdowns, and not cut off where the form scrolls */
+@supports (anchor-scope: --setup-box) {
+  .setup-page .combo { anchor-name: --setup-box; anchor-scope: --setup-box; }
+  .setup-page .combo-list { position: fixed; inset: auto; width: anchor-size(width); margin-block: 4px; position-anchor: --setup-box; position-area: block-end span-inline-end; position-try-fallbacks: flip-block, --setup-low; box-shadow: var(--pop-shadow); }
+}
+@position-try --setup-low { max-height: calc(100% - 8px); }
+.setup-page select::picker(select) { position-try-order: normal; } /* under its box when it fits there */
+.setup-page .setup-row { transition: background-color var(--motion-fast); } .setup-page input:not([type=checkbox]) { transition: border-color var(--motion-fast), box-shadow var(--motion-fast); }
+.setup-page .setup-buttons .btn { transition: transform var(--motion-fast), background-color var(--motion-fast), border-color var(--motion-fast), color var(--motion-fast), box-shadow var(--motion-fast), opacity var(--motion-fast); }
+.setup-page .field-error { animation: reveal var(--motion-fast) backwards; } .setup-page .combo-list { animation-duration: 150ms; }
+@media (hover: hover) {
+  .setup-page .setup-row:hover { background: color-mix(in srgb, var(--off-bg) 60%, transparent); } .setup-page .setup-health:hover { border-color: var(--tone); }
+  .setup-page .setup-buttons .del-btn:hover:not(:disabled) { border-color: var(--late-text); } .setup-page .menu-item.danger:hover { background: var(--late-bg); }
+}
+@media (min-width: 901px) { .setup-page .setup-facts dt { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } } /* the headings say it */
+@media (max-width: 900px) {
+  .setup-page .setup-cols { display: none; } .setup-page .setup-row { grid-template-columns: minmax(0, 1fr) auto; align-items: start; } .setup-page .setup-row > .kebab { margin-block: -.4rem -.75rem; } /* the ⋮ is taller than a name */
+  .setup-page .setup-facts { grid-column: 1 / -1; grid-row: 2; grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr)); align-items: start; }
+  .setup-page .setup-below { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 640px) {
+  .setup-page.setup-sheet { --top: .75rem; --edge: calc(.75rem + env(safe-area-inset-bottom, 0px)); } .setup-page .setup-grid { grid-template-columns: minmax(0, 1fr); } .setup-page .setup-right { grid-column: auto; } .setup-page .setup-aside { margin: 0 0 .7rem; }
+  .setup-page .setup-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } .setup-page .setup-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .setup-page .setup-foot { flex-wrap: wrap; } .setup-page .setup-state { flex: 1 0 100%; } .setup-page .setup-buttons { flex: 1; } .setup-page .setup-buttons .btn { flex: 1; }
+}
+@media (prefers-reduced-motion: reduce) { .setup-page.slip::backdrop { transition: none; } } /* `*` does not reach it */
 
 /* Safe areas (viewport-fit=cover): every inset is 0 on screens without a notch or system bars. */
 .toasts { right: calc(1rem + env(safe-area-inset-right, 0px)); bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
