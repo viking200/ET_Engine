@@ -1,8 +1,11 @@
+/// <reference types="vite/client" />
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, api } from "./api";
+import { contrast, css, mix, onStrongPage, rule, THEME_RULES } from "./cssTestUtil";
 import { all, type El, h, press, tags, text } from "./fakeEl";
+import pageSrc from "./pages/quarantine.ts?raw";
 import {
-  createPager, fileProblem, fileProblemView, QUARANTINE_PAGE, type QuarantineList, quarantineDetail, quarantineList, rawLine, reasonText,
+  createPager, DETAIL_TITLE, fileProblem, fileProblemView, QUARANTINE_PAGE, type QuarantineList, quarantineDetail, quarantineList, rawLine, reasonText, reasonTone,
 } from "./quarantineView";
 import type { QuarantineRow } from "./types";
 
@@ -31,6 +34,7 @@ describe("quarantine list", () => {
     expect(text(view)).toMatch(/^Nothing in quarantine/);
     expect(tags(view, "li")).toEqual([]);
     expect(tags(view, "button")).toEqual([]);
+    expect(view.attrs.class).toBe("q-none tone-clear"); // good news, in the colour of it
   });
 
   it("each row has its reason badge, source file and row number, and the row as uploaded", () => {
@@ -49,7 +53,8 @@ describe("quarantine list", () => {
 
   it("a row the user deleted, or a reason this app does not know, still reads plainly", () => {
     const view = list({ rows: [aRow({ reason_code: "DELETED_BY_USER" }), aRow({ reason_code: "NEW_REASON" })] });
-    expect(badges(view).map((b) => b.attrs.class)).toEqual(["badge open", "badge warn"]);
+    expect(badges(view).map((b) => b.attrs.class)).toEqual(["badge tone-badge", "badge tone-badge tone-due"]);
+    expect(tags(view, "li").map((li) => li.attrs.class)).toEqual(["item q-row", "item q-row tone-due"]); // the rail says the same
     expect(tags(view, "strong").map(text)).toEqual(["Deleted by you earlier", "Row could not be read"]);
   });
 
@@ -65,7 +70,7 @@ describe("quarantine list", () => {
 
 describe("quarantine row details", () => {
   it("shows why, where and what, without internal ids", () => {
-    const shown = text(quarantineDetail<El>(h, aRow()));
+    const shown = text(quarantineDetail<El>(h, aRow(), () => {}));
     expect(shown).toContain("is outside 1970-01-01..2099-12-31");
     expect(shown).toContain("upload-0123456789abcdef.csv");
     expect(shown).not.toMatch(/h1|r1|u1/);
@@ -73,14 +78,48 @@ describe("quarantine row details", () => {
 
   it("stays short however long the row is, so the dialog needs no scrolling", () => {
     const long = "x".repeat(100_000);
-    const shown = text(quarantineDetail<El>(h, aRow({ raw_record: JSON.stringify([long]), reason_detail: long })));
+    const shown = text(quarantineDetail<El>(h, aRow({ raw_record: JSON.stringify([long]), reason_detail: long }), () => {}));
     expect(shown.length).toBeLessThan(900);
+  });
+
+  it("is a dialog like those of the other pages: named by its heading, in the tone of the row, with one way out of its own", () => {
+    const close = vi.fn(), view = quarantineDetail<El>(h, aRow(), close), heading = tags(view, "h3")[0]!;
+    expect([heading.attrs.id, text(heading)]).toEqual([DETAIL_TITLE, "Invalid date"]);
+    expect(tags(view, "button").map((b) => b.attrs["aria-label"])).toEqual(["Close"]);
+    press(view, "×");
+    expect(close).toHaveBeenCalledOnce();
+    expect([reasonTone("BAD_DATE"), reasonTone("DELETED_BY_USER")]).toEqual(["due", ""]);
+    expect(pageSrc).toContain('openSlip({ class: `slip quarantine-page layered${tone ? ` tone-${tone}` : ""}`, "aria-labelledby": DETAIL_TITLE }');
+    expect(pageSrc).not.toMatch(/openModal/);
   });
 
   it("makes NUL bytes visible, survives an unreadable record and shows amounts in rupees", () => {
     expect(rawLine(JSON.stringify(["C1", "a\u0000b"]))).toBe("C1,a␀b");
     expect(rawLine("not json")).toBe("not json");
     expect(reasonText("amount is above the limit of 1000000000000 paise per transaction")).toBe("amount is above the limit of ₹10,00,00,00,000.00 per transaction");
+  });
+});
+
+describe("how the page looks (style.css)", () => {
+  it("has the shared look of the other pages: washes, lifted panels, the stronger light mode", () => {
+    expect(pageSrc).toContain('h("div", { class: "stack quarantine-page layered" }, head(), host)');
+    expect(css).toContain("dialog.layered::before { content: none; }"); // the washes are the page's, not a dialog's
+    expect(rule(".layered .panel")).toContain("box-shadow: var(--lift)");
+  });
+
+  it.each(THEME_RULES)("%s: every word on it reaches 4.5:1, every rail 3:1, and the hairlines show", (theme, tokens) => {
+    const c = onStrongPage(theme, tokens), panel = c("panel"), strip = mix(c("off-bg"), 55, panel), canvas = theme === "light" ? c("canvas") : c("bg");
+    const words: [string, string, string][] = [["the heading", c("text"), canvas], ["what the page is for", c("muted"), canvas], ["a row's name", c("text"), panel], ["file and row", c("muted"), panel], ["the row as in the file", c("text"), strip],
+      ["nothing there, in bold", c("text"), c("clear-bg")], ["nothing there", c("clear-text"), c("clear-bg")], ["its tick", c("clear-bg"), c("clear-text")], ["a reason", c("due-text"), c("due-bg")], ["deleted by the user", c("off"), c("off-bg")]];
+    for (const [what, ink, on] of words) expect(contrast(ink, on), what).toBeGreaterThanOrEqual(4.5);
+    for (const [what, rail] of [["amber", c("due")], ["teal", c("clear")]] as const) expect(contrast(rail, panel), what).toBeGreaterThanOrEqual(3);
+    expect(contrast(mix(c("muted"), 65, panel), panel), "the edge of Details").toBeGreaterThanOrEqual(3);
+    for (const [what, on] of [["on a card", panel], ["on the canvas", canvas]] as const) expect(contrast(c("border"), on), `hairline ${what}`).toBeGreaterThanOrEqual(1.3);
+  });
+
+  it("keeps its rules to itself", () => {
+    for (const m of css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/[^{};]*\.q-(?!detail)[a-z]+\b[^{};]*(?=\{)/g))
+      for (const part of m[0].split(/,(?![^(]*\))/)) expect(part.trim()).toMatch(/^\.quarantine-page\b/);
   });
 });
 

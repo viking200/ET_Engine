@@ -1,51 +1,70 @@
+import { avatarMark, removeAvatar } from "./avatars";
 import { forgetBudgetAlerts } from "./budgetAlerts";
 import { removeSavedDraft } from "./budgetDraft";
-import { showDqBanner } from "./dqBanner";
-import { plainCheck, SEVERITY_LABEL } from "./healthText";
-import { activeWarningCount, forgetDismissals } from "./healthWarnings";
+import { type Callout, calloutFor, calloutView, openCount } from "./healthCallout";
+import { createHealthFeed, healthCard, type HealthReading } from "./healthCard";
+import { forgetDismissals, setupChecks } from "./healthWarnings";
 import { BRAND_FIRST, BRAND_SECOND, CARD_MOTIF_SVG, ENTRY_FEATURES, ENTRY_TAGLINE, FEATURE_ICONS } from "./entry";
 import { createIntroGate, introStart } from "./entryIntro";
-import { createDirtyTracker, createHomeClick, discardCopy } from "./homeGuard";
-import { menuLeft } from "./menuPosition";
+import { createDirtyTracker, createHomeClick, discardCopy, isModifiedClick } from "./homeGuard";
 import { forgetOverviewAlerts } from "./overviewAlerts";
+import { keepFolds, sameControl } from "./pageKeep";
+import { createReads, type Plain, READS } from "./pageReads";
+import { createShape, forgetShape } from "./pageShape";
+import { createStage } from "./pageStage";
 import { deletePanel, deleteProfile, forgetPanel, forgetProfile } from "./profileActions";
+import { menuStep, profileMenu } from "./profileMenu";
 import {
   dedupeProfiles, duplicateWarning, findProfileByName, renameConflict, renameTakenMessage, takenProfile,
 } from "./profiles";
+import { CLOSE_ICON, createShellNav, DOCK_QUERY, MENU_ICON, NAV_ICONS, RAIL_ICON } from "./shellNav";
 import "./style.css";
 import { ApiError, api, describeError, isPublicDemo } from "./api";
-import { renderBudget } from "./pages/budget";
-import { renderDq } from "./pages/dq";
-import { renderOverview } from "./pages/overview";
-import { renderQuarantine } from "./pages/quarantine";
-import { renderRewards } from "./pages/rewards";
-import { renderSetup } from "./pages/setup";
-import { renderTransactions } from "./pages/transactions";
+import { budgetFrame, renderBudget } from "./pages/budget";
+import { healthFrame, renderDq } from "./pages/dq";
+import { overviewFrame, renderOverview } from "./pages/overview";
+import { quarantineFrame, renderQuarantine } from "./pages/quarantine";
+import { renderRewards, rewardsFrame } from "./pages/rewards";
+import { renderSetup, setupFrame } from "./pages/setup";
+import { renderTransactions, transactionsFrame } from "./pages/transactions";
 import { QUARANTINE_ROUTE } from "./quarantineView";
-import { type Ctx, theme, users } from "./state";
-import type { DqResult, Envelope, User } from "./types";
-import { busy, confirmDialog, field, h, openModal, showTransition, textInput, toast, toastError, toastRun } from "./ui";
+import { NO_BASE_CHECK } from "./setupView";
+import { barDelay, fitFrame, skeleton } from "./skeleton";
+import { type Ctx, type FrameCtx, theme, users } from "./state";
+import { type DarkLevel, levelChoice, modeButtonText } from "./themes";
+import type { User } from "./types";
+import { busy, closeBeside, confirmDialog, field, focusQuietly, h, lastFocused, openModal, showTransition, textInput, toast, toastError, toastRun } from "./ui";
 
 type Page = (c: Ctx) => Promise<HTMLElement>;
 
 /** The home view: where the CardLedger mark goes. */
 const HOME = "overview";
+const HEALTH = "health", SETUP = "setup";
 
-/** The primary tabs shown in the main nav. Budget Plotter is the fifth, added to the original four (HANDOFF_STATE.md). */
+/** The pages linked in the navigation panel. */
 const TABS: [string, string, Page][] = [
   ["overview", "Overview", renderOverview],
   ["transactions", "Transactions", renderTransactions],
   ["rewards", "Rewards", renderRewards],
   ["budget", "Budget Plotter", renderBudget],
-  ["setup", "Setup", renderSetup],
+  [SETUP, "Setup", renderSetup],
+  [HEALTH, "System Health", renderDq],
 ];
-/** Pages reachable by route but not in the main nav (System Health opens from the footer, Quarantine from there). */
-const HEALTH = "health";
-const ROUTES: Record<string, Page> = { ...Object.fromEntries(TABS.map(([k, , r]) => [k, r])), [HEALTH]: renderDq, dq: renderDq,
-  [QUARANTINE_ROUTE]: renderQuarantine };
+/** The pages reached from one of those, whose link stays marked meanwhile: Quarantine is a part of System Health. */
+const PARENT: Record<string, string> = { [QUARANTINE_ROUTE]: HEALTH };
+const ROUTES: Record<string, Page> = { ...Object.fromEntries(TABS.map(([k, , r]) => [k, r])), [QUARANTINE_ROUTE]: renderQuarantine, dq: renderDq };
+/** What the top bar calls each of them. */
+const PAGE_NAMES: Record<string, string> = { ...Object.fromEntries(TABS.map(([k, label]) => [k, label])), [QUARANTINE_ROUTE]: "Quarantine" };
+/** What stands in for a page until what it is about has come: its own headings, labels and panels, with bars for the rest (skeleton.ts). */
+const FRAMES: Record<string, (c: FrameCtx) => HTMLElement> = {
+  overview: overviewFrame, transactions: transactionsFrame, rewards: rewardsFrame, budget: budgetFrame, [SETUP]: setupFrame, [HEALTH]: healthFrame, [QUARANTINE_ROUTE]: quarantineFrame,
+};
+/** What each page asks for. When a link is pointed at, this is asked for ahead, so the page is often there with the click. */
+const NEEDS: Record<string, Plain[]> = {
+  overview: ["cards", "cycles", "emi"], transactions: ["cards", "merchants", "cycles", "history", "ledger"], rewards: ["cards", "caps", "ledger"], budget: [], [SETUP]: ["cards", "rules", "merchants"], [HEALTH]: ["mcc"],
+};
 
 const app = document.getElementById("app")!;
-let renderToken = 0; // drops results of superseded renders (fast tab / user switching)
 
 const currentRoute = (): string => {
   const t = location.hash.replace(/^#\/?/, "");
@@ -69,6 +88,7 @@ function registerForm(onDone: (u: User) => void, close?: () => void): HTMLElemen
     h("div", { class: "row end" },
       close ? h("button", { type: "button", class: "btn", onclick: close }, "Cancel") : null,
       h("button", { type: "submit", class: "btn primary" }, "Create profile")));
+  if (close && window.matchMedia("(pointer: fine)").matches) queueMicrotask(() => name.focus()); // else a phone's keyboard comes up by itself
   f.addEventListener("submit", (ev) => {
     ev.preventDefault();
     const typed = name.value.trim();
@@ -100,52 +120,62 @@ function switchTo(u: User): void {
 
 async function verifyUsers(): Promise<User[]> {
   // Drop locally remembered users the database no longer knows (404). Network errors keep them.
-  const keep: User[] = [], gone: string[] = [];
-  for (const u of users.all()) {
-    try { keep.push(await api.getUser(u.user_id)); } catch (e) {
-      if (e instanceof ApiError && e.status === 404) gone.push(u.user_id); else keep.push(u);
-    }
-  }
+  const keep: User[] = [], gone: string[] = [], known = users.all();
+  const found = await Promise.allSettled(known.map((u) => api.getUser(u.user_id)));
+  found.forEach((r, i) => {
+    const u = known[i]!;
+    if (r.status === "fulfilled") keep.push(r.value);
+    else if (r.reason instanceof ApiError && r.reason.status === 404) gone.push(u.user_id); else keep.push(u);
+  });
   const active = users.activeId();
   // Names are refreshed from the server above; collapse same-name entries (the active profile wins).
   const clean = dedupeProfiles(keep, active);
   users.save(clean);
+  for (const u of known) removeAvatar(u.user_id); // a pick from when there were avatars to pick
   // a profile the database no longer has keeps nothing here
-  for (const id of gone) { forgetDismissals(id); removeSavedDraft(id); forgetBudgetAlerts(id); forgetOverviewAlerts(id); }
+  for (const id of gone) { forgetDismissals(id); removeSavedDraft(id); forgetBudgetAlerts(id); forgetOverviewAlerts(id); removeAvatar(id); forgetShape(id); }
   if (active && !clean.some((u) => u.user_id === active)) localStorage.removeItem("cc.activeUser");
   return clean;
 }
 
-/** The Light/Dark switch. One button, used at the far right of both the entry screen's top strip and the workspace
- *  header, so it never moves. Below 480px only the glyph shows (see `.theme-word` in style.css). */
+/** The Light/Dark button, the only control of the mode; it says what a press gives. Used at the far right of both the entry
+ *  screen's top strip and the workspace header, so it never moves. Below 480px only the glyph shows (see `.theme-word` in
+ *  style.css). How dark Dark is, is picked in the profile menu. */
 function themeButton(): HTMLElement {
-  const next = () => (theme.get() === "dark" ? "Light" : "Dark");
-  const glyph = h("span", { class: "theme-glyph", "aria-hidden": "true" });
-  const word = h("span", { class: "theme-word" });
-  const b = h("button", { type: "button", class: "btn ghost theme-toggle", onclick: () => theme.toggle(b.getBoundingClientRect(), sync) }, glyph, word);
-  const sync = () => {
-    glyph.textContent = theme.get() === "dark" ? "☀" : "☾";
-    word.textContent = next();
-    b.setAttribute("aria-label", `Switch to ${next()} theme`);
+  const glyph = h("span", { class: "theme-glyph", "aria-hidden": "true" }), word = h("span", { class: "theme-word" });
+  const b = h("button", { type: "button", class: "btn ghost theme-toggle", onclick: () => theme.toggle(b.getBoundingClientRect()) }, glyph, word);
+  const show = (): void => {
+    const t = modeButtonText(theme.get().mode);
+    glyph.innerHTML = t.art; // a constant of themes.ts
+    word.textContent = t.word;
+    b.setAttribute("aria-label", t.label);
+    b.title = t.label;
   };
-  sync();
+  const stop = theme.watch(() => { if (b.isConnected) show(); else stop(); }); // one of a view that is gone lets go
+  show();
   return b;
 }
 
 /** The CardLedger wordmark: "Card" in the text colour, "Ledger" in the accent (see .wm-first / .wm-second). */
+const BRAND = `${BRAND_FIRST}${BRAND_SECOND}`;
 const wordmark = (): HTMLElement[] => [h("span", { class: "wm-first" }, BRAND_FIRST), h("span", { class: "wm-second" }, BRAND_SECOND)];
 
 const introGate = createIntroGate();
 const prefersReducedMotion = (): boolean => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-/** Decorative inline SVG from a constant string in entry.ts (never user input). */
+/** Decorative inline SVG from a constant string (entry.ts, shellNav.ts; never user input). */
 function svgArt(markup: string, cls: string): HTMLElement {
   const el = h("span", { class: cls, "aria-hidden": "true" });
   el.innerHTML = markup;
   return el;
 }
 
+/** Lets go of the workspace on screen (its listeners, and the page behind an open drawer) before another view takes its place. */
+let endShell: () => void = () => undefined;
+
 function welcome(known: User[], apiError?: unknown): void {
+  endShell();
+  document.title = BRAND;
   window.onhashchange = null; // no shell: nothing may re-render (or fetch) for a previous profile
   // Entry screen: a full-width top strip whose far right holds the theme toggle (the same spot as in the workspace
   // header), then, centred in the remaining viewport height: the CardLedger hero (wordmark + tagline) above a
@@ -190,56 +220,61 @@ function welcome(known: User[], apiError?: unknown): void {
 }
 
 // --- shell -----------------------------------------------------------------------------------------
-/** `<username> ▾` menu: switch profile, add profile, rename, remove from this device. Opens on click only.
- *  `onRenamed` receives the server's updated profile after a successful rename. */
+/** The chip at the foot of the navigation panel (initials and name) and its menu (profileMenu.ts): switch profile, pick the dark
+ *  level, add, rename or remove a profile. Opens on click only. `onRenamed` receives the server's updated profile after a
+ *  successful rename. */
 function userMenu(user: User, all: User[], onRenamed: (u: User) => void): HTMLElement {
   const wrap = h("div", { class: "menu" });
-  const list = h("div", { class: "menu-list", role: "menu", hidden: true });
-  // The name is truncated with an ellipsis in the header (the caret always shows); the menu lists it in full.
-  const trigger = h("button", { class: "btn ghost menu-trigger", "aria-haspopup": "menu", "aria-expanded": "false" },
-    h("span", { class: "menu-name" }, user.display_name), h("span", { class: "menu-caret", "aria-hidden": "true" }, "▾"));
-  // Right-aligned with the trigger, but kept inside the viewport.
-  const place = () => {
-    list.style.left = "0px"; // measure from a position that does not depend on the previous one
-    const left = menuLeft(trigger.getBoundingClientRect().right, list.offsetWidth, document.documentElement.clientWidth);
-    list.style.left = `${left - wrap.getBoundingClientRect().left}px`;
-  };
-  const onResize = () => {
-    if (!wrap.isConnected) { window.removeEventListener("resize", onResize); return; }
-    if (!list.hidden) place();
-  };
-  window.addEventListener("resize", onResize);
+  const list = h("div", { class: "menu-list", role: "menu", "aria-label": "Profile and dark level", hidden: true });
+  // The name is truncated with an ellipsis on the chip (the caret always shows); the menu lists it in full.
+  const trigger = h("button", { type: "button", class: "btn ghost menu-trigger", "aria-haspopup": "menu", "aria-expanded": "false" },
+    avatarMark<HTMLElement>(h, user.display_name),
+    h("span", { class: "menu-name" }, user.display_name), h("span", { class: "menu-caret", "aria-hidden": "true" }, "▴"));
   const setOpen = (open: boolean) => {
     list.hidden = !open;
-    if (open) place();
     trigger.setAttribute("aria-expanded", String(open));
     if (open) (list.querySelector("button") as HTMLButtonElement | null)?.focus();
   };
   const onDoc = (e: Event) => {
     if (!wrap.isConnected) { document.removeEventListener("click", onDoc); return; }
-    if (!wrap.contains(e.target as Node)) setOpen(false);
+    if (!isOpen() || wrap.contains(e.target as Node)) return;
+    setOpen(false);
+    if (document.activeElement === document.body) trigger.focus({ preventScroll: true }); // a click on nothing in particular
   };
   document.addEventListener("click", onDoc);
   const isOpen = () => trigger.getAttribute("aria-expanded") === "true";
   trigger.addEventListener("click", () => setOpen(!isOpen()));
   wrap.addEventListener("keydown", (e: KeyboardEvent) => {
-    if (e.key === "Escape" && isOpen()) { setOpen(false); trigger.focus(); }
+    if (!isOpen() || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === "Escape") { e.preventDefault(); setOpen(false); trigger.focus(); return; } // this one only: the drawer around it stays
+    const controls = [...list.querySelectorAll("button")], to = menuStep(e.key, controls.indexOf(document.activeElement as HTMLButtonElement), controls.length);
+    if (to === null) return;
+    e.preventDefault();
+    controls[to]!.focus();
   });
-  const item = (label: string, onclick: () => void, cls = "") =>
-    // the menu closes first and the focus goes to its trigger, so a dialog this opens hands the focus back there
-    h("button", { class: `menu-item ${cls}`, role: "menuitem", onclick: () => { setOpen(false); trigger.focus(); onclick(); } }, label);
-
-  const others = all.filter((u) => u.user_id !== user.user_id);
-  list.append(
-    h("div", { class: "menu-label" }, "Profiles"),
-    h("div", { class: "menu-item current", "aria-current": "true" }, `✓ ${user.display_name}`),
-    ...others.map((u) => item(u.display_name, () => switchTo(u))),
-    h("hr", { class: "menu-sep" }),
-    item("Add profile", () => openModal("Add profile", (close) => registerForm(() => void boot(), close))),
-    item("Rename profile", () => openModal("Rename profile", (close) => renameForm(user, onRenamed, close))),
-    h("hr", { class: "menu-sep" }),
-    item("Forget profile", () => openForget(user)),
-    item("Delete profile", () => openDelete(user), "danger"));
+  wrap.addEventListener("focusout", (e) => { if (isOpen() && e.relatedTarget && !wrap.contains(e.relatedTarget as Node)) setOpen(false); }); // tabbed on
+  /** The menu closes first and the focus goes to the chip, so a dialog that is opened hands the focus back there. */
+  const leave = (run: () => void) => (): void => { setOpen(false); trigger.focus(); run(); };
+  const check = (picks: string, key: string, id: string): void => {
+    for (const b of list.querySelectorAll<HTMLElement>(picks)) b.setAttribute("aria-checked", String(b.dataset[key] === id));
+  };
+  const onLevel = (id: DarkLevel, from: Element): void => theme.setLevel(id, from.getBoundingClientRect());
+  list.append(...profileMenu<HTMLElement>(h, {
+    user, others: all.filter((u) => u.user_id !== user.user_id), look: theme.get(),
+    onLevel,
+    onSwitch: (u) => leave(() => switchTo(u))(),
+    onAdd: leave(() => openModal("Add profile", (close) => registerForm(() => void boot(), close))),
+    onRename: leave(() => openModal("Rename profile", (close) => renameForm(user, onRenamed, close))),
+    onForget: leave(() => openForget(user)),
+    onDelete: leave(() => openDelete(user)),
+  }));
+  let mode = theme.get().mode;
+  const stop = theme.watch((on) => {
+    if (!wrap.isConnected) { stop(); return; }
+    if (on.mode === mode) { check(".level-pick", "level", on.level); return; } // where it is, so the one pressed keeps the focus
+    mode = on.mode;
+    list.querySelector(".menu-level")!.replaceChildren(...levelChoice<HTMLElement>(h, on, onLevel));
+  });
   wrap.append(trigger, list);
   return wrap;
 }
@@ -300,16 +335,17 @@ function openPanel(build: (close: () => void) => HTMLElement): void {
   const close = () => { if (dlg.open) dlg.close(); dlg.remove(); };
   dlg.append(build(close));
   dlg.addEventListener("cancel", close);  // Esc: closing it first gives the focus back (as openModal)
+  closeBeside(dlg, close);
   document.body.append(dlg);
   dlg.showModal();
   dlg.querySelector<HTMLElement>("input, .confirm-actions .btn")?.focus();
 }
 
-/** Per-session state of the profile being left: route listener, pending renders, DQ-banner dismissal, route. */
+/** Per-session state of the profile being left: route listener, pending renders, the callout that was hidden, route. */
 function resetSession(): void {
   window.onhashchange = null; // the old shell's listener would otherwise fire requests for the old profile
-  ++renderToken;              // results of renders still in flight are dropped
-  try { sessionStorage.removeItem(DQ_DISMISSED_KEY); } catch { /* storage unavailable */ }
+  endShell();                 // pages still being drawn are dropped
+  try { sessionStorage.removeItem(HIDDEN_CALLOUT_KEY); } catch { /* storage unavailable */ }
   history.replaceState(null, "", location.pathname + location.search);
 }
 
@@ -335,14 +371,16 @@ function openDelete(user: User): void {
   }));
 }
 
-async function shell(user: User): Promise<void> {
+/** Puts the workspace of a profile on screen: the top bar, the navigation panel, and the frame of the page. It asks the server for nothing;
+ *  what comes back does, once the profile is confirmed. */
+function workspace(user: User): (confirmed: User) => Promise<void> {
   introGate.take(false, false); // a workspace is the first screen: the entry opening will not play later
-  const banner = h("div", { class: "banner-host" });
-  const content = h("main", { class: "content", id: "content" });
-  const tabsEl = h("nav", { class: "tabs", "aria-label": "Main" });
-  const healthLink = h("a", { href: `#/${HEALTH}`, class: "health-link" }, "System Health");
-  const healthNote = h("span", { class: "muted" });
-  let lastEnv: Envelope<DqResult> | null = null;
+  const uid = user.user_id, shape = createShape(uid, () => window.innerWidth), reads = createReads(uid, READS, { heard: (name, rows) => shape.counted(name, rows) });
+  const calloutHost = h("div", { class: "callout-host layered" });
+  const content = h("main", { class: "content", id: "content", tabIndex: -1 });
+  const links = h("nav", { class: "rail-nav", "aria-label": "Main" });
+  const pageName = h("span", { class: "top-page" });
+  const cardHost = h("div", { class: "health-host layered" });
 
   // The profile menu is rebuilt in place after a rename: `user` is the same object as ctx.user, so every closure
   // (Forget / Delete copy, pages) sees the new name; nothing else is re-fetched and no data table is touched.
@@ -351,16 +389,78 @@ async function shell(user: User): Promise<void> {
     menuHost.replaceChildren(userMenu(user, users.all(), (updated) => {
       user.display_name = updated.display_name;
       renderMenu();
+      nav.paint(); // the new chip's tooltip
       menuHost.querySelector<HTMLElement>(".menu-trigger")?.focus();
     }));
   };
   renderMenu(); // reads the profile list from storage, where verifyUsers has just saved the verified one
 
-  const ctx: Ctx = {
-    user,
-    go: (tab) => { location.hash = `#/${tab}`; },
-    refresh: async () => { await Promise.all([loadStatus(), loadPage()]); },
-    afterWrite: async (what, run, note) => { toastRun(run, what, note); await ctx.refresh(); },
+  // --- the navigation panel: a docked rail or a drawer, always this one element (shellNav.ts decides, style.css draws) ---
+  const railLabel = h("span", { class: "rail-label" }, "Collapse");
+  const railToggle = h("button", { type: "button", class: "rail-item rail-toggle", "aria-controls": "rail", onclick: () => nav.toggleRail() }, svgArt(RAIL_ICON, "rail-icon"), railLabel);
+  const opener = h("button", { type: "button", class: "btn ghost menu-btn", "aria-label": "Open menu", "aria-haspopup": "dialog", "aria-controls": "rail", onclick: () => nav.show() }, svgArt(MENU_ICON, "rail-icon"));
+  const tip = h("div", { class: "rail-tip", "aria-hidden": "true", hidden: true }); // for the eye: every control has its name anyway
+  const rail = h("div", { class: "rail", id: "rail" },
+    h("div", { class: "rail-head" }, // the drawer's: over the top bar, with the mark in the same place
+      h("button", { type: "button", class: "btn ghost menu-btn", "aria-label": "Close menu", onclick: () => nav.close() }, svgArt(CLOSE_ICON, "rail-icon")),
+      h("span", { class: "brand" }, ...wordmark())),
+    railToggle, links, h("div", { class: "rail-foot" }, menuHost), tip);
+  const scrim = h("div", { class: "scrim", onclick: () => nav.close() });
+  const work = h("div", { class: "work" }, calloutHost, content, cardHost);
+  const wide = window.matchMedia(DOCK_QUERY);
+  const nav = createShellNav({
+    docked: () => wide.matches,
+    dialogOpen: () => !!document.querySelector("dialog[open]"),
+    paint: ({ slim, open }) => {
+      rail.classList.toggle("slim", slim);
+      rail.classList.toggle("open", open);
+      scrim.classList.toggle("open", open);
+      opener.setAttribute("aria-expanded", String(open));
+      railToggle.setAttribute("aria-expanded", String(!slim));
+      railToggle.setAttribute("aria-label", slim ? "Expand menu" : "Collapse menu");
+      if (open) { rail.setAttribute("role", "dialog"); rail.setAttribute("aria-modal", "true"); rail.setAttribute("aria-label", "Menu"); }
+      else for (const a of ["role", "aria-modal", "aria-label"]) rail.removeAttribute(a);
+      showTip(named); // the number in it may be another, or the panel wide now
+      const chip = menuHost.querySelector<HTMLElement>(".menu-trigger");
+      if (chip) chip.title = slim ? "" : user.display_name; // cut short there when it is long
+    },
+    hold: (on) => {
+      const root = document.documentElement;
+      // the scrollbar goes while the page is held; its width is kept free, so nothing moves sideways
+      if (on) root.style.setProperty("--scrollbar", `${window.innerWidth - root.clientWidth}px`); else root.style.removeProperty("--scrollbar");
+      root.classList.toggle("nav-open", on);
+      for (const el of [top, work, document.querySelector<HTMLElement>(".demo-notice")]) if (el) el.inert = on;
+    },
+    focusInside: () => (links.querySelector<HTMLElement>("a.active") ?? links.querySelector<HTMLElement>("a"))?.focus({ preventScroll: true }),
+    focusOpener: () => opener.focus({ preventScroll: true }),
+  });
+  const onKey = (e: KeyboardEvent): void => { if (e.key !== "Escape") return; showTip(null); if (!e.defaultPrevented && nav.escape()) e.preventDefault(); };
+
+  // With icons only, the name of what is pointed at, or reached with the keyboard, stands beside it, at once and in the look of the app
+  let named: Element | null = null;
+  function showTip(on: Element | null): void {
+    named = on;
+    const name = on?.isConnected && rail.matches(".slim") && !rail.querySelector(".menu-list:not([hidden])") ? (on.matches(".menu-trigger") ? user.display_name : on.getAttribute("aria-label") ?? on.textContent) : "";
+    tip.hidden = !name;
+    if (!name) return;
+    const r = on!.getBoundingClientRect();
+    tip.textContent = name;
+    tip.style.top = `${r.top + r.height / 2 - rail.getBoundingClientRect().top}px`;
+  }
+  const tipped = (e: Event): Element | null => (e.target as Element).closest(".rail-item, .menu-trigger");
+  let pressed: Element | null = null; // its name does not come back over the page it opened, until the pointer has been elsewhere
+  rail.addEventListener("pointerover", (e) => { if (e.pointerType !== "mouse") return; const on = tipped(e); if (on !== pressed) { pressed = null; showTip(on); } });
+  rail.addEventListener("pointerdown", (e) => { pressed = tipped(e); showTip(null); });
+  rail.addEventListener("pointerleave", () => { pressed = null; showTip(null); });
+  rail.addEventListener("focusin", (e) => showTip((e.target as Element).matches(":focus-visible") ? tipped(e) : null));
+  rail.addEventListener("focusout", () => showTip(null));
+
+  /** What every drawing of a page shares; each adds its own reads (`make`). */
+  const shared = {
+    user, shape,
+    go: (tab: string): void => { location.hash = `#/${tab}`; },
+    refresh: (): Promise<void> => stage.draw("save"),
+    afterWrite: async (what: string, run: Parameters<Ctx["afterWrite"]>[1], note?: Parameters<Ctx["afterWrite"]>[2]): Promise<void> => { toastRun(run, what, note); await stage.draw("save"); },
   };
 
   // Unsaved edits: real (trusted) typing / choosing inside a form or the CSV import panel of the current page. Reset
@@ -381,96 +481,168 @@ async function shell(user: User): Promise<void> {
     resetDirty: () => dirty.reset(),
   }) }, ...wordmark());
 
-  async function loadStatus(): Promise<void> {
-    try { lastEnv = await api.dqResults(user.user_id); } catch { lastEnv = null; }
-    banner.replaceChildren(...bannerNodes(lastEnv, ctx));
-    // the same count System Health shows: warnings dismissed in this session are not counted
-    const n = lastEnv ? await activeWarningCount(user.user_id, lastEnv.warnings, () => api.mccMismatches(user.user_id)) : 0;
-    healthNote.textContent = n ? `· ${n} warning${n === 1 ? "" : "s"}` : "";  }
+  // --- a page, with what stands above it (what is wrong right now) and under it (the System Health card). pageStage.ts says when ---
+  let framed = "", framedAt = 0;             // the page whose frame stands, and since when
+  let toTop = false;                         // the next thing that goes up is of another page
+  let desk: Ctx["desk"] = new Map();         // of the page that is on screen
+  let lastReading: HealthReading | null = null;
 
-  async function loadPage(): Promise<void> {
-    const token = ++renderToken;
-    const route = currentRoute();
-    for (const b of tabsEl.querySelectorAll("a")) {
-      const on = b.dataset.tab === route;
+  const stage = createStage<HTMLElement, HealthReading>({
+    route: currentRoute,
+    make(route, how, differs) {
+      if (how === "visit") desk = new Map();
+      if (how === "save") reads.forget();
+      const now = reads.drawing(how !== "again", differs), parts: Promise<unknown>[] = [];
+      const feed = createHealthFeed({ dqResults: () => now.read("update"), mccMismatches: () => now.read("mcc"), configChecks: () => now.read("checks") });
+      const ctx: Ctx = { ...shared, desk, read: now.read, confirmed: now.confirmed, health: () => feed.read(uid), later: (part) => { parts.push(part.catch(() => undefined)); } };
+      return { reading: ctx.health(), page: ROUTES[route]!(ctx).catch(problem), parts: () => Promise.all(parts), waiting: now.waiting };
+    },
+    inUse: () => dirty.isDirty() || !!document.querySelector("dialog[open], .kebab-list:not([hidden]), .import-panel:not([hidden])") || !!document.activeElement?.closest("[popover]") || !!content.querySelector(':is(input:not([type="checkbox"]), select, textarea):focus'),
+    known: () => lastReading !== null,
+    enter, frame, put, whole,
+    nextPaint: (then) => { requestAnimationFrame(then); },
+    now: () => performance.now(),
+    wait: (ms) => new Promise((go) => { setTimeout(go, ms); }),
+  });
+
+  /** What can be said of a page before anything is known of what is on it: its link, its name in the top bar and in the window's title. */
+  function enter(route: string): void {
+    pageName.textContent = PAGE_NAMES[route] ?? "";
+    document.title = `${PAGE_NAMES[route]} · ${BRAND}`;
+    for (const b of links.querySelectorAll("a")) {
+      const on = b.dataset.tab === (PARENT[route] ?? route);
       b.classList.toggle("active", on);
-      if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+      if (on) b.setAttribute("aria-current", b.dataset.tab === route ? "page" : "true"); else b.removeAttribute("aria-current");
     }
-    // where the bar swipes, bring the active tab onto it; only the bar moves, never the page
-    const tab = tabsEl.querySelector<HTMLElement>("a.active");
-    if (tab) {
-      const side = (tabsEl.firstElementChild as HTMLElement).offsetLeft; // the bar's side padding
-      const least = tab.offsetLeft + tab.offsetWidth + side - tabsEl.clientWidth, most = tab.offsetLeft - side;
-      tabsEl.scrollLeft = Math.min(Math.max(tabsEl.scrollLeft, least), most);
-    }
-    healthLink.classList.toggle("active", route === HEALTH);
     if (route === HOME) brandLink.setAttribute("aria-current", "page"); else brandLink.removeAttribute("aria-current");
-    const scroll = window.scrollY;
-    if (!content.firstChild) content.append(h("p", { class: "muted pad" }, "Loading…"));
-    try {
-      const page = await ROUTES[route]!(ctx);
-      if (token !== renderToken) return;
+  }
+
+  /** Something of another page takes the place of what is there. Whoever was on a control that goes with it is taken to the new one. */
+  function arrive(by: HTMLElement, around: () => void): void {
+    const inside = [content, calloutHost, cardHost].some((host) => host.contains(document.activeElement));
+    around();
+    content.replaceChildren(by);
+    if (inside && document.activeElement === document.body) content.focus({ preventScroll: true });
+    if (toTop) window.scrollTo(0, 0);
+    toTop = false;
+  }
+
+  function frame(route: string): void {
+    if (framed === route) return; // it stands
+    framed = route;
+    framedAt = performance.now();
+    const el = FRAMES[route]!({ ...shared, desk: new Map() });
+    fitFrame([...el.children] as HTMLElement[], shape.blocks(route), () => { const more = h("section", { class: "panel" }, skeleton<HTMLElement>(h, 2)); el.append(more); return more; });
+    arrive(el, () => { if (lastReading) showWarnings(lastReading, route); else expectWarnings(route); cardHost.replaceChildren(); });
+  }
+
+  /** The page itself, in the place of its frame or of the page before. */
+  function put(route: string, page: HTMLElement, how: "visit" | "save" | "again", reading: HealthReading | null): void {
+    if (reading) lastReading = reading;
+    const warn = (): void => { if (lastReading) showWarnings(lastReading, route); };
+    // bars that take the place of bars go on where those were
+    for (const bar of page.querySelectorAll<HTMLElement>(".bone, .skeleton")) bar.style.setProperty("--wait", barDelay(framed ? performance.now() - framedAt : 0));
+    // a part that is still on its way will be as high as it was
+    shape.blocks(route).forEach((height, i) => { const block = page.children[i] as HTMLElement | undefined; if (block?.querySelector(".skeleton")) block.style.minHeight = `${height}px`; });
+    framed = "";
+    if (how === "visit") arrive(page, () => { warn(); cardHost.replaceChildren(); });
+    else { // under someone's hands: where they were, and what they had open, is as it was
+      const y = window.scrollY, on = lastFocused(), inside = content.contains(on), same = inside ? sameControl(content, on, page) : null;
+      const menu = sameControl(content, content.querySelector(".kebab-btn[aria-expanded='true']"), page);
+      keepFolds(content, page);
+      warn();
       content.replaceChildren(page);
-      dirty.reset(); // a freshly rendered page has no edits
-      window.scrollTo(0, scroll);
-    } catch (e) {
-      if (token !== renderToken) return;
-      dirty.reset();
-      const d = describeError(e);
-      content.replaceChildren(h("div", { class: "banner error" }, h("strong", null, d.title), ...d.lines.map((l) => h("div", null, l)),
-        h("button", { class: "btn sm", onclick: () => void ctx.refresh() }, "Retry")));
+      window.scrollTo(0, y);
+      if (inside) focusQuietly(same ?? content);
+      menu?.click(); // the ⋮ that was open
     }
+    dirty.reset(); // a freshly drawn page has no edits
   }
 
-  for (const [key, label] of TABS) tabsEl.append(h("a", { href: `#/${key}`, dataset: { tab: key } }, label));
-  // every navigation re-reads the latest run too, so the banner never outlives the run it describes
-  window.onhashchange = () => { content.replaceChildren(); dirty.reset(); void loadStatus(); void loadPage(); };
-
-  app.replaceChildren(
-    h("header", { class: "top" },
-      brandLink,
-      // profile menu, then the theme toggle at the far right: the same corner as on the entry screen
-      h("div", { class: "top-actions" }, menuHost, themeButton())),
-    tabsEl, banner, content,
-    h("footer", { class: "foot" }, h("div", { class: "row wrap" }, healthLink, healthNote)));
-  // Cycles that opened since the last run (and the EMI installments they bill) appear without any new entry:
-  // the API re-runs the pipeline as of today when its data is older. A no-op otherwise; failures surface in the banner.
-  await api.catchUp(user.user_id).catch(() => null);
-  await ctx.refresh();
-}
-
-/** Only blocking problems (a FAILED run or a DQ_FAILED ERROR gate) are shown at the top of a page;
- *  WARN-level checks live behind the footer's System Health link. */
-function bannerNodes(env: Envelope<DqResult> | null, ctx: Ctx): Node[] {
-  if (!env?.run) return [];
-  const out: Node[] = [];
-  const run = env.run;
-  // one banner at most: a run is either FAILED or DQ_FAILED, never both
-  if (run.status === "FAILED") {
-    out.push(h("div", { class: "banner error", role: "alert" }, h("strong", null, "Your figures could not be updated."),
-      h("div", null, "What you see below is from the last update that worked."),
-      h("div", null, h("strong", null, "How to fix: "), "try your last change again. If it keeps failing, open System Health."),
-      h("button", { class: "btn sm", onclick: () => ctx.go(HEALTH) }, "Open System Health")));
-  } else if (showDqBanner(env, dqDismissed())) {
-    const el: HTMLElement = h("div", { class: "banner error dismissible", role: "alert" },
-      h("button", { class: "x", "aria-label": "Dismiss", onclick: () => { dismissDq(run.run_id); el.remove(); } }, "×"),
-      h("div", { class: "row between wrap" }, h("strong", null, "Some figures may be wrong. Check them before relying on them."),
-        h("button", { class: "btn sm", onclick: () => ctx.go(HEALTH) }, "Open System Health")),
-      h("ul", null, env.failing_checks.map((c) => {
-        const p = plainCheck(c);
-        return h("li", null, h("strong", null, `${SEVERITY_LABEL[c.severity]} · ${p.title}: `), p.problems.join(" "),
-          p.fixes.map((fix) => h("div", null, h("strong", null, "How to fix: "), fix)));
-      })),
-    );
-    out.push(el);
+  function whole(route: string, page: HTMLElement, reading: HealthReading): void {
+    for (const block of page.children) (block as HTMLElement).style.minHeight = "";
+    lastReading = reading;
+    showWarnings(reading, route);
+    showCard(reading, route);
+    if (page.matches(".page-problem")) return;
+    requestAnimationFrame(() => { // how large it is, for its frame
+      if (!page.isConnected) return;
+      const high = (el: Element): number => Math.round(el.getBoundingClientRect().height * 100) / 100;
+      shape.measured(route, [...page.children].map(high));
+      shape.measured(`above ${route}`, [high(calloutHost)]);
+    });
   }
-  return out;
+
+  const problem = (e: unknown): HTMLElement => {
+    const d = describeError(e);
+    return h("div", { class: "stack page-problem" }, h("div", { class: "banner error", role: "alert" }, h("strong", null, d.title), ...d.lines.map((l) => h("div", null, l)),
+      h("button", { class: "btn sm", onclick: () => { reads.forget(); void stage.draw(); } }, "Retry")));
+  };
+
+  /** What is wrong right now, above the page and as a count on the panel's link. System Health itself is the full list, so it has
+   *  no callout; Setup names the missing base rule on its own. The same callout stays put from page to page. */
+  let calloutShown = "";
+  const showCallout = (c: Callout | null): void => {
+    const seen = c && (c.key === null || c.key !== hiddenCallout()) ? c : null, now = seen ? JSON.stringify(seen) : "";
+    if (now === calloutShown) return;
+    calloutShown = now;
+    calloutHost.replaceChildren(...(seen ? [calloutView<HTMLElement>(h, seen, { open: () => shared.go(HEALTH), hide: () => { hideCallout(seen.key!); showCallout(null); if (document.activeElement === document.body) content.focus({ preventScroll: true }); } })] : []));
+  };
+  /** As the app opens, nothing is known of the warnings but how much room they took: that is kept free, so the page does not move. */
+  function expectWarnings(route: string): void {
+    const height = (shape.blocks(`above ${route}`)[0] ?? 0) - parseFloat(getComputedStyle(calloutHost).paddingTop);
+    calloutShown = "?"; // whatever comes takes its place
+    calloutHost.replaceChildren(...(height > 0 ? [h("div", { class: "callout-room", style: `height: ${height}px` })] : []));
+  }
+  function showWarnings(reading: HealthReading, route: string): void {
+    const checks = setupChecks.active(uid, reading.checks), open = openCount(reading, checks);
+    healthCount.textContent = open ? String(open) : "";
+    healthCount.classList.toggle("late", reading.env?.run?.status === "FAILED" || !!reading.env?.dq_failed);
+    const link = healthCount.closest("a")!;
+    if (open) link.setAttribute("aria-label", `System Health, ${open} open`); else link.removeAttribute("aria-label");
+    nav.paint(); // the tooltip says it too
+    showCallout(route === HEALTH ? null : calloutFor(reading, route === SETUP ? checks.filter((c) => c.code !== NO_BASE_CHECK) : checks));
+  }
+
+  /** The System Health card, last on the page. Not on System Health itself, nor on a page that has it among its own panels (Setup). */
+  function showCard(reading: HealthReading, route: string): void {
+    cardHost.replaceChildren(...(route === HEALTH || content.querySelector(".health-card") ? []
+      : [healthCard<HTMLElement>(h, reading.health, setupChecks.active(uid, reading.checks).length, () => shared.go(HEALTH))]));
+  }
+
+  const healthCount = h("span", { class: "rail-count", "aria-hidden": "true" }); // the link says it in words
+  for (const [key, label] of TABS) {
+    // the drawer has done its work once a page is picked, also the one that is already there
+    const ahead = (): void => { if (lastReading && currentRoute() !== key) reads.warm([...NEEDS[key]!, "update", "checks"]); };
+    links.append(h("a", { class: "rail-item", href: `#/${key}`, dataset: { tab: key }, onclick: (e: MouseEvent) => { if (!isModifiedClick(e)) nav.close(); }, onpointerenter: ahead, onfocus: ahead },
+      svgArt(NAV_ICONS[key]!, "rail-icon"), h("span", { class: "rail-label" }, label), key === HEALTH ? healthCount : null));
+  }
+  window.onhashchange = () => { nav.close(false); dirty.reset(); toTop = true; void stage.draw(); };
+
+  // the bar stays in view on long pages, with the theme button at its far right: the same corner as on the entry screen
+  const top = h("header", { class: "top" }, opener, brandLink, pageName, h("div", { class: "top-actions" }, themeButton()));
+  endShell(); // a switch from an open drawer: the workspace before this one gives the page back
+  let over = false;
+  endShell = () => { over = true; stage.end(); nav.end(); wide.removeEventListener("change", nav.modeChanged); document.removeEventListener("keydown", onKey); endShell = () => undefined; };
+  wide.addEventListener("change", nav.modeChanged);
+  document.addEventListener("keydown", onKey);
+  nav.paint();
+  app.replaceChildren(top, scrim, h("div", { class: "shell" }, rail, work));
+  void stage.draw(); // its frame: nothing is asked for yet
+
+  return async (confirmed) => {
+    if (confirmed.display_name !== user.display_name) { user.display_name = confirmed.display_name; renderMenu(); nav.paint(); } // renamed on another device
+    // Cycles that opened since the last run (and the EMI installments they bill) appear without any new entry:
+    // the API re-runs the pipeline as of today when its data is older. A no-op otherwise; failures surface in the callout.
+    await api.catchUp(uid).catch(() => null);
+    if (!over) await stage.start(); // else another profile, or the entry screen, has taken its place
+  };
 }
 
-// The DQ banner is dismissed per run: a later run that fails again shows it again.
-const DQ_DISMISSED_KEY = "cc.dqDismissedRun";
-const dqDismissed = (): string | null => { try { return sessionStorage.getItem(DQ_DISMISSED_KEY); } catch { return null; } };
-const dismissDq = (runId: string): void => { try { sessionStorage.setItem(DQ_DISMISSED_KEY, runId); } catch { /* not kept */ } };
+// A callout that was hidden stays hidden for this visit while it says the same; anything new in it shows it again.
+const HIDDEN_CALLOUT_KEY = "cc.calloutHidden";
+const hiddenCallout = (): string | null => { try { return sessionStorage.getItem(HIDDEN_CALLOUT_KEY); } catch { return null; } };
+const hideCallout = (key: string): void => { try { sessionStorage.setItem(HIDDEN_CALLOUT_KEY, key); } catch { /* not kept */ } };
 
 // --- public demo notice -------------------------------------------------------------------------------
 const DEMO_DISMISSED_KEY = "cc.demoNoticeDismissed";
@@ -489,23 +661,24 @@ function mountDemoNotice(): void {
 }
 
 // --- boot -------------------------------------------------------------------------------------------
+let boots = 0;
 async function boot(): Promise<void> {
-  ++renderToken;
-  try {
-    await api.health();
-  } catch (e) {
-    pendingGreeting = null;
-    welcome(users.all(), e);
-    return;
-  }
-  const known = await verifyUsers();
-  const active = known.find((u) => u.user_id === users.activeId());
+  const turn = ++boots;
+  // The page was loaded: the workspace that was open last stands at once, with the frame of its page, while the server is asked whether
+  // it is there and still knows the profile. (A profile that is switched to is welcomed first, so nothing of it is shown before.)
+  const last = app.firstChild ? undefined : users.all().find((u) => u.user_id === users.activeId());
+  const early = last ? workspace(last) : null;
+  const [down, known] = await Promise.all([api.health().then(() => null, (e: unknown) => ({ e })), verifyUsers()]);
+  if (turn !== boots) return; // another profile was picked meanwhile
   const greet = pendingGreeting;
   pendingGreeting = null;
+  if (down) { welcome(users.all(), down.e); return; }
+  const active = known.find((u) => u.user_id === users.activeId());
   if (!active) { welcome(known); return; }
-  // Not awaited and not delayed: the shell loads behind the message, which fades after ~0.9 s (or on click / Escape).
+  // Not awaited and not delayed: the workspace loads behind the message, which fades after ~0.9 s (or on click / Escape).
   if (greet === active.user_id) showTransition("welcome", active.display_name);
-  try { await shell(active); } catch (e) { toastError(e); }
+  const start = early && last!.user_id === active.user_id ? early : workspace(active);
+  try { await start(active); } catch (e) { toastError(e); }
 }
 
 mountDemoNotice();

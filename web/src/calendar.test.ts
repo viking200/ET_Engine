@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import { describe, expect, it } from "vitest";
 import { addDays, addMonths, dayName, keyMove, monthTitle, monthWeeks, panelSpot, parseIso, weekdayNames } from "./calendar";
-import { contrast, css, hex, media, rule } from "./cssTestUtil";
+import { contrast, css, hex, media, rule, THEME_RULES } from "./cssTestUtil";
 import pickerSrc from "./datePicker.ts?raw";
 import pageSrc from "./pages/transactions.ts?raw";
 import { stepOption } from "./selectKeys";
@@ -82,6 +82,12 @@ describe("wiring and styling", () => {
     expect(pageSrc.match(/dateBox\(\w+, /g)).toHaveLength(5);
   });
 
+  it("on a phone its button and its arrows are large enough to hit, and the panel is wider for it: the name of the longest month stays on one line", () => {
+    const touch = css.slice(css.lastIndexOf("@media (max-width: 720px), (pointer: coarse) {"));
+    expect(touch).toContain(".txn-page .date-btn { right: 0; top: 0; width: 44px; height: 100%; margin: 0; }");
+    expect(touch).toContain(".txn-page .cal { width: min(21rem, calc(100vw - 1rem)); } .txn-page .cal-step { min-width: 40px; min-height: 44px; }");
+  });
+
   it("a pick sets the ISO value and fires the events the page listens to; the same day again fires nothing", () => {
     expect(pickerSrc).toMatch(/if \(input\.value === date\) return;\n\s+input\.value = date;\n\s+for \(const type of \["input", "change"\]\) input\.dispatchEvent/);
   });
@@ -97,7 +103,7 @@ describe("wiring and styling", () => {
     expect(media("(prefers-reduced-motion: reduce)")).toContain(".layered select::picker(select) { transition: none !important; }");
   });
 
-  it.each([["light", rule(":root")], ["dark", rule(':root[data-theme="dark"]')]])("%s: chosen, today, muted and Delete all reach 4.5:1", (_, block) => {
+  it.each(THEME_RULES)("%s: chosen, today, muted and Delete all reach 4.5:1", (_, block) => {
     const pairs = [["accent-text", "accent"], ["spend-text", "spend-bg"], ["spend-text", "panel"], ["muted", "panel"], ["danger-cta-text", "danger-cta"], ["clear-text", "clear-bg"], ["due-text", "due-bg"]] as const;
     for (const [words, on] of pairs) expect(contrast(hex(block, words), hex(block, on)), `${words} on ${on}`).toBeGreaterThanOrEqual(4.5);
   });

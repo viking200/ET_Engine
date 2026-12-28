@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 import { describe, expect, it } from "vitest";
-import { contrast, css, hex, keyframes, mix, rule } from "./cssTestUtil";
+import { contrast, css, hex, mix, onStrongPage, rule, STRONG_LIGHT, THEME_RULES } from "./cssTestUtil";
 import pageSrc from "./pages/rewards.ts?raw";
 import {
   capMeter, capReadout, capStatusLabel, cardName, entryMarks, entryName, entryTone, filterCaps, fullestCap, ledgerMeta, ledgerTotals,
@@ -120,7 +120,7 @@ describe("rewards at a glance", () => {
     expect(pageSrc).not.toMatch(/all periods|\.span\b/);
   });
   it("covers the whole ledger, whatever the filters under it are set to", () => {
-    expect(pageSrc).toContain("whole = !filter.card_id && !filter.entry_type;");
+    expect(pageSrc).toContain("whole = !filter.card_id && !filter.entry_type, known = first;");
     expect(pageSrc).toContain("if (whole) strip.replaceChildren(");
   });
 });
@@ -169,10 +169,13 @@ describe("entries that earned nothing are folded away", () => {
 
 describe("Rewards page source and styling", () => {
   it("lists the newest first, 25 at a time, and reads past the first 1,000 entries", () => {
-    expect(pageSrc).toContain("api.rewardLedger(uid, { ...filter, offset }))).reverse(), // the server lists the oldest first");
-    expect(pageSrc).toContain("readAll((offset) => api.capUsage(uid, offset))"); // a rolling cap has a window per day
-    expect(pageSrc).toMatch(/const PAGE = 25;/);
-    expect(pageSrc).toContain("offset += READ_LIMIT");
+    expect(pageSrc).toContain("(await (known ?? readAll((offset) => api.rewardLedger(uid, { ...filter, offset })))).reverse(), // the server lists the oldest first");
+    expect(pageSrc).toMatch(/const PAGE = 25;/); // the ledger and the caps are read to their end: pageReads.test.ts
+  });
+  it("asks for the ledger along with the caps, and shows the entries of a choice before, faded, until the new ones have come", () => {
+    expect(pageSrc.indexOf('const entries = ctx.read("ledger");')).toBeLessThan(pageSrc.indexOf("await Promise.all("));
+    expect(pageSrc).toContain('const host = h("div"), place = placeIn<HTMLElement>(h, host, 4);');
+    expect(pageSrc).toContain("show: (n) => { if (turn === latest) place.show(n); }"); // the last choice counts, whichever answer comes first
   });
   it("every set filter has a chip that takes it back, and two or more a way to clear all", () => {
     expect(pageSrc).toContain('"aria-label": `Remove filter ${words}`');
@@ -191,36 +194,34 @@ describe("Rewards page source and styling", () => {
     expect(bar.length).toBeGreaterThan(5);
     expect(bar.join()).not.toMatch(/gradient|overflow|mask|clip-path|filter/);
   });
-  it.each([["light", rule(":root")], ["dark", rule(':root[data-theme="dark"]')]])("%s: fills reach 3:1 on every zone, words 4.5:1 on what they stand on", (theme, block) => {
-    const panel = hex(block, "panel"), own = rule(':root:not([data-theme="dark"]) .rewards-page');
+  it.each(THEME_RULES)("%s: fills reach 3:1 on every zone, words 4.5:1 on what they stand on", (theme, block) => {
+    const panel = hex(block, "panel");
     for (const fill of ["clear", "due", "late"]) for (const zone of ["clear", "due", "late"])
       expect(contrast(hex(block, fill), mix(hex(block, zone), 14, panel)), `${fill} on the ${zone} zone`).toBeGreaterThanOrEqual(3);
-    const light = theme === "light", scoped = (name: string) => (light && own.includes(`--${name}:`) ? hex(own, name) : hex(block, name));
-    for (const on of [panel, hex(block, "off-bg")]) expect(contrast(scoped("muted"), on), "small print").toBeGreaterThanOrEqual(light ? 6.5 : 4.5);
+    const scoped = onStrongPage(theme, block);
+    for (const on of [panel, hex(block, "off-bg")]) expect(contrast(scoped("muted"), on), "small print").toBeGreaterThanOrEqual(theme === "light" ? 6.5 : 4.5);
     for (const [words, on] of [["due-text", "panel"], ["due-text", "due-bg"], ["late-text", "late-bg"], ["clear-text", "clear-bg"], ["reward-text", "reward-bg"], ["danger-cta-text", "danger-cta"], ["spend-text", "spend-bg"],
       ["reward-text", "panel"], ["late-text", "panel"], ["accent", "panel"]] as const)
       expect(contrast(scoped(words), scoped(on)), `${words} on ${on}`).toBeGreaterThanOrEqual(4.5);
   });
-  it("light mode, here only: surfaces, hairlines and the marks at 75% and 90% stand out; dark mode has no values of its own", () => {
-    const own = rule(':root:not([data-theme="dark"]) .rewards-page'), light = rule(":root"), panel = hex(light, "panel");
-    expect(contrast(hex(own, "canvas"), panel)).toBeGreaterThan(contrast(hex(light, "bg"), panel));
-    expect(contrast(hex(own, "border"), panel)).toBeGreaterThanOrEqual(1.6);
+  it("light mode: surfaces and hairlines stand out as on the pages that share the look, the marks at 75% and 90% here only; the other themes have no values of their own", () => {
+    const own = rule(':root[data-theme="light"] .rewards-page'), light = rule(":root"), panel = hex(light, "panel");
+    expect(contrast(hex(STRONG_LIGHT, "canvas"), panel)).toBeGreaterThan(contrast(hex(light, "bg"), panel));
+    expect(contrast(hex(STRONG_LIGHT, "border"), panel)).toBeGreaterThanOrEqual(1.6);
     expect(contrast(hex(light, "border"), panel)).toBeLessThan(1.3); // what it was
     for (const tone of ["clear", "due", "late"]) {
       expect(contrast(hex(own, "tick"), hex(light, tone)), `mark on the ${tone} fill`).toBeGreaterThanOrEqual(3);
       expect(contrast(hex(own, "tick"), mix(hex(light, tone), 14, panel)), `mark on the ${tone} zone`).toBeGreaterThanOrEqual(7);
     }
-    expect(css).not.toMatch(/:root\[data-theme="dark"\] \.rewards-page/);
+    expect(css).not.toMatch(/:root\[data-theme="(?!light)\w+"\] [^{}]*\.rewards-page/);
   });
   it("static rows do not react to the pointer, keep no focus ring and stay out of a selection but for the words", () => {
     expect(css).not.toMatch(/\.rewards-page[^{},]*(led-row|\.cap):hover/);
     expect(css).toContain(".rewards-page .led-row:focus { outline: none; }");
     expect(css).toMatch(/\.rewards-page \.led-row \.rw-dot, \.rewards-page \.tone-badge, \.rewards-page summary \{ user-select: none; \}/);
   });
-  it("draws the bar in the row's tone with the shared motion, and keeps every rule to itself", () => {
+  it("draws the bar in the row's tone, and keeps every rule to itself", () => {
     expect(rule(".rewards-page .cap-fill")).toContain("background: var(--tone)");
-    expect(css).toContain(".rewards-page :is(.latest, .rw-tile) .cap-fill { animation: bar-fill var(--motion-slow) backwards; }"); // not the hidden older ones
-    expect(keyframes("bar-fill")).toContain("scaleX(0)");
     for (const m of css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/[^{};]*\.(?:caps?|cap-[a-z]+|led-[a-z]+|rw-[a-z]+|zero)\b[^{};]*(?=\{)/g))
       for (const part of m[0].split(/,(?![^(]*\))/)) expect(part.trim()).toMatch(/^\.rewards-page\b/);
   });

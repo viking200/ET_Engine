@@ -1,11 +1,19 @@
 import { api } from "../api";
-import { createPager, quarantineDetail, quarantineList, reasonTitle } from "../quarantineView";
-import type { Ctx } from "../state";
-import { busy, h, openModal } from "../ui";
+import { createPager, DETAIL_TITLE, quarantineDetail, quarantineList, reasonTone } from "../quarantineView";
+import { pageFrame, skeleton } from "../skeleton";
+import type { Ctx, FrameCtx } from "../state";
+import { busy, h, openSlip } from "../ui";
 
-/** Rows imports left out, read only. Opened from System Health and from a refused upload. */
+const head = (): HTMLElement => h("div", null,
+  h("a", { class: "back-link", href: "#/health" }, "System Health"),
+  h("h1", null, "Quarantine"),
+  h("p", { class: "muted" }, "Rows left out when a file was imported; they are not in your figures. To add one, correct it in your file and import the file again."));
+/** What stands there until the rows have come. */
+export const quarantineFrame = ({ shape }: FrameCtx): HTMLElement => pageFrame<HTMLElement>(h, "quarantine-page", head(), h("section", { class: "panel" }, skeleton<HTMLElement>(h, shape.count("quarantine", 4, 8))));
+
+/** Rows imports left out, read only. A part of System Health, which leads here, as does a refused upload. */
 export async function renderQuarantine(ctx: Ctx): Promise<HTMLElement> {
-  const pager = createPager(async (offset, limit) => (await api.quarantine(ctx.user.user_id, { offset, limit })).data);
+  const pager = createPager(async (offset, limit) => (await (offset ? api.quarantine(ctx.user.user_id, { offset, limit }) : ctx.read("quarantine"))).data);
   await pager.start();
   const host = h("section", { class: "panel" });
   const render = () => host.replaceChildren(quarantineList<HTMLElement>(h, {
@@ -17,11 +25,11 @@ export async function renderQuarantine(ctx: Ctx): Promise<HTMLElement> {
       host.querySelectorAll<HTMLElement>("li button")[before]?.focus({ preventScroll: true });  // go on from the first new row
     }),
     onLess: () => { pager.showLess(); render(); host.querySelector<HTMLElement>(".q-foot button")?.focus(); },
-    onInspect: (row) => openModal(reasonTitle(row.reason_code), () => quarantineDetail<HTMLElement>(h, row)),
+    onInspect: (row) => {
+      const tone = reasonTone(row.reason_code);
+      openSlip({ class: `slip quarantine-page layered${tone ? ` tone-${tone}` : ""}`, "aria-labelledby": DETAIL_TITLE }, (close) => quarantineDetail<HTMLElement>(h, row, close), () => undefined);
+    },
   }));
   render();
-  return h("div", { class: "stack" },
-    h("div", null, h("h1", null, "Quarantine"),
-      h("p", { class: "muted" }, "Rows left out when a file was imported; they are not in your figures. To add one, correct it in your file and import the file again.")),
-    host);
+  return h("div", { class: "stack quarantine-page layered" }, head(), host);
 }

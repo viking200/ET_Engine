@@ -2,6 +2,7 @@ import { runToast, type ToastKind, type ToastNote, withNote } from "./actionToas
 import { describeError } from "./api";
 import { BANNER_LEAVE_MS, createBannerSlot } from "./banner";
 import { type ComboOption, comboMatches } from "./combo";
+import { menuStep } from "./profileMenu";
 import { createSlide } from "./slide";
 import { TRANSITION_HINT, createTransitions, isSkipKey, type TransitionKind, type TransitionView } from "./transition";
 import type { RunPayload } from "./types";
@@ -152,14 +153,44 @@ export const transitions = createTransitions(transitionView, {
 export const showTransition = (kind: TransitionKind, name: string): void => transitions.show(kind, name);
 
 // --- async button wrapper -----------------------------------------------------------------------
+/** The button at work that had the focus: the browser takes the focus off a button that is switched off. */
+let pressed: HTMLButtonElement | null = null;
+const focusLost = (): boolean => !document.activeElement || document.activeElement === document.body;
+/** The control someone is on, also while it is switched off for what it does. */
+export const lastFocused = (): Element | null => (focusLost() ? pressed : document.activeElement);
+
 /** Runs `fn` with the button disabled (prevents double submits); errors become toasts. */
 export async function busy(btn: HTMLButtonElement | null, fn: () => Promise<void>): Promise<void> {
-  if (btn) { if (btn.disabled) return; btn.disabled = true; btn.classList.add("loading"); }
+  if (btn) {
+    if (btn.disabled) return;
+    if (document.activeElement === btn) pressed = btn;
+    btn.disabled = true;
+    btn.classList.add("loading");
+  }
   try { await fn(); } catch (e) { toastError(e); }
-  finally { if (btn) { btn.disabled = false; btn.classList.remove("loading"); } }
+  finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.classList.remove("loading");
+      if (pressed === btn) { pressed = null; if (btn.isConnected && focusLost()) btn.focus({ preventScroll: true }); }
+    }
+  }
 }
 
-// --- confirm dialog -----------------------------------------------------------------------------
+// --- dialogs --------------------------------------------------------------------------------------
+/** Closes a dialog on a click beside it. A press that began in it (a text being selected) and ends beside it is none, nor is one on its
+ *  own edge. */
+export function closeBeside(dlg: HTMLDialogElement, close: () => void): void {
+  const beside = (e: MouseEvent): boolean => {
+    const r = dlg.getBoundingClientRect();
+    return e.target === dlg && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom);
+  };
+  let began = false;
+  dlg.addEventListener("pointerdown", (e) => { began = beside(e); });
+  dlg.addEventListener("click", (e) => { if (began && beside(e)) close(); });
+}
+
+/** A question. Cancel, Escape and a click beside it all mean no. */
 export function confirmDialog(title: string, body: string, okLabel = "Confirm", danger = false): Promise<boolean> {
   return new Promise((resolve) => {
     const dlg = h("dialog", { class: "dlg" });
@@ -169,15 +200,20 @@ export function confirmDialog(title: string, body: string, okLabel = "Confirm", 
         h("button", { class: "btn", onclick: () => done(false) }, "Cancel"),
         h("button", { class: `btn ${danger ? "danger" : "primary"}`, onclick: () => done(true) }, okLabel)));
     dlg.addEventListener("cancel", () => done(false));
+    closeBeside(dlg, () => done(false));
     document.body.append(dlg);
     dlg.showModal();
   });
 }
 
-/** Modal that hosts a form element; resolves when closed via the returned close(). */
+/** Modal that hosts a form element; resolves when closed via the returned close(). A click beside it closes it as long as nothing was
+ *  typed that would be lost. */
 export function openModal(title: string, build: (close: () => void) => HTMLElement): void {
   const dlg = h("dialog", { class: "dlg wide" });
   const close = () => { dlg.close(); dlg.remove(); };
+  let typed = false;
+  dlg.addEventListener("input", () => { typed = true; });
+  closeBeside(dlg, () => { if (!typed) close(); });
   dlg.append(h("div", { class: "row between" }, h("h3", null, title), h("button", { class: "btn ghost", "aria-label": "Close", onclick: close }, "×")), build(close));
   dlg.addEventListener("cancel", close);  // Esc: closing it first gives the focus back to what opened it
   document.body.append(dlg);
@@ -200,7 +236,7 @@ export function openSlip(attrs: Attrs, build: (close: () => void) => HTMLElement
   dlg.append(build(close));
   dlg.addEventListener("close", () => { dlg.remove(); closed(); }, { once: true });
   dlg.addEventListener("cancel", (e) => { e.preventDefault(); close(); });
-  if (beside) dlg.addEventListener("click", (e) => { if (e.target === dlg) close(); });  // the backdrop is the dialog itself
+  if (beside) closeBeside(dlg, close);
   document.body.append(dlg);
   dlg.showModal();
   requestAnimationFrame(() => requestAnimationFrame(() => { if (!closing) dlg.classList.add("open"); }));
@@ -249,23 +285,27 @@ export function slideRoom(attrs: Attrs | null = null): { el: HTMLElement; replac
 export interface MenuAction { label: string; run: () => void | Promise<void>; danger?: boolean }
 
 let openKebab: { list: HTMLElement; btn: HTMLElement } | null = null;
-function closeKebab(): void {
+/** `back`: the focus goes back to its button. */
+function closeKebab(back = false): void {
   if (!openKebab) return;
-  openKebab.list.hidden = true;
-  openKebab.btn.setAttribute("aria-expanded", "false");
-  openKebab = null;
+  const { list, btn } = openKebab;
+  openKebab = null; // first: an item that goes loses the focus, which is heard below
+  list.hidden = true;
+  btn.setAttribute("aria-expanded", "false");
+  if (back) btn.focus({ preventScroll: true });
 }
 let kebabWired = false;
 function wireKebab(): void {
   if (kebabWired) return;
   kebabWired = true;
   document.addEventListener("click", (e) => { if (openKebab && !openKebab.list.contains(e.target as Node) && e.target !== openKebab.btn) closeKebab(); });
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeKebab(); });
-  window.addEventListener("resize", closeKebab);
-  window.addEventListener("scroll", closeKebab, true);
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && openKebab) { e.preventDefault(); closeKebab(true); } });
+  window.addEventListener("resize", () => closeKebab());
+  window.addEventListener("scroll", () => closeKebab(), true);
 }
 
-/** Compact ⋮ menu. Opens on click (no hover behaviour, no tooltips); the list is fixed-positioned so it is never clipped. */
+/** Compact ⋮ menu. Opens on click (no hover behaviour, no tooltips); the list is fixed-positioned so it is never clipped. With the
+ *  keyboard it opens on its first item, the arrow keys, Home and End go through it, and tabbing on closes it. */
 export function kebab(label: string, actions: MenuAction[]): HTMLElement {
   wireKebab();
   const list = h("div", { class: "kebab-list", role: "menu", hidden: true },
@@ -275,8 +315,8 @@ export function kebab(label: string, actions: MenuAction[]): HTMLElement {
       onclick: () => { closeKebab(); btn.focus(); void Promise.resolve(a.run()).catch(toastError); },
     }, a.label)));
   const btn = h("button", { type: "button", class: "btn ghost kebab-btn", "aria-label": label, "aria-haspopup": "menu", "aria-expanded": "false" }, "⋮");
-  btn.addEventListener("click", () => {
-    if (openKebab?.btn === btn) { closeKebab(); return; }
+  const items = [...list.children] as HTMLElement[];
+  const open = (): void => {
     closeKebab();
     list.hidden = false;
     const r = btn.getBoundingClientRect();
@@ -286,13 +326,33 @@ export function kebab(label: string, actions: MenuAction[]): HTMLElement {
     list.style.left = `${left}px`; list.style.top = `${top}px`;
     btn.setAttribute("aria-expanded", "true");
     openKebab = { list, btn };
+  };
+  btn.addEventListener("click", (e) => {
+    if (openKebab?.btn === btn) { closeKebab(); return; }
+    open();
+    if (e.detail === 0) items[0]?.focus({ preventScroll: true }); // pressed with a key
   });
-  return h("div", { class: "kebab" }, btn, list);
+  const el = h("div", { class: "kebab" }, btn, list);
+  el.addEventListener("keydown", (e) => {
+    const to = e.ctrlKey || e.metaKey || e.altKey ? null : menuStep(e.key, items.indexOf(document.activeElement as HTMLElement), items.length);
+    if (to === null || (openKebab?.btn !== btn && !/^Arrow(Up|Down)$/.test(e.key))) return;
+    e.preventDefault(); // the page stays where it is
+    if (openKebab?.btn !== btn) open();
+    items[to]!.focus({ preventScroll: true });
+  });
+  el.addEventListener("focusout", (e) => { if (openKebab?.btn === btn && e.relatedTarget && !el.contains(e.relatedTarget as Node)) closeKebab(); }); // tabbed on
+  return el;
 }
 
 // --- searchable combobox ----------------------------------------------------------------------------
 export type { ComboOption };
 let comboSeq = 0;
+let quietly = false;
+/** Gives `el` the focus back after the page was drawn anew: the page does not move for it, and a box with suggestions does not list them. */
+export function focusQuietly(el: HTMLElement): void {
+  quietly = true;
+  try { el.focus({ preventScroll: true }); } finally { quietly = false; }
+}
 
 /** Free-text input with a suggestion list (ARIA combobox). Focus, click and ArrowDown list every option; typing
  *  narrows it; picks on click or Enter. The typed text is kept as the value when nothing is picked. No hover
@@ -323,7 +383,7 @@ export function combobox(name: string, options: ComboOption[], o: { placeholder?
     active = -1;
   };
   input.addEventListener("input", () => { open(true); o.onChange?.(input.value, exact(input.value)); });
-  input.addEventListener("focus", () => open());
+  input.addEventListener("focus", () => { if (!quietly) open(); });
   input.addEventListener("click", () => { if (list.hidden) open(); });  // already focused: after a pick or Escape
   input.addEventListener("blur", close);
   list.addEventListener("mousedown", (e) => e.preventDefault());        // scrolling the list must not blur the box

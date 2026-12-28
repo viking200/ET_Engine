@@ -171,7 +171,7 @@ describe("slip dialog: transition, dismissal and no scrolling", () => {
     const fn = pageSrc.slice(pageSrc.indexOf("function slipDialog"), pageSrc.indexOf("function txnItem"));
     expect(fn).toMatch(/if \(closing\) return;\s*closing = true;/);
     expect(fn).toMatch(/"cancel", \(e\) => \{ e\.preventDefault\(\); close\(\); \}/);
-    expect(fn).toMatch(/e\.target === dlg\) close\(\)/);
+    expect(fn).toContain("closeBeside(dlg, close);"); // uiPopups.test.ts
     expect(fn).toContain("slipView<HTMLElement>(h, slip, close)");
     expect(fn).toContain("opener?.focus()");
     expect(fn.indexOf('classList.remove("open")')).toBeLessThan(fn.indexOf("dlg.close()"));  // plays out before it is removed

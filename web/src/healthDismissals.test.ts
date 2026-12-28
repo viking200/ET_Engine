@@ -4,7 +4,7 @@ import { all, h, press, tags, text } from "./fakeEl";
 import { dismissalControls, findingRow } from "./healthView";
 import { RUN_STATUS_LABEL } from "./healthText";
 import {
-  activeWarningCount, canDismiss, configFingerprint, type DqWarning, dqFingerprint, dqWarnings, LATEST_UPDATE_LABEL, latestUpdate,
+  canDismiss, configFingerprint, type DqWarning, dqFingerprint, dqWarnings, LATEST_UPDATE_LABEL, latestUpdate,
   runBadge, setupChecks, setupHeading,
 } from "./healthWarnings";
 import { applyMccFix, receiptsFor } from "./mccFix";
@@ -189,18 +189,6 @@ describe("the count follows what is dismissed", () => {
     d.dismissAll("u", checks);
     expect(setupHeading(shown())).toBe("Setup checks (0)");
     expect(d.log("u")).toHaveLength(2);
-  });
-
-  it("the footer counts the same warnings, asking for purchases only for the MCC check", async () => {
-    const some = [check("DUPLICATE_TXN", "duplicate_txn_id=1"), check("REFUND_EXCEEDS_PURCHASE", "over_refunded_purchases=1")];
-    const fetchMismatches = vi.fn(async () => [] as MccMismatch[]);
-    await expect(activeWarningCount("u-footer", some, fetchMismatches)).resolves.toBe(2);
-    latestUpdate.dismiss("u-footer", dqWarnings(some, [])[0]!);
-    await expect(activeWarningCount("u-footer", some, fetchMismatches)).resolves.toBe(1);
-    await expect(activeWarningCount("u-footer", [], fetchMismatches)).resolves.toBe(0);
-    expect(fetchMismatches).not.toHaveBeenCalled();
-    await activeWarningCount("u-footer", [check("UNMAPPED_MERCHANT_RATE", "txn_mcc_contradicts_rule=1")], fetchMismatches);
-    expect(fetchMismatches).toHaveBeenCalledTimes(1);
   });
 });
 

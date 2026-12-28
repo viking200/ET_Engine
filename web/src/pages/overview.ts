@@ -9,7 +9,8 @@ import { firstState } from "../notify";
 import { MORE_ALERTS } from "../overviewAlertText";
 import { checkOverviewAlerts, type OverviewNotifyState, peekOverviewAlerts, setOverviewNotify, type Snapshot } from "../overviewAlerts";
 import { dueSwitch, extraSwitches, notSavedNote, overviewNote } from "../overviewNotifyView";
-import type { Ctx } from "../state";
+import { bone, pageFrame, skeleton } from "../skeleton";
+import type { Ctx, FrameCtx } from "../state";
 import type { Card, CycleSummary, EmiRow } from "../types";
 import { badge, busy, confirmDialog, disclosure, empty, h, slideRoom, table, toast, toastError, toastRun, todayIso } from "../ui";
 
@@ -18,8 +19,7 @@ const STATEMENTS_SHOWN = 3;
 
 /** In layers: where each card stands, the alerts, the statements behind it, then the EMI instalments. */
 export async function renderOverview(ctx: Ctx): Promise<HTMLElement> {
-  const uid = ctx.user.user_id;
-  const [cards, summary, emi] = await Promise.all([api.listCards(uid), api.cycleSummary(uid), api.emiSchedules(uid)]);
+  const [cards, summary, emi] = await Promise.all([ctx.read("cards"), ctx.read("cycles"), ctx.read("emi")]);
   const root = h("div", { class: "stack overview layered" });
 
   if (!cards.length) {
@@ -27,7 +27,7 @@ export async function renderOverview(ctx: Ctx): Promise<HTMLElement> {
       h("button", { class: "btn primary", onclick: () => ctx.go("setup") }, "Add your first card"))));
     return root;
   }
-  const notify = await notifySection(uid, { cards, rows: summary.data, today: todayIso(), run: summary.run, dq_failed: summary.dq_failed });
+  const notify = await notifySection(ctx, { cards, rows: summary.data, today: todayIso(), run: summary.run, dq_failed: summary.dq_failed });
   if (!summary.data.length) {
     root.append(h("section", { class: "panel" }, empty("No statements yet. Add a transaction or import a CSV.",
       h("button", { class: "btn primary", onclick: () => ctx.go("transactions") }, "Add transactions"))), notify);
@@ -48,6 +48,19 @@ export async function renderOverview(ctx: Ctx): Promise<HTMLElement> {
   return root;
 }
 
+/** The page until its figures have come: a strip and a panel of statements for each card that had them, in bars. */
+export function overviewFrame({ shape }: FrameCtx): HTMLElement {
+  if (!shape.count("cards", 1)) return pageFrame<HTMLElement>(h, "overview", h("section", { class: "panel" }));
+  const blocks = shape.blocks("overview").length, n = blocks > 3 ? Math.floor((blocks - 2) / 2) : 1; // the alerts and the EMIs are one panel each
+  const b = (text: string): HTMLElement => bone<HTMLElement>(h, text), each = (panel: () => HTMLElement): HTMLElement[] => Array.from({ length: n }, panel);
+  return pageFrame<HTMLElement>(h, "overview",
+    ...each(() => h("section", { class: "panel hero" }, h("div", { class: "card-head" }, h("h2", null, b("The name of it"))),
+      h("div", { class: "kpi-grid" }, kpi("Amount due", b("₹00,000.00"), b("Due date 00 Mon 0000")), kpi("Available credit", b("₹00,000.00"), b("of ₹0,00,000.00 limit"), "clear"), kpi("Cashback (net)", b("₹000.00"), null, "reward")))),
+    h("section", { class: "panel compact alert-bar" }, h("div", { class: "alert-switches" }, h("div", { class: "check notify-row" }, b("Notify me  Payment due dates.")), h("div", { class: "check notify-row" }, b("More alerts")))),
+    ...each(() => h("section", { class: "panel statements" }, h("div", { class: "card-head" }, h("h2", null, "Statements")), skeleton<HTMLElement>(h, 1))),
+    h("section", { class: "panel compact" }, b("EMI instalments (0 billed, 0 upcoming)")));
+}
+
 // --- alerts ----------------------------------------------------------------------------------------------------------
 /** Puts the switches up, or brings the ones already there up to date: the one being used keeps the focus and its motion. */
 function showSwitches(host: HTMLElement, rows: HTMLElement[]): void {
@@ -60,8 +73,8 @@ function showSwitches(host: HTMLElement, rows: HTMLElement[]): void {
 }
 
 /** "Notify me" (overviewAlerts.ts). Permission is asked for only when a switch is clicked. */
-async function notifySection(uid: string, snapshot: Snapshot): Promise<HTMLElement> {
-  const main = h("div", null), extras = h("div", null);
+async function notifySection(ctx: Ctx, snapshot: Snapshot): Promise<HTMLElement> {
+  const uid = ctx.user.user_id, main = h("div", null), extras = h("div", null);
   const more = disclosure(MORE_ALERTS, extras) as HTMLDetailsElement;
   const problem = slideRoom(), status = slideRoom({ role: "status" });
   const section = h("section", { class: "panel compact alert-bar", "aria-label": "Payment notifications" },
@@ -76,13 +89,15 @@ async function notifySection(uid: string, snapshot: Snapshot): Promise<HTMLEleme
     const note = overviewNote<HTMLElement>(h, state);
     status.replaceChildren(...(note ? [note] : []));
   };
-  const sync = async (): Promise<void> => draw(await checkOverviewAlerts(uid, snapshot));
+  // nothing is sent about figures before the server has confirmed them: a page that is opened again starts with those it had
+  const check = (): Promise<OverviewNotifyState> => ctx.confirmed().then(() => checkOverviewAlerts(uid, snapshot));
+  const sync = async (): Promise<void> => draw(await check());
   const toggle: Parameters<typeof dueSwitch>[2] = (kind, wanted) => {
     showing = ""; // the box was clicked: draw it from what was kept, even when that is what was there before
     problem.replaceChildren();
     void setOverviewNotify(uid, kind, wanted, sync).then((kept) => { if (!kept) problem.replaceChildren(notSavedNote<HTMLElement>(h)); });
   };
-  const outcome = checkOverviewAlerts(uid, snapshot);
+  const outcome = check();
   draw(await firstState(outcome, () => peekOverviewAlerts(uid, snapshot).state)); // the page waits for no other tab
   more.open = extras.querySelector("input:checked") !== null; // an extra that is on is not hidden
   void outcome.then(draw);
@@ -123,7 +138,7 @@ function heroPanel(card: Card | undefined, name: string, g: CardCycles): HTMLEle
     quiet.length ? h("div", { class: "kpi-quiet" }, quiet) : null);
 }
 
-function kpi(label: string, value: string, sub?: string | null, tone: Tone = "", note?: string | null): HTMLElement {
+function kpi(label: string, value: string | HTMLElement, sub?: string | HTMLElement | null, tone: Tone = "", note?: string | null): HTMLElement {
   return h("div", { class: `kpi${tone ? ` tone-${tone}` : ""}` }, h("div", { class: "kpi-label" }, label), h("div", { class: "kpi-value" }, value),
     sub ? h("div", { class: "kpi-sub" }, sub) : null, note ? h("div", { class: "credit-note" }, note) : null);
 }

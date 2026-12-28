@@ -223,8 +223,9 @@ describe("theme reveal", () => {
 
   function setup(o: { api?: boolean; reduced?: boolean } = {}) {
     const log: string[] = [], classes = new Set<string>(), vars = new Map<string, string>();
-    const finishers: (() => void)[] = [];
+    const finishers: (() => void)[] = [], waiting = new Set<() => void>();
     const doc: RevealDoc = {
+      handOn: (skip) => { waiting.add(skip); return () => { waiting.delete(skip); }; },
       documentElement: {
         classList: { add: (c) => { classes.add(c); }, remove: (c) => { classes.delete(c); } },
         style: { setProperty: (n, v) => { vars.set(n, v); } },
@@ -233,12 +234,13 @@ describe("theme reveal", () => {
       ...(o.api === false ? {} : {
         startViewTransition: (update: () => void) => {
           log.push("transition"); update();
-          return { ready: Promise.resolve(), finished: new Promise<void>((res) => { finishers.push(res); }) };
+          const n = finishers.length;
+          return { ready: Promise.resolve(), finished: new Promise<void>((res) => { finishers.push(res); }), skipTransition: () => { log.push("skip"); finishers[n]!(); } };
         },
       }),
     };
     const revealer = createThemeRevealer(() => doc, (apply) => { log.push("fade"); apply(); }, () => o.reduced === true);
-    return { revealer, log, classes, vars, finish: async (i: number) => { finishers[i]!(); await Promise.resolve(); await Promise.resolve(); } };
+    return { revealer, log, classes, vars, waiting, finish: async (i: number) => { finishers[i]!(); await Promise.resolve(); await Promise.resolve(); } };
   }
 
   it("is anchored at the toggle and reaches the farthest corner", () => {
@@ -264,6 +266,19 @@ describe("theme reveal", () => {
     expect(t.classes.has(THEME_REVEAL_CLASS)).toBe(true);
     await t.finish(1);
     expect(t.classes.has(THEME_REVEAL_CLASS)).toBe(false);
+  });
+
+  it("clicks are handed on while it moves, which ends it, and no longer once it is over", async () => {
+    const t = setup();
+    t.revealer.run(() => undefined, button);
+    expect(t.waiting.size).toBe(1);
+    [...t.waiting][0]!();
+    expect(t.log).toEqual(["transition", "skip"]);
+    await Promise.resolve(); await Promise.resolve();
+    expect([t.waiting.size, t.classes.size]).toEqual([0, 0]);
+    const fallback = setup({ api: false });
+    fallback.revealer.run(() => undefined, button);
+    expect(fallback.waiting.size).toBe(0); // a cross-fade takes no clicks away
   });
 
   it.each([["no View Transitions", { api: false }], ["reduced motion", { reduced: true }]])("%s -> the fallback applies it", (_, o) => {

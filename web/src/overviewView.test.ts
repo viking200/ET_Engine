@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 import { describe, expect, it } from "vitest";
-import { contrast, css, hex, media, rule } from "./cssTestUtil";
+import { contrast, css, hex, media, rule, ruleIn, THEME_RULES } from "./cssTestUtil";
 import { amountDueTone, cycleFacts, cycleTone, groupCycles, pastDue, rowFacts, splitStatements } from "./cycleView";
 import { type El, h } from "./fakeEl";
 import type { OverviewNotifyState } from "./overviewAlerts";
@@ -163,9 +163,9 @@ describe("room that opens and closes smoothly", () => {
 });
 
 describe("Overview styling (style.css)", () => {
-  const LIGHT = rule(":root"), DARK = rule(':root[data-theme="dark"]');
+  const LIGHT = rule(":root");
 
-  it.each([["light", LIGHT], ["dark", DARK]])("%s: every tone's words reach 4.5:1 on its tint and on a panel, its rail 3:1 on the tint", (_, block) => {
+  it.each(THEME_RULES)("%s: every tone's words reach 4.5:1 on its tint and on a panel, its rail 3:1 on the tint", (_, block) => {
     for (const tone of ["late", "due", "clear", "reward"]) {
       const words = hex(block, `${tone}-text`), tint = hex(block, `${tone}-bg`);
       expect(contrast(words, tint), `${tone} words on tint`).toBeGreaterThanOrEqual(4.5);
@@ -179,7 +179,7 @@ describe("Overview styling (style.css)", () => {
   it("moves for 150 to 220ms, ease-out, from three tokens", () => {
     const tokens = [...LIGHT.matchAll(/--motion-\w+:\s*(\d+)ms ([\w-]+);/g)].map((m) => [Number(m[1]), m[2]]);
     expect(tokens).toEqual([[150, "ease-out"], [180, "ease-out"], [220, "ease-out"]]);
-    const own = css.split("\n").filter((l) => /\.(overview|layered|txn-page)\b.*transition:/.test(l) && !l.includes("transition: none"));
+    const own = css.split("\n").filter((l) => /\.(overview|layered|txn-page)\b.*transition:/.test(l) && !/transition: (none|.* !important)/.test(l)); // but for what reduced motion sets
     expect(own.length).toBeGreaterThan(3);
     for (const line of own) expect(line).not.toMatch(/\d+m?s\b/); // tokens only
   });
@@ -194,10 +194,10 @@ describe("Overview styling (style.css)", () => {
     expect(wash).toContain("z-index: -1");
     expect(wash).toContain("pointer-events: none");
     expect(wash.match(/radial-gradient/g)).toHaveLength(2);
-    for (const block of [LIGHT, DARK]) {
-      const alphas = [...block.matchAll(/--wash-[ab]: rgba\([^)]*, (\.\d+)\)/g)].map((m) => Number(m[1]));
-      expect(alphas).toHaveLength(2);
-      expect(Math.max(...alphas)).toBeLessThanOrEqual(0.08);
+    for (const [theme, block] of THEME_RULES) {
+      const washes = [...block.matchAll(/--wash-[ab]: ([^;]+);/g)].map((m) => m[1]!);
+      expect(washes, theme).toHaveLength(2);
+      for (const w of washes) expect(theme === "pitch" ? w === "transparent" : Number(/^rgba\([^)]*, (\.\d+)\)$/.exec(w)![1]) <= 0.08, `${theme}: ${w}`).toBe(true); // true black stays black
     }
     const own = [...css.matchAll(/^\s*\.(?:overview|layered|txn-page)\b[^{]*\{([^}]*)\}/gm)].map((m) => m[1]!).join("\n");
     expect(own).not.toMatch(/animation: (?!none)|url\(|cursor: (?!pointer|not-allowed)/);
@@ -228,5 +228,17 @@ describe("Overview page source", () => {
 
   it("updates the switches in place, so the one being used keeps the focus", () => {
     expect(pageSrc).not.toMatch(/main\.replaceChildren|extras\.replaceChildren/);
+  });
+
+  it("sends nothing about figures the server has not confirmed: a page that is opened again starts with the ones it had", () => {
+    expect(pageSrc).toContain("const check = (): Promise<OverviewNotifyState> => ctx.confirmed().then(() => checkOverviewAlerts(uid, snapshot));");
+    expect(pageSrc.match(/checkOverviewAlerts\(/g)).toHaveLength(1); // also when a switch is turned on
+    expect(pageSrc).toContain("draw(await firstState(outcome, () => peekOverviewAlerts(uid, snapshot).state));"); // meanwhile it shows what was sent before, and the page does not wait
+  });
+
+  it("the statement details fit a tablet: boxes with three figures to a line instead of a table that scrolls sideways", () => {
+    const tablet = media("(min-width: 721px) and (max-width: 940px)");
+    expect(ruleIn(tablet, ".overview .statements tr")).toContain("display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));");
+    expect(tablet).toContain(".overview .statements td::before { content: attr(data-label);"); // the headings go, so each figure says what it is
   });
 });

@@ -2,6 +2,7 @@
 // are made through the `h` passed in, so all of this renders in tests without a DOM.
 import { ApiError, safeText } from "./api";
 import { csvCell } from "./csvImport";
+import type { Tone } from "./cycleView";
 import { localDateTime } from "./healthText";
 import type { MakeEl } from "./mccFix";
 import { formatPaise } from "./money";
@@ -35,9 +36,12 @@ export function rawLine(raw: string): string {
 export const reasonText = (detail: string): string =>
   visible(detail).replace(/\b(\d{1,15}) paise\b/g, (_, n: string) => formatPaise(Number(n)));
 
-/** The reason code as a badge; a row the user deleted before is expected, not a problem. */
-export const reasonBadge = <N>(h: MakeEl<N>, code: string): N =>
-  h("span", { class: `badge ${code === "DELETED_BY_USER" ? "open" : "warn"}` }, code);
+/** Amber: something to correct in the file. A row the user deleted before is expected, not a problem, so it has no colour. */
+export const reasonTone = (code: string): Tone => (code === "DELETED_BY_USER" ? "" : "due");
+const toned = (base: string, code: string): string => (reasonTone(code) ? `${base} tone-${reasonTone(code)}` : base);
+
+/** The reason code as a badge. */
+export const reasonBadge = <N>(h: MakeEl<N>, code: string): N => h("span", { class: toned("badge tone-badge", code) }, code);
 
 // --- list ----------------------------------------------------------------------------------------------------
 export interface QuarantineList {
@@ -46,31 +50,38 @@ export interface QuarantineList {
 }
 
 export function quarantineList<N>(h: MakeEl<N>, o: QuarantineList): N {
-  if (!o.rows.length)
-    return h("div", { class: "empty" }, h("p", null, "Nothing in quarantine. Rows an import cannot read are kept here."));
+  if (!o.rows.length) // nothing left out is good news, so it is said in the colour of it
+    return h("div", { class: "q-none tone-clear" }, h("p", null, h("strong", null, "Nothing in quarantine."), " Rows an import cannot read are kept here."));
   return h("div", null,
-    h("ul", { class: "items", "aria-label": "Quarantined rows, latest import first" }, o.rows.map((r) => h("li", { class: "item" },
+    h("ul", { class: "items", "aria-label": "Quarantined rows, latest import first" }, o.rows.map((r) => h("li", { class: toned("item q-row", r.reason_code) },
       h("div", { class: "item-main" },
         h("div", { class: "item-title" }, h("strong", null, reasonTitle(r.reason_code)), reasonBadge(h, r.reason_code)),
         h("div", { class: "q-raw" }, clip(rawLine(r.raw_record), PREVIEW_CHARS)),
         h("div", { class: "muted" }, `${r.source_file} · Row ${r.source_row_number}`)),
-      h("button", { type: "button", class: "btn sm ghost", "aria-label": `Details of row ${r.source_row_number}, ${reasonTitle(r.reason_code)}`,
+      h("button", { type: "button", class: "btn sm outlined", "aria-label": `Details of row ${r.source_row_number}, ${reasonTitle(r.reason_code)}`,
         onclick: () => o.onInspect(r) }, "Details")))),
     o.more || o.less ? h("div", { class: "row end q-foot" },
       o.less ? h("button", { type: "button", class: "btn sm ghost", onclick: o.onLess }, "Show less") : null,
-      o.more ? h("button", { type: "button", class: "btn sm", onclick: (e: Event) => o.onMore(e.currentTarget as HTMLButtonElement) }, "Show more") : null) : null);
+      o.more ? h("button", { type: "button", class: "btn sm outlined", onclick: (e: Event) => o.onMore(e.currentTarget as HTMLButtonElement) }, "Show more") : null) : null);
 }
 
-/** One row, for the dialog: long cells are shortened so that it never needs to scroll. */
-export function quarantineDetail<N>(h: MakeEl<N>, r: QuarantineRow): N {
-  return h("div", { class: "q-detail" },
-    h("div", null, reasonBadge(h, r.reason_code)),
+/** The heading of the dialog, which names it. */
+export const DETAIL_TITLE = "quarantine-title";
+
+/** One row, for the dialog: why it was left out, where it is, and the row itself. Long cells are shortened so that it never
+ *  needs to scroll. */
+export function quarantineDetail<N>(h: MakeEl<N>, r: QuarantineRow, onClose: () => void): N {
+  const cell = (label: string, value: string, cls = "") => h("div", { class: `slip-cell${cls}` }, h("dt", null, label), h("dd", null, value));
+  return h("div", { class: "slip-card q-detail" },
+    h("div", { class: "slip-head" },
+      h("div", { class: "slip-title" }, reasonBadge(h, r.reason_code), h("h3", { id: DETAIL_TITLE }, reasonTitle(r.reason_code))),
+      h("button", { type: "button", class: "btn ghost slip-close", "aria-label": "Close", onclick: onClose }, "×")),
     h("p", null, clip(reasonText(r.reason_detail), DETAIL_CHARS)),
-    h("dl", { class: "dl" },
-      h("dt", null, "File"), h("dd", null, r.source_file),
-      h("dt", null, "Row"), h("dd", null, `${r.source_row_number} (not counting the header or empty lines)`),
-      h("dt", null, "Imported"), h("dd", null, localDateTime(r.ingested_at))),
-    h("p", { class: "note" }, clip(rawLine(r.raw_record), DETAIL_CHARS)));
+    h("div", { class: "q-line" }, clip(rawLine(r.raw_record), DETAIL_CHARS)),
+    h("dl", { class: "slip-grid slip-band" },
+      cell("File", r.source_file, " q-wide"),
+      cell("Row", `${r.source_row_number} (not counting the header or empty lines)`),
+      cell("Imported", localDateTime(r.ingested_at))));
 }
 
 /** Loads rows a page at a time, always one ahead of what is shown: that one tells whether there are more. */

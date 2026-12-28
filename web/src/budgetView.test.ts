@@ -11,7 +11,7 @@ import {
 import { all, type El, h, press, tags, text } from "./fakeEl";
 import { ParseError } from "./money";
 import { AMOUNT_NUMBERS_ONLY } from "./numericInput";
-import { contrast, hex, media, mix, rule } from "./cssTestUtil";
+import { contrast, hex, media, mix, onStrongPage, rule, ruleIn, STRONG_LIGHT, THEME_RULES } from "./cssTestUtil";
 import type { BudgetCategory, BudgetMerchant, BudgetPlan, BudgetState } from "./types";
 import { missingRoom } from "./selectKeys";
 import mainSrc from "./main.ts?raw";
@@ -314,13 +314,13 @@ describe("details dialog", () => {
     expect(behind).toMatch(/ backdrop-filter: blur\([2-6]px\);/);
     const all_round = outer.map((s) => /0 (\d+)(?:px)? (\d+)(?:px)? ?(-?\d+)?(?:px)? rgba/.exec(s)!.slice(1).map((n) => Number(n ?? 0))).filter(([y, blur, spread]) => blur! + spread! > y!);
     expect(all_round.length).toBeGreaterThan(0); // reaches above the dialog, not only below
-    for (const theme of [rule(":root"), rule(':root[data-theme="dark"]')]) expect(contrast(mix(hex(theme, "text"), 26, hex(theme, "panel")), "#05070d")).toBeGreaterThanOrEqual(2); // the edge against the dimmed page
+    for (const [name, theme] of THEME_RULES) expect(contrast(mix(hex(theme, "text"), 26, hex(theme, "panel")), "#05070d"), name).toBeGreaterThanOrEqual(2); // the edge against the dimmed page
   });
 
   it("closes by Escape, the backdrop or its button in one way, and is taken out of the page however it closed (source text)", () => {
     const fn = uiSrc.slice(uiSrc.indexOf("export function openSlip"), uiSrc.indexOf("// --- form helpers"));
     expect(fn).toContain('dlg.addEventListener("cancel", (e) => { e.preventDefault(); close(); });');
-    expect(fn).toContain("if (e.target === dlg) close();");
+    expect(fn).toContain("if (beside) closeBeside(dlg, close);"); // uiPopups.test.ts
     expect(fn).toContain('dlg.addEventListener("close", () => { dlg.remove(); closed(); }, { once: true });');
     expect(uiSrc).toContain("const SLIP_MS = 180;");
     expect(css).toMatch(/--slip-ms:\s*180ms/);
@@ -543,7 +543,6 @@ describe("the layout of an answer", () => {
 });
 
 describe("Budget Plotter styling (style.css)", () => {
-  const LIGHT = rule(":root"), DARK = rule(':root[data-theme="dark"]'), own = rule(':root:not([data-theme="dark"]) .budget-page');
   const start = css.indexOf("/* Budget Plotter: the target"), block = css.slice(start, css.indexOf("/* Notify me (Budget Plotter, Overview)")), plain = block.replace(/\/\*[\s\S]*?\*\//g, "");
 
   it("uses the shared look: washes, themed dropdowns with arrow keys, slides", () => {
@@ -585,14 +584,12 @@ describe("Budget Plotter styling (style.css)", () => {
     expect(missingRoom(box(800), below(800), 850)).toBe(143);
     expect(missingRoom(box(800), { top: 650, height: 135 }, 850)).toBe(0); // it opened above
   });
-  it("light mode has the very values Rewards has; dark mode none of its own", () => {
-    const rewards = rule(':root:not([data-theme="dark"]) .rewards-page'), values = (s: string) => new Map([...s.matchAll(/--([\w-]+): ([^;]+);/g)].map((m) => [m[1]!, m[2]!]));
-    expect(values(own).size).toBeGreaterThan(12);
-    for (const [name, value] of values(own)) expect(values(rewards).get(name), name).toBe(value);
-    expect(css).not.toMatch(/:root\[data-theme="dark"\] \.budget-page/);
+  it("has the look every page has, from one block for all of them; no theme has values of its own here", () => {
+    expect([...STRONG_LIGHT.matchAll(/--([\w-]+): /g)].length).toBeGreaterThan(14);
+    expect(css).not.toMatch(/:root\[data-theme="\w+"\][^{}]*\.budget-page/);
   });
-  it.each([["light", LIGHT], ["dark", DARK]])("%s: words reach 4.5:1 on what they stand on, rails and box edges stand out", (theme, tokens) => {
-    const scoped = (name: string) => (theme === "light" && own.includes(`--${name}:`) ? hex(own, name) : hex(tokens, name)), panel = scoped("panel");
+  it.each(THEME_RULES)("%s: words reach 4.5:1 on what they stand on, rails and box edges stand out", (theme, tokens) => {
+    const scoped = onStrongPage(theme, tokens), panel = scoped("panel");
     for (const [words, on] of [["muted", "panel"], ["muted", "off-bg"], ["late-text", "late-bg"], ["late-text", "panel"], ["due-text", "due-bg"], ["due-text", "panel"], ["clear-text", "clear-bg"], ["spend-text", "spend-bg"], ["spend-text", "panel"], ["severe-text", "severe-bg"],
       ["text", "late-bg"], ["text", "due-bg"], ["accent", "panel"], ["accent-text", "accent"], ["off", "off-bg"]] as const)
       expect(contrast(scoped(words), scoped(on)), `${words} on ${on}`).toBeGreaterThanOrEqual(4.5);
@@ -623,7 +620,10 @@ describe("Budget Plotter styling (style.css)", () => {
   it("keeps a place of two lines under each target box, three on the narrowest phones, so a warning moves nothing", () => {
     const slot = (body: string) => Number(/min-height: ([\d.]+)rem/.exec(body)![1]);
     expect(slot(rule(".budget-page .budget-slot"))).toBe(3.5);
-    expect(slot(media("(max-width: 359px)"))).toBeGreaterThan(slot(rule(".budget-page .budget-slot")));
+    expect(slot(media("(max-width: 359px)", start))).toBeGreaterThan(slot(rule(".budget-page .budget-slot")));
+  });
+  it("on the narrowest phones a month and its year stay on one line beside its button", () => {
+    expect(ruleIn(media("(max-width: 359px)", start), ".budget-page .budget-months .btn")).toContain("min-width: 5.4rem;");
   });
   it("moves by the shared tokens only, and not at all with reduced motion", () => {
     const moves = [...plain.matchAll(/transition: ([^;}]+)/g)].map((m) => m[1]!);
@@ -635,7 +635,7 @@ describe("Budget Plotter styling (style.css)", () => {
   it("keeps its rules to itself", () => {
     const parts = [...plain.matchAll(/[^{};]+(?=\{)/g)].map((m) => m[0].trim()).filter((s) => !s.startsWith("@")).flatMap((s) => s.split(/,(?![^(]*\))/)).map((s) => s.trim());
     expect(parts.length).toBeGreaterThan(50);
-    for (const part of parts) expect(part).toMatch(/^(:root:not\(\[data-theme="dark"\]\) )?\.budget-/);
+    for (const part of parts) expect(part).toMatch(/^\.budget-/);
   });
 });
 
@@ -688,11 +688,15 @@ describe("the page and its tab (source text: there is no DOM here)", () => {
 
   it("says under the title that future-dated rows wait for their date", () => {
     expect(FUTURE_ROWS_NOTE).toBe("Future-dated transactions are excluded until their date.");
-    expect(pageSrc).toContain('h("p", { class: "muted" }, CALENDAR_NOTE),\n      h("p", { class: "muted" }, FUTURE_ROWS_NOTE)),');
+    expect(pageSrc).toContain('h("p", { class: "muted" }, CALENDAR_NOTE),\n      h("p", { class: "muted" }, FUTURE_ROWS_NOTE));');
+    expect(pageSrc.match(/\bhead\(\),/g)).toHaveLength(2); // on the page and on its frame
   });
 
   it("only ever reads the plan, retries in place, and is not a form", () => {
-    expect([...pageSrc.matchAll(/\bapi\.(\w+)/g)].map((m) => m[1])).toEqual(["budgetPlan"]);
+    expect([...pageSrc.matchAll(/ctx\.read\("(\w+)"/g)].map((m) => m[1])).toEqual(["plan"]);
+    expect(pageSrc).not.toMatch(/\bapi\b/);
+    expect(pageSrc).toContain("const syncNotify = async (): Promise<void> => { await ctx.confirmed(); drawNotify(await checkBudgetAlerts(uid, held)); };"); // nothing is sent about a plan the server has not confirmed
+    expect(pageSrc.match(/checkBudgetAlerts\(/g)).toHaveLength(1); // also after Save, Delete and the switch
     expect(pageSrc).toContain('loadError<HTMLElement>(h, "The budget plan", e, load)');
     expect(pageSrc).not.toMatch(/h\("form"|localStorage|sessionStorage|afterWrite/);
     expect(pageSrc).toContain("CALENDAR_NOTE");

@@ -1,55 +1,50 @@
 import { api } from "../api";
 import { displayCase } from "../combo";
 import { shortDate, type Tone } from "../cycleView";
-import { loadInto } from "../errorView";
+import { loadInto, placeIn } from "../errorView";
 import { formatPaise } from "../money";
+import { readAll } from "../pageReads";
 import {
   type CapFilter, capMeter, capReadout, cardName, entryMarks, entryName, filterCaps, fullestCap, LEDGER_NOTE, ledgerMeta, ledgerTotals,
   type LedgerTotals, rewardText, splitEntries, splitPeriods, windowPeriod, windowType, windowValue,
 } from "../rewardsView";
 import { keepArrowStep } from "../selectKeys";
-import type { Ctx } from "../state";
-import type { CapUsage, Card, Envelope, LedgerRow } from "../types";
+import { bone, pageFrame, skeleton } from "../skeleton";
+import type { Ctx, FrameCtx } from "../state";
+import type { CapUsage, Card, LedgerRow } from "../types";
 import { empty, h, select, slideRoom } from "../ui";
 
 /** Ledger entries shown at a time, as in the transaction history. */
 const PAGE = 25;
-/** The reads cap one answer at this many rows. */
-const READ_LIMIT = 1000;
 
 const toned = (base: string, tone: Tone): string => (tone ? `${base} tone-${tone}` : base);
 /** In order of weight: filled (coral), tinted (amber), outlined (no tone: worth knowing, nothing to do). */
 const pill = (text: string, tone: Tone): HTMLElement => h("span", { class: toned("badge tone-badge", tone) }, text);
 const dot = (text: string, tone: Tone): HTMLElement => h("span", { class: toned("rw-dot", tone) }, text);
 
-async function readAll<T>(read: (offset: number) => Promise<Envelope<T>>): Promise<T[]> {
-  const rows: T[] = [];
-  for (let offset = 0; ; offset += READ_LIMIT) {
-    const { data } = await read(offset);
-    rows.push(...data);
-    if (data.length < READ_LIMIT) return rows;
-  }
-}
-
 /** In layers: what was earned, how full the caps are (the latest period of each first), and the entries behind it. */
 export async function renderRewards(ctx: Ctx): Promise<HTMLElement> {
   const uid = ctx.user.user_id;
-  const [cards, caps] = await Promise.all([api.listCards(uid), readAll((offset) => api.capUsage(uid, offset))]);
+  const entries = ctx.read("ledger"); // asked for along with the rest, not after it
+  entries.catch(() => undefined);     // said further down, where they would stand
+  const [cards, caps] = await Promise.all([ctx.read("cards"), ctx.read("caps")]);
   const root = h("div", { class: "stack rewards-page layered" });
   if (!cards.length) { root.append(h("div", { class: "panel" }, empty("No cards yet — add one in Setup."))); return root; }
   keepArrowStep(root);
   const cardOptions: [string, string][] = [["", "All cards"], ...cards.map((c) => [c.card_id, c.display_name] as [string, string])];
 
   const strip = h("section", { class: "panel rw-strip", "aria-label": "Rewards at a glance" });
-  const host = h("div");
+  const host = h("div"), place = placeIn<HTMLElement>(h, host, 4);
   const filter = { card_id: "", entry_type: "" };
   const zeros = { open: false }; // closed to start with; as the user left it when a filter redraws the list
   let latest = 0;
-  // a filter change that fails says why, with Retry, instead of leaving "Loading…" behind
+  let first: Promise<LedgerRow[]> | null = entries;
+  // a filter change that fails says why, with Retry, instead of leaving the entries of the choice before
   const load = (): Promise<void> => {
-    const turn = ++latest, whole = !filter.card_id && !filter.entry_type;
-    return loadInto<HTMLElement, LedgerRow[]>(h, (n) => { if (turn === latest) host.replaceChildren(n); }, "The reward ledger",
-      async () => (await readAll((offset) => api.rewardLedger(uid, { ...filter, offset }))).reverse(), // the server lists the oldest first
+    const turn = ++latest, whole = !filter.card_id && !filter.entry_type, known = first;
+    first = null; // Retry, and every choice made later, asks anew
+    return loadInto<HTMLElement, LedgerRow[]>(h, { wait: place.wait, show: (n) => { if (turn === latest) place.show(n); } }, "The reward ledger",
+      async () => (await (known ?? readAll((offset) => api.rewardLedger(uid, { ...filter, offset })))).reverse(), // the server lists the oldest first
       (rows) => {
         if (whole) strip.replaceChildren(...glance(cards, caps, ledgerTotals(cards, rows))); // the strip is about everything, not the filters
         return ledger(cards, rows, zeros);
@@ -66,6 +61,19 @@ export async function renderRewards(ctx: Ctx): Promise<HTMLElement> {
         { name: "type", label: "Entry type", options: [["", "All entries"], ["ACCRUAL", "Accruals"], ["CLAWBACK", "Reversals"]], set: (v) => { filter.entry_type = v; } },
       ], () => void load()), host));
   return root;
+}
+
+/** The page until its figures have come. */
+export function rewardsFrame({ shape }: FrameCtx): HTMLElement {
+  if (!shape.count("cards", 1)) return pageFrame<HTMLElement>(h, "rewards-page", h("section", { class: "panel" }));
+  const b = (text: string): HTMLElement => bone<HTMLElement>(h, text), box = (text: string): HTMLSelectElement => select("", [["", text]], ""), filters = (...of: string[]) => h("div", { class: "rw-filters", inert: true }, h("div", { class: "filter-grid" }, of.map(box)));
+  return pageFrame<HTMLElement>(h, "rewards-page",
+    h("section", { class: "panel rw-strip" }, h("div", { class: "rw-tiles" },
+      tile(h("span", { class: "rw-heading" }, "Rewards earned (net)", h("span", { class: "rw-when" }, "All time")), b("₹0,000.00"), "reward", b("All cards, since Mon 0000")),
+      tile(b("Fullest of 0 caps"), b("00%"), "clear", h("div", { class: "cap-track" }), b("The card, Mon 0000 · ₹0,000.00 left")),
+      tile("Entries that earned", b("00 of 00"), "clear", b("0 entries at zero")))),
+    h("section", { class: "panel" }, h("h2", null, "Reward cap usage"), ...(shape.count("caps", 1) ? [capLegend(), filters("All cards", "All merchants", "All categories", "All windows"), skeleton<HTMLElement>(h, shape.count("caps", 1, 3))] : [])),
+    h("section", { class: "panel" }, h("h2", null, "Reward ledger"), h("p", { class: "muted" }, LEDGER_NOTE), filters("All cards", "All entries"), skeleton<HTMLElement>(h, shape.count("ledger", 4, 8))));
 }
 
 // --- filters ---------------------------------------------------------------------------------------------------------
@@ -101,9 +109,10 @@ function filterBar(pickers: Picker[], changed: () => void): HTMLElement {
 // --- at a glance -----------------------------------------------------------------------------------------------------
 const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
+const tile = (label: HTMLElement | string, value: HTMLElement | string, tone: Tone, ...below: (HTMLElement | string)[]): HTMLElement => h("div", { class: toned("rw-tile", tone) },
+  h("div", { class: "rw-label" }, label), h("div", { class: "rw-value" }, value), below.map((b) => (typeof b === "string" || b.matches(".bone") ? h("div", { class: "rw-sub" }, b) : b)));
+
 function glance(cards: Card[], caps: CapUsage[], t: LedgerTotals | null): HTMLElement[] {
-  const tile = (label: HTMLElement | string, value: string, tone: Tone, ...below: (HTMLElement | string)[]) => h("div", { class: toned("rw-tile", tone) },
-    h("div", { class: "rw-label" }, label), h("div", { class: "rw-value" }, value), below.map((b) => (typeof b === "string" ? h("div", { class: "rw-sub" }, b) : b)));
   const top = fullestCap(caps), meter = top && capMeter(top.cap);
   const earned = !t ? "—" : [t.cashback_paise === null ? "" : formatPaise(t.cashback_paise), t.points === null ? "" : `${t.points} pts`].filter(Boolean).join(" + ") || formatPaise(0);
   const whose = cards.length === 1 ? cards[0]!.display_name : "All cards";
@@ -136,6 +145,8 @@ function capItem(cards: Card[], c: CapUsage): HTMLLIElement {
     h("div", { class: "cap-left" }, h("strong", null, money.left), m.note ? pill(m.note, m.tone) : null));
 }
 
+const capLegend = (): HTMLElement => h("p", { class: "cap-legend" }, h("span", null, "The latest period of each cap."), dot("Under 75% used: plenty left", "clear"), dot("From 75%: near cap", "due"), dot("From 90%: almost or fully used", "late"));
+
 function capSection(cards: Card[], caps: CapUsage[], cardOptions: [string, string][]): HTMLElement {
   const sec = h("section", { class: "panel" }, h("h2", null, "Reward cap usage"));
   if (!caps.length) { sec.append(h("p", { class: "muted" }, "No capped reward rules have been used yet.")); return sec; }
@@ -156,7 +167,7 @@ function capSection(cards: Card[], caps: CapUsage[], cardOptions: [string, strin
   const windows = new Map(caps.map((c) => [windowValue(c), `${windowPeriod(c.cap_window_key)} · ${windowType(c.cap_window_type)}`]));
   const picker = (key: keyof CapFilter, label: string, options: [string, string][]): Picker => ({ name: `cap_${key}`, label, options, set: (v) => { capFilter[key] = v; } });
   sec.append(
-    h("p", { class: "cap-legend" }, h("span", null, "The latest period of each cap."), dot("Under 75% used: plenty left", "clear"), dot("From 75%: near cap", "due"), dot("From 90%: almost or fully used", "late")),
+    capLegend(),
     filterBar([
       picker("card_id", "Card", cardOptions),
       picker("merchant", "Merchant", [["", "All merchants"], ...unique(caps.flatMap((c) => c.merchants), displayCase)]),

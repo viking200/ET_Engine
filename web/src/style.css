@@ -1,4 +1,6 @@
-/* Semantic tokens. Light "Crisp Fintech", dark "Midnight Slate".
+/* Semantic tokens. Two modes, Light and Dark (`data-theme` on <html>), and three levels of Dark (`data-dark`): Soft, Slate and Pitch,
+   one navy family, each with a darker canvas and darker cards than the one before and a stronger contrast (themes.ts). Slate is Dark
+   itself; the other two have every colour again. themes.test.ts holds all four to 4.5:1 for words and 3:1 for rails, rings and dots.
    --ok / --warn / --err: borders, bar fills, large figures. --ok-text / --warn-text: small text and pills. */
 :root {
   --bg: #f4f6f9; --panel: #fff; --text: #0f172a; --muted: #617188; --border: #e2e8f0; --border-hover: #cbd5e1;
@@ -6,8 +8,8 @@
   --accent: #2563eb; --accent-hover: #1d4ed8; --accent-text: #fff;
   --ok: #16a34a; --ok-text: #15803d; --ok-bg: #ecfdf3;
   --warn: #d97706; --warn-text: #b45309; --warn-bg: #fffbeb;
-  --err: #dc2626; --err-bg: #fef5f5;
-  --off: #475569; --off-bg: #f1f5f9;
+  --err: #dc2626; --err-bg: #fef5f5; --err-ink: #fff; /* words on --err */
+  --off: #475569; --off-bg: #f1f5f9; --placeholder: #617188; /* examples in an empty box: weaker than what is filled in */
   --radius: 10px; --shadow: 0 1px 2px rgba(15, 23, 42, .06);
   --ease-ui: 160ms ease-out;
   /* display face for the CardLedger wordmark and headings; the body keeps the system sans. Plus Jakarta Sans / Space
@@ -17,9 +19,10 @@
   --entry-violet: #7c3aed;
   --entry-glow-a: color-mix(in srgb, var(--accent) 22%, transparent);
   --entry-glow-b: color-mix(in srgb, var(--entry-violet) 15%, transparent);
-  --entry-dot: rgba(15, 23, 42, .16);
+  --entry-dot: rgba(15, 23, 42, .16); --entry-lift: 0 16px 38px -18px rgba(15, 23, 42, .34);
   /* motion: one curve, three lengths (state, reveal, space opening or closing) */
   --motion-fast: 150ms ease-out; --motion-base: 180ms ease-out; --motion-slow: 220ms ease-out;
+  --bars-after: 150ms; /* a wait shorter than this is not shown (skeleton.ts has the same) */
   /* Overview tones, by what a figure means: late = overdue, due = to pay, clear = credit left or paid, reward = earned.
      Plain name: rails and dots. -text: words on -bg or on a panel. -line: hairline borders. */
   --late: #e2553f; --late-text: #a83220; --late-bg: #fff1ee; --late-line: #f5c6bc;
@@ -34,21 +37,25 @@
   --pop-shadow: inset 0 1px 0 #fff, 0 1px 2px rgba(15, 23, 42, .06), 0 14px 32px -12px rgba(15, 23, 42, .3);
   --lift: inset 0 1px 0 #fff, 0 1px 2px rgba(15, 23, 42, .05), 0 12px 24px -20px rgba(15, 23, 42, .3);
   --wash-a: rgba(37, 99, 235, .07); --wash-b: rgba(109, 90, 230, .06);
+  /* the workspace shell: height of the top bar, widths of the navigation panel, what lies behind its drawer and the edge it casts */
+  --bar: calc(3.5rem + env(safe-area-inset-top, 0px)); --rail-wide: 14rem; --rail-slim: 4rem;
+  --scrim: rgba(15, 23, 42, .52); --halo: rgba(37, 99, 235, .42); --rail-edge: #cbd5e1; --rail-shadow: 0 1px 2px rgba(15, 23, 42, .06), 10px 0 24px -20px rgba(15, 23, 42, .35); --drawer-shadow: 0 0 1px rgba(15, 23, 42, .3), 18px 0 48px -8px rgba(15, 23, 42, .35);
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-size: 15px; line-height: 1.45; color-scheme: light;
 }
+/* Dark, at the level it has until another is picked: Slate */
 :root[data-theme="dark"] {
-  --bg: #0b0f19; --panel: #151c2c; --text: #f1f5f9; --muted: #94a3b8; --border: #263147; --border-hover: #3a4a68;
-  --field-border: #263147; --field-border-hover: #3a4a68;
+  --bg: #0b0f19; --panel: #151c2c; --text: #f1f5f9; --muted: #94a3b8; --border: #303d58; --border-hover: #485b80;
+  --field-border: #3a4968; --field-border-hover: #556a94;
   --accent: #38bdf8; --accent-hover: #7dd3fc; --accent-text: #0b0f19;
   --ok: #4ade80; --ok-text: #4ade80; --ok-bg: #11291f;
   --warn: #fbbf24; --warn-text: #fbbf24; --warn-bg: #2c2413;
-  --err: #f87171; --err-bg: #2e1a22;
-  --off: #94a3b8; --off-bg: #222b3f;
+  --err: #f87171; --err-bg: #2e1a22; --err-ink: #0b0f19;
+  --off: #94a3b8; --off-bg: #222b3f; --placeholder: #7f8ca2;
   --shadow: none; color-scheme: dark;
   --entry-violet: #8b5cf6;
   --entry-glow-a: color-mix(in srgb, var(--accent) 20%, transparent);
   --entry-glow-b: color-mix(in srgb, var(--entry-violet) 24%, transparent);
-  --entry-dot: rgba(148, 163, 184, .2);
+  --entry-dot: rgba(148, 163, 184, .2); --entry-lift: 0 16px 38px -18px rgba(0, 0, 0, .7);
   --late: #ff7a66; --late-text: #ffa594; --late-bg: #321d22; --late-line: #633640;
   --severe: #e0244f; --severe-text: #ffe6eb; --severe-bg: #7e1233; --severe-line: #c22a50;
   --due: #f5a524; --due-text: #fcc766; --due-bg: #2b2317; --due-line: #594524;
@@ -60,6 +67,61 @@
   --pop-shadow: inset 0 1px 0 rgba(255, 255, 255, .05), 0 16px 36px -12px rgba(0, 0, 0, .85);
   --lift: inset 0 1px 0 rgba(255, 255, 255, .05), 0 14px 28px -22px rgba(0, 0, 0, .8);
   --wash-a: rgba(56, 189, 248, .07); --wash-b: rgba(139, 92, 246, .08);
+  --scrim: rgba(3, 6, 14, .7); --halo: rgba(56, 189, 248, .5); --rail-edge: #3a4968; --rail-shadow: 10px 0 24px -20px rgba(0, 0, 0, .9); --drawer-shadow: 0 0 1px rgba(0, 0, 0, .8), 18px 0 48px -8px rgba(0, 0, 0, .85);
+}
+/* Soft: the lightest dark, the same navy with more light in it */
+:root[data-theme="dark"][data-dark="soft"] {
+  --bg: #171d2a; --panel: #212938; --text: #e8edf4; --muted: #a4b0c2; --border: #3b475d; --border-hover: #54627c;
+  --field-border: #46536b; --field-border-hover: #61708c;
+  --accent: #58c1f9; --accent-hover: #8ed4fc; --accent-text: #0c1522;
+  --ok: #57d68d; --ok-text: #6fdf9f; --ok-bg: #1b362e;
+  --warn: #f8c64f; --warn-text: #f8c64f; --warn-bg: #383022;
+  --err: #fa8484; --err-bg: #3c2730; --err-ink: #1b0f15;
+  --off: #a9b5c6; --off-bg: #2e384a; --placeholder: #8b98ab;
+  --shadow: none; color-scheme: dark;
+  --entry-violet: #9478f8;
+  --entry-glow-a: color-mix(in srgb, var(--accent) 17%, transparent);
+  --entry-glow-b: color-mix(in srgb, var(--entry-violet) 20%, transparent);
+  --entry-dot: rgba(164, 176, 194, .18); --entry-lift: 0 16px 38px -18px rgba(4, 7, 14, .7);
+  --late: #fa8370; --late-text: #feaa9b; --late-bg: #3c282f; --late-line: #734450;
+  --severe: #e8406a; --severe-text: #ffe9ed; --severe-bg: #861a3b; --severe-line: #cb3f63;
+  --due: #f0ab37; --due-text: #f9cc77; --due-bg: #372f23; --due-line: #6a5533;
+  --clear: #36d2be; --clear-text: #72e5d4; --clear-bg: #1c363a; --clear-line: #306165;
+  --reward: #a595fd; --reward-text: #c5bbff; --reward-bg: #2d2c4d; --reward-line: #514c89;
+  --spend-text: #8ed4fc; --spend-bg: #1d364b; --spend-line: #366381;
+  --tag-text: #bbc3f0; --tag-bg: #2a3154; --tag-line: #4a5488;
+  --clear-cta: #36d2be; --clear-cta-text: #0c1522; --danger-cta: #fa8370; --danger-cta-text: #0c1522;
+  --pop-shadow: inset 0 1px 0 rgba(255, 255, 255, .06), 0 16px 36px -12px rgba(4, 7, 14, .8);
+  --lift: inset 0 1px 0 rgba(255, 255, 255, .06), 0 14px 28px -22px rgba(4, 7, 14, .8);
+  --wash-a: rgba(88, 193, 249, .06); --wash-b: rgba(148, 120, 248, .07);
+  --scrim: rgba(7, 11, 20, .66); --halo: rgba(88, 193, 249, .46); --rail-edge: #46536b; --rail-shadow: 10px 0 24px -20px rgba(4, 7, 14, .85); --drawer-shadow: 0 0 1px rgba(4, 7, 14, .8), 18px 0 48px -8px rgba(4, 7, 14, .8);
+}
+/* Pitch: a canvas of true black, without washes or glows. A shadow does not show on it, so hairlines carry the edges: the brightest
+   (--pop-edge) goes around whatever lies over the page. */
+:root[data-theme="dark"][data-dark="pitch"] {
+  --bg: #000000; --panel: #0f131b; --text: #f7f9fc; --muted: #a9b3c2; --border: #354054; --border-hover: #556480;
+  --field-border: #435067; --field-border-hover: #65769a;
+  --accent: #4cc4ff; --accent-hover: #8edaff; --accent-text: #00060d;
+  --ok: #4ade80; --ok-text: #6ee7a0; --ok-bg: #06210f;
+  --warn: #fcd34d; --warn-text: #fcd34d; --warn-bg: #241b02;
+  --err: #f96a62; --err-bg: #2b0d12; --err-ink: #140306;
+  --off: #b0bac8; --off-bg: #1c2331; --placeholder: #8a95a6;
+  --shadow: none; color-scheme: dark;
+  --entry-violet: #9d83ff;
+  --entry-glow-a: transparent; --entry-glow-b: transparent;
+  --entry-dot: rgba(169, 179, 194, .2); --entry-lift: inset 0 1px 0 rgba(255, 255, 255, .06);
+  --late: #ff826f; --late-text: #ffb3a5; --late-bg: #2a1013; --late-line: #7c4048;
+  --severe: #f0335e; --severe-text: #ffeef1; --severe-bg: #74102e; --severe-line: #d63a60;
+  --due: #ffb22e; --due-text: #ffd27a; --due-bg: #221803; --due-line: #6d5320;
+  --clear: #31dfc9; --clear-text: #74f0de; --clear-bg: #02201f; --clear-line: #1f625c;
+  --reward: #a899ff; --reward-text: #cbc3ff; --reward-bg: #171334; --reward-line: #4f479a;
+  --spend-text: #8edaff; --spend-bg: #04202f; --spend-line: #25607f;
+  --tag-text: #bfc7f5; --tag-bg: #151a38; --tag-line: #434d8c;
+  --clear-cta: #31dfc9; --clear-cta-text: #00100e; --danger-cta: #ff826f; --danger-cta-text: #190402;
+  --pop-shadow: inset 0 1px 0 rgba(255, 255, 255, .07), 0 18px 40px rgba(0, 0, 0, .9); --pop-edge: #58678a;
+  --lift: inset 0 1px 0 rgba(255, 255, 255, .06);
+  --wash-a: transparent; --wash-b: transparent;
+  --scrim: rgba(0, 0, 0, .72); --behind: rgba(0, 0, 0, .66); --behind-more: rgba(0, 0, 0, .78); --halo: rgba(76, 196, 255, .56); --level-tint: 30%; --rail-edge: #435067; --rail-shadow: none; --drawer-shadow: 0 0 0 1px #000, 18px 0 48px rgba(0, 0, 0, .9);
 }
 /* registered as colours so the theme cross-fade can interpolate the backdrop too (gradients themselves cannot) */
 @property --entry-glow-a { syntax: "<color>"; inherits: true; initial-value: transparent; }
@@ -76,33 +138,95 @@ code { background: var(--off-bg); padding: 1px 5px; border-radius: 4px; font-siz
 .narrow { max-width: 560px; margin: 0 auto; padding: 1rem; }
 .content { max-width: 1280px; margin: 0 auto; padding: 1rem; }
 
-/* Workspace header: brand on the left; profile menu then the theme toggle on the right. One row at every width (the
-   brand wraps, the profile name is truncated), so the toggle always stays in the top-right corner. The 3.5rem height
-   and 1rem side padding match the entry screen's top strip, so the toggle does not move between the two. */
-.top { display: flex; gap: .75rem; align-items: center; justify-content: space-between; min-height: 3.5rem; padding: 0 1rem; background: var(--panel); border-bottom: 1px solid var(--border); }
+/* Workspace header, always in view: brand and the page's name on the left, the theme toggle on the right (and, where the
+   navigation is a drawer, the button that opens it in front). One row at every width: only the page's name gives way, so
+   the toggle always stays in the top-right corner. The 3.5rem height and 1rem side padding match the entry screen's top
+   strip, so the toggle does not move between the two. */
+.top { position: sticky; top: 0; z-index: 40; display: flex; gap: .75rem; align-items: center; min-height: 3.5rem; padding: 0 1rem; background: var(--panel); border-bottom: 1px solid var(--border); }
 .brand { flex: none; font-family: var(--font-display); font-weight: 800; font-size: 1.2rem; line-height: 1; letter-spacing: -.025em; white-space: nowrap; color: var(--text); text-decoration: none; padding: .35rem .15rem; border-radius: 6px; }
 .wm-first { color: var(--text); } .wm-second { color: var(--accent); }
-.top-actions { display: flex; align-items: center; gap: .35rem; flex: 0 1 auto; min-width: 0; }
-.theme-toggle { flex: none; display: inline-flex; align-items: center; gap: .35rem; }
-.theme-glyph { font-size: 1.05em; line-height: 1; }
+.top-page { flex: 0 1 auto; min-width: 0; padding-left: .75rem; border-left: 1px solid var(--rail-edge); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: .92em; font-weight: 600; line-height: 1.35; }
+.top-page:empty { display: none; }
+.top-actions { display: flex; align-items: center; gap: .35rem; flex: none; min-width: 0; margin-left: auto; }
+html { scroll-padding-top: calc(var(--bar) + .5rem); } /* what is scrolled to lands below the bar */
+.theme-toggle { flex: none; display: inline-flex; align-items: center; gap: .45rem; }
+.theme-glyph svg { display: block; width: 1.25rem; height: 1.25rem; }
+.theme-word { min-width: 2.35rem; text-align: left; } /* the longer of the two, so the glyph stays put */
+@media (max-width: 359px) { .top, .rail-head { gap: .4rem; } .brand { font-size: 1.05rem; } .top-page { padding-left: .45rem; font-size: .84em; } } /* room for the longest name */
 @media (max-width: 480px) { .theme-word { display: none; } .theme-toggle { min-width: 38px; justify-content: center; padding-inline: .55rem; } }
-.tabs { display: flex; gap: .25rem; overflow-x: auto; padding: 0 1rem; background: var(--panel); border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 5; }
-.tabs a { padding: .65rem .9rem; color: var(--muted); text-decoration: none; border-bottom: 2px solid transparent; white-space: nowrap; }
-.tabs a.active { color: var(--accent); border-color: var(--accent); font-weight: 600; }
-/* phones: the tabs do not all fit, so the bar swipes, with no scrollbar drawn and each label at its full width */
-@media (max-width: 480px) {
-  .tabs { flex-wrap: nowrap; white-space: nowrap; scrollbar-width: none; }
-  .tabs::-webkit-scrollbar { display: none; }
-  .tabs a { flex: 0 0 auto; }
-}
-.banner-host { max-width: 1280px; margin: 0 auto; padding: 0 1rem; }
 
-/* user profile menu (click to open; no hover behaviour) */
+/* The navigation panel (shellNav.ts): page links with the profile at its foot, one opaque surface. Up to 1239px it is a
+   drawer over the whole window, the top bar included, with the page dimmed behind it. Its close button and mark lie exactly
+   over the bar's. From 1240px it is a rail beside the page, wide with labels or slim with icons only: the icons and the
+   avatar keep their place, the rest is cut off by the narrower box. */
+.rail { position: fixed; inset: 0 auto 0 0; z-index: 80; width: min(17rem, calc(100vw - 3.5rem)); display: flex; flex-direction: column; padding-left: env(safe-area-inset-left, 0px); padding-bottom: env(safe-area-inset-bottom, 0px); background: var(--panel); border-right: 1px solid var(--rail-edge); box-shadow: var(--drawer-shadow);
+  transform: translateX(-102%); visibility: hidden; transition: transform var(--motion-base), visibility 0s 180ms; overscroll-behavior: contain; }
+.rail.open { transform: none; visibility: visible; transition: transform var(--motion-slow); }
+.rail:not(.open) { box-shadow: none; }
+.scrim { position: fixed; inset: 0; z-index: 79; background: var(--scrim); opacity: 0; visibility: hidden; touch-action: none; transition: opacity var(--motion-base), visibility 0s 180ms; }
+.scrim.open { opacity: 1; visibility: visible; transition: opacity var(--motion-slow); }
+/* the scrollbar is there on short pages too: one that comes and goes would push the theme button and every panel sideways */
+html:has(.shell) { overflow-y: scroll; }
+html.nav-open { overflow: hidden; } html.nav-open body { padding-right: var(--scrollbar, 0px); }
+html.nav-open .top { margin-right: calc(-1 * var(--scrollbar, 0px)); padding-right: calc(1rem + env(safe-area-inset-right, 0px) + var(--scrollbar, 0px)); } /* the bar itself still reaches the edge */
+.rail-head { flex: none; display: flex; align-items: center; gap: .75rem; min-height: var(--bar); padding: env(safe-area-inset-top, 0px) 1rem 0; border-bottom: 1px solid var(--border); }
+.menu-btn { flex: none; display: inline-grid; place-items: center; width: 44px; min-height: 44px; margin-inline: -.6rem -.35rem; padding: 0; }
+.rail-icon { flex: none; display: block; width: 1.5rem; height: 1.5rem; } .rail-icon svg { display: block; width: 100%; height: 100%; }
+.rail-nav { flex: 1 1 auto; min-height: 0; overflow: hidden auto; display: flex; flex-direction: column; gap: .2rem; padding: .6rem .5rem; }
+.rail-item { position: relative; flex: none; display: flex; align-items: center; gap: .8rem; min-height: 44px; padding: 0 .75rem; border: 0; border-radius: 8px; background: none; color: var(--off); font: inherit; font-weight: 500; text-align: left; text-decoration: none; white-space: nowrap; overflow: hidden; cursor: pointer; }
+.rail-item:focus-visible, .rail .menu-trigger:focus-visible { outline-offset: -2px; }
+.rail-item.active { background: var(--spend-bg); color: var(--spend-text); font-weight: 650; box-shadow: inset 3px 0 0 var(--accent); }
+/* how many warnings are open, on the link of System Health: at the end of the row, and on the corner of the icon in a slim rail */
+.rail-count { flex: none; min-width: 1.4rem; margin-left: auto; padding: 0 .4rem; border-radius: 999px; background: var(--due-text); color: var(--panel); font-size: .76rem; font-weight: 750; line-height: 1.4rem; text-align: center; }
+.rail-count.late { background: var(--late-text); } .rail-count:empty { display: none; }
+.rail-toggle { display: none; }
+.rail-tip { position: absolute; left: calc(100% + .5rem); translate: 0 -50%; padding: .3rem .65rem; border: 1px solid var(--pop-edge, var(--rail-edge)); border-radius: 7px; background: var(--panel); color: var(--text); box-shadow: var(--pop-shadow); font-size: .86rem; font-weight: 600; line-height: 1.35; white-space: nowrap; pointer-events: none; animation: skeleton-in var(--motion-fast) backwards; }
+.rail-foot { flex: none; padding: .5rem; border-top: 1px solid var(--border); }
+@media (min-width: 1240px) {
+  .shell { display: flex; align-items: flex-start; } .work { flex: 1 1 0; min-width: 0; }
+  .scrim, .rail-head, .top .menu-btn { display: none; }
+  .rail, .rail:not(.open) { position: sticky; inset: auto; top: calc(var(--bar) + var(--notice, 0px)); z-index: 39; flex: none; box-sizing: content-box; width: var(--rail-wide); height: calc(100vh - var(--bar) - var(--notice, 0px)); height: calc(100dvh - var(--bar) - var(--notice, 0px)); padding-bottom: 0; box-shadow: var(--rail-shadow);
+    transform: none; visibility: visible; transition: width var(--motion-slow); }
+  .rail.slim, .rail.slim:not(.open) { width: var(--rail-slim); }
+  .rail-toggle { display: flex; margin: .6rem .5rem 0; color: var(--muted); font-size: .92em; } .rail-toggle .rail-icon { font-size: 1rem; }
+  .rail-item { min-height: 40px; }
+  .rail-label, .menu-name, .menu-caret { transition: opacity var(--motion-fast); } .rail.slim :is(.rail-label, .menu-name, .menu-caret) { opacity: 0; }
+  .rail.slim .rail-count { position: absolute; left: 1.55rem; top: .15rem; min-width: 1.15rem; padding: 0 .25rem; font-size: .68rem; line-height: 1.15rem; box-shadow: 0 0 0 2px var(--panel); }
+  .rail-arrow { transform-origin: 14.75px 12px; transition: transform var(--motion-base); } .rail.slim .rail-arrow { transform: scaleX(-1); }
+  /* the hosted demo's strip stays above the bar here, so the rail is as high as what is left */
+  body:has(> .demo-notice) { --notice: 2.4rem; } .demo-notice { position: sticky; top: 0; z-index: 41; height: var(--notice); } .demo-notice ~ #app .top { top: var(--notice); }
+}
+
+/* the profile: avatar and name at the foot of the navigation panel, with a menu that opens upwards (on click only) */
 .menu { position: relative; min-width: 0; display: flex; flex: 0 1 auto; }
-.menu-trigger { font-weight: 600; display: inline-flex; align-items: center; gap: .3rem; min-width: 0; max-width: 280px; }
-.menu-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.menu-caret { flex: none; }
-.menu-list { position: absolute; left: 0; top: calc(100% + 4px); width: max-content; min-width: min(220px, calc(100vw - 16px)); max-width: calc(100vw - 16px); overflow-wrap: anywhere; z-index: 20; display: flex; flex-direction: column; padding: .35rem; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: 0 6px 20px rgba(0, 0, 0, .16); }
+.menu-trigger { flex: 1 1 auto; display: inline-flex; align-items: center; gap: .65rem; min-width: 0; min-height: 3rem; overflow: hidden; text-align: left; } .btn.menu-trigger { padding: .4rem .45rem; } /* the badge stands in the middle of a slim panel */
+.menu-trigger[aria-expanded="true"] { background: var(--off-bg); }
+.menu-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.menu-caret { flex: none; color: var(--muted); font-size: 1.15em; }
+/* Low and compact: every group is one row, or a list that scrolls by itself when it is long. In the drawer the menu is as wide as the
+   chip; beside a docked rail it may be wider. */
+.menu-list { position: absolute; left: 0; bottom: calc(100% + .4rem); width: 100%; max-height: calc(100vh - var(--bar) - var(--notice, 0px) - 5rem); max-height: calc(100dvh - var(--bar) - var(--notice, 0px) - 5rem); overflow: hidden auto; overscroll-behavior: contain; z-index: 20; padding: .3rem .4rem .4rem; background: var(--panel); border: 1px solid var(--pop-edge, var(--rail-edge)); border-radius: 12px; box-shadow: var(--pop-shadow); }
+.menu-label { padding: .3rem .4rem .15rem; color: var(--muted); font-size: .74rem; font-weight: 600; letter-spacing: .02em; line-height: 1.3; }
+.menu-profiles { max-height: min(9.6rem, 30vh); overflow-y: auto; overscroll-behavior: contain; }
+.menu-profiles .menu-item, .menu-actions .menu-item { min-height: 2.1rem; padding: .25rem .4rem; } .menu-actions .menu-item { white-space: nowrap; }
+.menu-who { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; line-height: 1.3; }
+.menu-profile { display: flex; align-items: center; gap: .6rem; width: 100%; } .menu-profile .avatar { width: 1.75rem; height: 1.75rem; font-size: .72rem; }
+.menu-tick { flex: none; color: var(--accent); }
+.menu-list .menu-item:focus-visible { outline-offset: -2px; } /* a list that scrolls would cut it off */
+/* each level in its own canvas and text, so the row itself goes from the lightest dark to black; the picked one has a ring. In Light
+   the menu has none of it (themes.ts) */
+.level-row { display: flex; gap: .35rem; padding: .1rem .4rem .15rem; }
+.level-pick { flex: 1 1 0; min-height: 1.95rem; padding: 0 .35rem; border: 1px solid var(--rail-edge); border-radius: 7px; background: var(--own-canvas); color: var(--own-ink); font: inherit; font-size: .78rem; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.level-pick:not([aria-checked="true"]) { background: color-mix(in srgb, var(--own-canvas) var(--level-tint, 100%), var(--panel)); } /* on Pitch the navy of the other two would glow, so little of it is left there */
+.level-pick[aria-checked="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.menu-actions { display: grid; grid-template-columns: repeat(2, auto); gap: 0 .2rem; margin-top: .4rem; padding-top: .3rem; border-top: 1px solid var(--border); }
+@media (min-width: 1240px) { .menu-list { width: 20.5rem; } }
+/* the badge of a profile (avatars.ts): its initials, a crisp edge in the accent and, on the profile that is on, one soft halo (--halo, set
+   for each look). It stands still. The halo reaches no further than the free room around the badge, on the chip as in a row of the menu,
+   so it neither touches a neighbour nor is cut off. */
+.avatar { forced-color-adjust: none; flex: none; display: grid; place-items: center; width: 2rem; height: 2rem; border: 1px solid color-mix(in srgb, var(--accent) 82%, var(--panel)); border-radius: 50%; overflow: hidden; background: color-mix(in srgb, var(--accent) 13%, var(--panel)); color: var(--text); font-size: .76rem; font-weight: 650; line-height: 1; letter-spacing: .03em; white-space: nowrap; }
+.menu-trigger .avatar { box-shadow: 0 0 6px var(--halo); } .menu-profile.current .avatar { box-shadow: 0 0 3px var(--halo); } button.menu-profile .avatar { border-color: var(--border-hover); background: var(--off-bg); }
+.av-text { margin-right: -.03em; text-box: trim-both cap alphabetic; } /* centred by its capitals, without the space after the last one */
 .menu-list[hidden] { display: none; }
 /* inline duplicate-profile warning under the name field (wraps on narrow screens, never overflows) */
 .inline-warn { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .5rem .75rem; border: 1px solid var(--warn); border-radius: 8px; background: var(--warn-bg); color: var(--warn-text); font-size: .9em; overflow-wrap: anywhere; min-width: 0; }
@@ -116,14 +240,10 @@ code { background: var(--off-bg); padding: 1px 5px; border-radius: 4px; font-siz
 .confirm-panel.danger .confirm-title, .confirm-panel.danger .confirm-points { color: var(--err); }
 .confirm-panel.danger .confirm-points li:last-child { font-weight: 600; }
 .confirm-actions { flex-wrap: wrap; }
-.btn.danger-solid { background: var(--err); border-color: var(--err); color: #fff; font-weight: 600; }
-:root[data-theme="dark"] .btn.danger-solid { color: var(--bg); }
-.menu-label { color: var(--muted); font-size: .78em; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; padding: .35rem .6rem .2rem; }
+.btn.danger-solid { background: var(--err); border-color: var(--err); color: var(--err-ink); font-weight: 600; }
 .menu-item { font: inherit; text-align: left; padding: .45rem .6rem; border: 0; border-radius: 6px; background: none; color: var(--text); cursor: pointer; }
 button.menu-item:focus-visible, button.menu-item:active { background: var(--off-bg); }
 .menu-item.current { font-weight: 600; cursor: default; }
-.menu-item.muted-item { color: var(--muted); font-size: .9em; }
-.menu-sep { border: 0; border-top: 1px solid var(--border); margin: .35rem 0; }
 
 /* Entry screen (no active profile). The top strip (same height and side padding as the workspace header) holds the
    theme toggle at the far right of the viewport. The body below it is 100dvh minus that strip, and `margin: auto` on
@@ -150,8 +270,7 @@ button.menu-item:focus-visible, button.menu-item:active { background: var(--off-
 .entry-motif { grid-area: motif; display: block; width: min(100%, 340px); justify-self: center; animation: card-float 3600ms ease-in-out infinite; will-change: transform; }
 .entry-features { grid-area: features; list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .6rem; min-width: 0; }
 .entry-card { grid-area: card; min-width: 0; }
-.entry .panel { animation: none; padding: 1.25rem; box-shadow: 0 16px 38px -18px rgba(15, 23, 42, .34); } /* the stage animates as one unit */
-:root[data-theme="dark"] .entry .panel { box-shadow: 0 16px 38px -18px rgba(0, 0, 0, .7); }
+.entry .panel { animation: none; padding: 1.25rem; box-shadow: var(--entry-lift); } /* the stage animates as one unit */
 @media (min-width: 860px) {
   .entry .entry-stage { max-width: 960px; }
   .entry .entry-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 450px); column-gap: 2.5rem; align-items: start;
@@ -183,8 +302,8 @@ button.menu-item:focus-visible, button.menu-item:active { background: var(--off-
 .motif-chevron.soft { opacity: .5; }
 .menu-host { display: contents; }
 
-/* Transition greeting: just text floating at the centre of an OPAQUE canvas (var(--bg): #f4f6f9 light / #0b0f19
-   dark), so nothing of the page behind shows. No box, border or shadow. Click or Escape skips it. Colour is the
+/* Transition greeting: just text floating at the centre of an OPAQUE canvas (the theme's own, var(--bg)), so nothing
+   of the page behind shows. No box, border or shadow. Click or Escape skips it. Colour is the
    only thing that tells the kinds apart: welcome = accent, forget = green, delete = red. Only opacity and
    transform animate (the drift is switched off by the global prefers-reduced-motion rule). */
 .transition-host { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; padding: 1.5rem; cursor: pointer;
@@ -199,11 +318,6 @@ html.greeting-open { overflow: hidden; } /* no page scrollbar left uncovered bes
 .transition-host.forget .transition-text { color: var(--ok-text); font-weight: 600; }
 .transition-host.delete .transition-text { color: var(--err); font-weight: 900; letter-spacing: -.02em; text-shadow: 0 0 .6em color-mix(in srgb, var(--err) 38%, transparent); }
 .transition-hint { position: absolute; left: 0; right: 0; bottom: max(1.25rem, env(safe-area-inset-bottom)); margin: 0; padding: 0 1rem; text-align: center; color: var(--muted); font-size: .85rem; pointer-events: none; }
-
-/* footer: subtle System Health entry point */
-.foot { max-width: 1280px; margin: 1rem auto 0; padding: .75rem 1rem 1.5rem; border-top: 1px solid var(--border); font-size: .85em; }
-.health-link { color: var(--muted); text-decoration: none; }
-.health-link:focus-visible, .health-link.active { color: var(--accent); text-decoration: underline; }
 
 .row { display: flex; gap: .5rem; align-items: center; } .row.between { justify-content: space-between; } .row.end { justify-content: flex-end; }
 .row.wrap { flex-wrap: wrap; } .grow { flex: 1; } .stack { display: flex; flex-direction: column; gap: 1rem; } .stack.tight { gap: .5rem; margin-bottom: 1rem; }
@@ -222,6 +336,7 @@ html.greeting-open { overflow: hidden; } /* no page scrollbar left uncovered bes
 .form { display: flex; flex-direction: column; gap: .75rem; } .form.grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem 1rem; } .span2 { grid-column: 1 / -1; }
 .field { display: flex; flex-direction: column; gap: .2rem; min-width: 0; } .field .lbl { font-weight: 600; font-size: .88em; } .hint { color: var(--muted); }
 input:not([type=checkbox]), select { font: inherit; padding: .5rem .6rem; border-radius: 8px; border: 1px solid var(--field-border); background: var(--bg); color: var(--text); min-height: 38px; width: 100%; min-width: 0; }
+::placeholder { color: var(--placeholder); opacity: 1; } /* the browser's own grey is too weak on every canvas here */
 input:disabled, select:disabled { opacity: .55; cursor: not-allowed; }
 .hint.at-limit { color: var(--err); }
 .override-note { color: var(--muted); font-size: .8em; font-style: italic; overflow-wrap: anywhere; }
@@ -267,10 +382,9 @@ dialog .toasts { top: calc(.75rem + env(safe-area-inset-top, 0px)); bottom: auto
 .toast.warn, .toast.removed { border-color: var(--due-line); border-left: 4px solid var(--due); } .toast.warn strong, .toast.removed strong { color: var(--due-text); }
 .toast.error { border-color: var(--late-line); border-left: 4px solid var(--late); } .toast.error strong { color: var(--late-text); }
 .toast.info { border-color: var(--spend-line); border-left: 4px solid var(--accent); } .toast.info strong { color: var(--spend-text); }
-.toast .x, .banner .x { position: absolute; top: 2px; right: 6px; border: 0; background: none; color: var(--muted); font-size: 1.2rem; cursor: pointer; }
-.banner.dismissible { position: relative; padding-right: 2.25rem; } .banner .x { color: inherit; }
-dialog.dlg { border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); color: var(--text); padding: 1rem; width: min(440px, calc(100vw - 1.5rem)); }
-dialog.dlg.wide { width: min(760px, calc(100vw - 1.5rem)); max-height: 92vh; } dialog::backdrop { background: rgba(0, 0, 0, .45); }
+.toast .x { position: absolute; top: 2px; right: 6px; border: 0; background: none; color: var(--muted); font-size: 1.2rem; cursor: pointer; }
+dialog.dlg { border: 1px solid var(--pop-edge, var(--border)); border-radius: var(--radius); background: var(--panel); color: var(--text); padding: 1rem; width: min(440px, calc(100vw - 1.5rem)); }
+dialog.dlg.wide { width: min(760px, calc(100vw - 1.5rem)); max-height: 92vh; } dialog::backdrop { background: var(--scrim, rgba(0, 0, 0, .45)); }
 
 [hidden] { display: none !important; }
 
@@ -287,7 +401,7 @@ dialog.dlg.wide { width: min(760px, calc(100vw - 1.5rem)); max-height: 92vh; } d
 .fact dd { margin: 0; }
 .kebab { flex: none; }
 .kebab-btn { min-width: 36px; min-height: 36px; padding: 0; font-size: 1.2rem; line-height: 1; color: var(--muted); }
-.kebab-list { position: fixed; z-index: 60; min-width: 150px; display: flex; flex-direction: column; padding: .3rem; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: 0 6px 20px rgba(0, 0, 0, .16); }
+.kebab-list { position: fixed; z-index: 60; min-width: 150px; display: flex; flex-direction: column; padding: .3rem; background: var(--panel); border: 1px solid var(--pop-edge, var(--border)); border-radius: var(--radius); box-shadow: 0 6px 20px rgba(0, 0, 0, .16); }
 .kebab-list .menu-item { padding: .5rem .7rem; }
 .menu-item.danger { color: var(--err); }
 
@@ -313,7 +427,7 @@ dialog.dlg.wide { width: min(760px, calc(100vw - 1.5rem)); max-height: 92vh; } d
 .btn.highlight { border-color: var(--accent); color: var(--accent); font-weight: 600; }
 .note { display: block; margin-top: .3rem; padding: .4rem .6rem; border-radius: 8px; background: var(--off-bg); color: var(--text); font-size: .85em; }
 .combo { position: relative; min-width: 0; }
-.combo-list { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 30; max-height: 264px; overflow-y: auto; list-style: none; margin: 0; padding: .3rem; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: 0 6px 20px rgba(0, 0, 0, .16); }
+.combo-list { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 30; max-height: 264px; overflow-y: auto; list-style: none; margin: 0; padding: .3rem; background: var(--panel); border: 1px solid var(--pop-edge, var(--border)); border-radius: var(--radius); box-shadow: 0 6px 20px rgba(0, 0, 0, .16); }
 .combo-opt { display: flex; justify-content: space-between; align-items: baseline; gap: .75rem; padding: .5rem .6rem; border-radius: 6px; cursor: pointer; }
 .combo-opt.active, .combo-opt:active { background: var(--off-bg); }
 .combo-label { min-width: 0; overflow-wrap: anywhere; }
@@ -358,7 +472,7 @@ dialog.slip { border: 1px solid var(--tone-line); border-radius: var(--radius); 
   width: min(420px, calc(100vw - 1.5rem)); opacity: 0; transform: translateY(8px) scale(.98);
   transition: opacity var(--slip-ms) ease-out, transform var(--slip-ms) ease-out; }
 dialog.slip.open { opacity: 1; transform: none; }
-dialog.slip::backdrop { background: rgba(2, 6, 23, .5); opacity: 0; transition: opacity var(--slip-ms) ease-out; }
+dialog.slip::backdrop { background: var(--behind, rgba(2, 6, 23, .5)); opacity: 0; transition: opacity var(--slip-ms) ease-out; }
 dialog.slip.open::backdrop { opacity: 1; }
 .slip-card { padding: 1rem 1.1rem 1.1rem 1.25rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: .8rem; } .slip-card > * { margin: 0; }
 .slip-head { display: flex; align-items: flex-start; justify-content: space-between; gap: .5rem; }
@@ -404,7 +518,7 @@ dialog.slip.open::backdrop { opacity: 1; }
   .layered select:disabled { cursor: not-allowed; }
   .layered select::picker-icon { content: ""; flex: none; width: .42rem; height: .42rem; margin: -.2rem .15rem 0 0; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform var(--motion-fast); }
   .layered select:open::picker-icon { transform: translateY(.2rem) rotate(-135deg); }
-  .layered select::picker(select) { min-width: anchor-size(self-inline); max-width: calc(100vw - 1rem); max-height: min(20rem, 60vh); margin-block: 4px; padding: .3rem; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius);
+  .layered select::picker(select) { min-width: anchor-size(self-inline); max-width: calc(100vw - 1rem); max-height: min(20rem, 60vh); margin-block: 4px; padding: .3rem; overflow-y: auto; border: 1px solid var(--pop-edge, var(--border)); border-radius: var(--radius);
     background: var(--panel); color: var(--text); box-shadow: var(--pop-shadow); opacity: 0; transform: translateY(-4px);
     transition: opacity var(--motion-fast), transform var(--motion-fast), overlay var(--motion-fast) allow-discrete, display var(--motion-fast) allow-discrete; }
   .layered select:open::picker(select) { opacity: 1; transform: none; }
@@ -423,7 +537,7 @@ dialog.slip.open::backdrop { opacity: 1; }
 .txn-page .date-btn { position: absolute; right: .3rem; top: 50%; width: 2rem; height: 2rem; margin-top: -1rem; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; }
 .txn-page .date-btn::before { content: ""; display: block; width: 1rem; height: .95rem; margin: auto; border: 1.5px solid currentColor; border-radius: 3px; background: linear-gradient(currentColor 0 0) 0 .2rem / 100% 1.5px no-repeat; }
 .txn-page .date-btn[aria-expanded="true"] { background: var(--spend-bg); color: var(--spend-text); } .txn-page .date-btn:disabled { opacity: .5; cursor: not-allowed; }
-.txn-page .cal { position: fixed; inset: auto; margin: 0; width: min(18.5rem, calc(100vw - 1rem)); padding: .6rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); color: var(--text);
+.txn-page .cal { position: fixed; inset: auto; margin: 0; width: min(18.5rem, calc(100vw - 1rem)); padding: .6rem; border: 1px solid var(--pop-edge, var(--border)); border-radius: var(--radius); background: var(--panel); color: var(--text);
   box-shadow: var(--pop-shadow); opacity: 0; transform: translateY(-4px);
   transition: opacity var(--motion-fast), transform var(--motion-fast), overlay var(--motion-fast) allow-discrete, display var(--motion-fast) allow-discrete; }
 .txn-page .cal:popover-open { opacity: 1; transform: none; }
@@ -453,19 +567,67 @@ dialog.slip.open::backdrop { opacity: 1; }
 .emi-sched li.upcoming { color: var(--muted); }
 .list-count { margin: .25rem 0 0; }
 
-/* The layered look, shared by the pages whose root has .layered (Overview, Transactions, Rewards, Budget Plotter, Setup); no other page changes. A tone (what a figure means, see the tokens) sets four properties that
+/* The layered look, shared by the pages whose root has .layered (all those of the navigation panel) and by the System Health card under them; no other page changes. A tone (what a figure means, see the tokens) sets four properties that
    rails, tints and pills are drawn from. Panels are opaque: the backdrop never shows behind a table or an input. */
+.layered { --bar: color-mix(in srgb, var(--border-hover) 42%, transparent); } /* quiet, on a card as on a tint */
 .layered, .budget-page.slip { --tone: var(--border-hover); --tone-text: var(--off); --tone-bg: var(--off-bg); --tone-line: var(--border); }
 .layered .tone-late, .budget-page.tone-late, .setup-page.tone-late, .txn-page.tone-late { --tone: var(--late); --tone-text: var(--late-text); --tone-bg: var(--late-bg); --tone-line: var(--late-line); }
-.layered .tone-due, .budget-page.tone-due, .txn-page.tone-due { --tone: var(--due); --tone-text: var(--due-text); --tone-bg: var(--due-bg); --tone-line: var(--due-line); }
+.layered .tone-due, .layered.tone-due, .budget-page.tone-due, .txn-page.tone-due { --tone: var(--due); --tone-text: var(--due-text); --tone-bg: var(--due-bg); --tone-line: var(--due-line); }
 .layered .tone-clear, .budget-page.tone-clear, .txn-page.tone-clear { --tone: var(--clear); --tone-text: var(--clear-text); --tone-bg: var(--clear-bg); --tone-line: var(--clear-line); }
 .layered .tone-reward, .setup-page.tone-reward { --tone: var(--reward); --tone-text: var(--reward-text); --tone-bg: var(--reward-bg); --tone-line: var(--reward-line); }
 .layered .tone-now { --tone: var(--accent); }
 .layered .tone-spend, .setup-page.tone-spend, .txn-page.tone-spend { --tone: var(--accent); --tone-text: var(--spend-text); --tone-bg: var(--spend-bg); --tone-line: var(--spend-line); }
 /* two still washes on opposite corners of the viewport, under every surface */
-.layered::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
-  background: radial-gradient(min(56rem, 95vw) 32rem at 0 0, var(--wash-a), transparent 72%), radial-gradient(min(52rem, 95vw) 32rem at 100% 100%, var(--wash-b), transparent 72%); }
+.layered::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; background-color: var(--canvas, transparent);
+  background-image: radial-gradient(min(56rem, 95vw) 32rem at 0 0, var(--wash-a), transparent 72%), radial-gradient(min(52rem, 95vw) 32rem at 100% 100%, var(--wash-b), transparent 72%); }
 .layered .panel { box-shadow: var(--lift); }
+/* Light mode is stronger in the workspace than on the entry screen: a greyer canvas, darker hairlines and small print, deeper shadows,
+   fuller tints. It is the same on every page, so nothing changes shade on the way from one to another. Dark has the values of its
+   level there. */
+:root[data-theme="light"] :is(.layered, .slip) { --canvas: #e8edf4; --border: #bcc8d6; --border-hover: #8494a8; --field-border: #a5b3c4; --field-border-hover: #64748b; --muted: #475569;
+  --lift: inset 0 1px 0 #fff, 0 1px 3px rgba(15, 23, 42, .12), 0 18px 32px -20px rgba(15, 23, 42, .5);
+  --clear-bg: #e0f5f1; --clear-line: #7cc4b8; --due-bg: #fff1d6; --due-line: #dcab4e; --late-bg: #ffe7e2; --late-line: #ea9586; --reward-bg: #ebe7ff; --reward-line: #ada0f0; --spend-line: #8fb3f7; }
+/* what a row or a card offers: small, with an edge that shows without pointing at it */
+.btn.outlined { border-color: color-mix(in srgb, var(--muted) 65%, var(--panel)); font-weight: 600; }
+
+/* What is wrong right now, at the top of a page (healthCallout.ts): a filled box with a full edge and a heavy rail in its tone, and a
+   solid button, so that it cannot be taken for one more card. Amber for warnings, coral when figures may be wrong. */
+.callout-host { max-width: 1280px; margin: 0 auto; padding: 1rem 1rem 0; } .callout-host::before { content: none; } .callout-host:empty { display: none; }
+.callout { display: flex; align-items: center; gap: .6rem .9rem; padding: .8rem .8rem .8rem 1.1rem; border: 1px solid var(--tone); border-radius: var(--radius); background: var(--tone-bg); box-shadow: inset 5px 0 0 var(--tone), var(--lift); }
+.callout-mark { flex: none; align-self: flex-start; width: 1.7rem; height: 1.7rem; border-radius: 50%; background: var(--tone-text); color: var(--tone-bg); font-weight: 800; line-height: 1.7rem; text-align: center; }
+.callout-body { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; } .callout-title { display: block; color: var(--tone-text); font-size: 1.02rem; line-height: 1.35; padding-top: .15rem; }
+.callout-body :is(li, p) { text-wrap: pretty; } .callout-body p { margin: .25rem 0 0; } .callout-body ul { list-style: none; margin: .3rem 0 0; padding: 0; } .callout-body li + li { margin-top: .3rem; } .callout-fix { margin-top: .1rem; }
+.layered .callout-go { flex: none; min-height: 36px; padding-inline: .9rem; border-color: var(--tone-text); background: var(--tone-text); color: var(--tone-bg); font-weight: 700; white-space: nowrap; }
+.callout-hide { flex: none; align-self: flex-start; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--tone-text); font: inherit; font-size: 1.3rem; line-height: 1; cursor: pointer; }
+.callout :focus-visible { outline-color: var(--tone-text); }
+@media (max-width: 640px) { .layered .tone-due .callout-text { display: none; } .callout { flex-wrap: wrap; padding-right: .5rem; } .callout-mark { display: none; } .callout-body { flex: 1 1 0; } .callout-hide { order: 1; margin: -.3rem 0 0; } .layered .callout-go { order: 2; flex: 1 0 100%; margin-right: .3rem; } }
+
+/* The frame of a page while it loads (skeleton.ts): its headings and panels are there at once, the bars after a moment (BARS_AFTER_MS), so
+   that a quick answer shows none of them. A bar is as wide and as high as the words that come; a row, as the two lines and the figure of
+   a list. What takes their place is simply there: a page neither fades in when it is come to nor blinks when something is saved. */
+.skeleton, .bone, .callout-room { animation: skeleton-in var(--motion-base) var(--wait, var(--bars-after)) backwards; } @keyframes skeleton-in { from { opacity: 0; } }
+.skeleton-row { display: grid; grid-template-columns: minmax(0, 1fr) 5rem; align-items: center; gap: .7rem 1rem; padding: .85rem .25rem .85rem 1rem; } .skeleton-row + .skeleton-row { border-top: 1px solid var(--border); }
+.skeleton-row span { height: .85rem; max-width: 100%; border-radius: 5px; background: var(--bar); } .skeleton-row span:nth-child(1) { width: 11rem; } .skeleton-row span:nth-child(2) { grid-row: 2; width: 17rem; height: .7rem; } .skeleton-row span:nth-child(3) { grid-area: 1 / 2 / span 2; height: 1rem; }
+.bone { display: inline-block; max-width: 100%; overflow: hidden; white-space: nowrap; vertical-align: bottom; color: transparent; background: var(--bar); clip-path: inset(.22em 0 .2em round .3em); user-select: none; }
+.bone, .skeleton-row span { forced-color-adjust: none; } /* else the words that give a bar its width would be seen */
+.callout-room { border: 1px solid var(--border); border-radius: var(--radius); background: color-mix(in srgb, var(--panel) 55%, transparent); }
+.work .panel, .health-host .panel { animation: none; } .work [aria-busy="true"] { cursor: progress; }
+/* a part of a page that is loaded anew keeps what it had meanwhile, faded once that takes a moment */
+.layered [aria-busy="true"]:not(:has(.skeleton)) { opacity: .6; transition: opacity var(--motion-base) var(--bars-after); }
+.content:focus { outline: none; } /* it is given the focus of a control that went with the page before */
+
+/* System Health, a card on every page (healthCard.ts): how the latest checks went, in the tone of it, and the way to all of them. On
+   Setup it is a column beside the coverage, with its button at the foot. Under the other pages it is as wide as they are, so what it
+   says and its button stand side by side. */
+.health-host { max-width: 1280px; margin: 0 auto; padding: 0 1rem 1.5rem; } .health-host::before { content: none; } /* the page has the washes */
+.layered .health-card { display: flex; flex-direction: column; padding-left: 1.2rem; border-color: var(--tone-line); box-shadow: inset 3px 0 0 var(--tone), var(--lift); }
+.health-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem .75rem; } .health-card h2 { margin: 0; }
+.health-card p { margin: .45rem 0 0; } .health-card p + p { margin-top: .15rem; } .health-body { margin-bottom: .7rem; }
+.health-found { list-style: none; margin: .45rem 0 0; padding: 0; overflow-wrap: anywhere; } .health-found li + li { margin-top: .3rem; } .health-found strong { display: block; color: var(--tone-text); font-size: .92em; }
+.health-open { align-self: flex-start; margin-top: auto; }
+.health-host .health-card { flex-direction: row; align-items: center; gap: .75rem 1.5rem; } .health-host .health-body { flex: 1 1 auto; min-width: 0; margin: 0; }
+.health-host .health-head { justify-content: flex-start; } .health-host .health-open { flex: none; align-self: center; margin: 0; }
+@media (max-width: 640px) { .health-host .health-card { flex-direction: column; align-items: stretch; } .health-host .health-open { align-self: flex-start; } }
 /* slide.ts sets the row's height in px while it moves, and takes it off again at the end. Only then is anything clipped: a
    list that drops out of a box inside must not be. */
 .layered .slide { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; }
@@ -526,13 +688,8 @@ dialog.slip.open::backdrop { opacity: 1; }
 
 /* Rewards: at a glance, then the latest period of each cap (older ones on demand), then the ledger. */
 .rewards-page { font-variant-numeric: tabular-nums; }
-/* Light mode, on this page only: a greyer canvas, darker hairlines and small print, deeper shadows, fuller tints, and dark
-   marks on the cap meter that stand out of the bar. Dark mode keeps the values of :root. */
-:root:not([data-theme="dark"]) .rewards-page { --canvas: #e8edf4; --border: #bcc8d6; --border-hover: #8494a8; --field-border: #a5b3c4; --field-border-hover: #64748b; --muted: #475569;
-  --lift: inset 0 1px 0 #fff, 0 1px 3px rgba(15, 23, 42, .12), 0 18px 32px -20px rgba(15, 23, 42, .5); --row-lift: 0 1px 2px rgba(15, 23, 42, .1), 0 8px 14px -10px rgba(15, 23, 42, .3);
-  --clear-bg: #e0f5f1; --clear-line: #7cc4b8; --due-bg: #fff1d6; --due-line: #dcab4e; --late-bg: #ffe7e2; --late-line: #ea9586; --reward-bg: #ebe7ff; --reward-line: #ada0f0; --spend-line: #8fb3f7;
-  --track-line: 38%; --tick: #1e293b; --tick-out: -3px; --tick-halo: 0 0 0 1px #fff; }
-.rewards-page::before { background-color: var(--canvas, transparent); }
+/* Light mode, on this page only: lifted rows, and dark marks on the cap meter that stand out of the bar */
+:root[data-theme="light"] .rewards-page { --row-lift: 0 1px 2px rgba(15, 23, 42, .1), 0 8px 14px -10px rgba(15, 23, 42, .3); --track-line: 38%; --tick: #1e293b; --tick-out: -3px; --tick-halo: 0 0 0 1px #fff; }
 .rewards-page .rw-tiles { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1.1fr) minmax(0, 1fr); gap: .75rem; }
 .rewards-page .rw-tile { min-width: 0; padding: .7rem .9rem .75rem 1.1rem; border: 1px solid var(--tone-line); border-radius: var(--radius); background: var(--tone-bg); box-shadow: inset 3px 0 0 var(--tone); overflow-wrap: anywhere; --gap: var(--tone-bg); }
 .rewards-page .rw-label { color: var(--tone-text); font-size: .85em; font-weight: 600; }
@@ -627,6 +784,15 @@ dialog.slip.open::backdrop { opacity: 1; }
   .txn-page .txn-entry { grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); }
   .txn-page .txn-entry > .tone-clear .form.grid2 { grid-template-columns: minmax(0, 1fr); }
 }
+/* nine columns do not fit on a tablet: each cycle is a box with three */
+@media (min-width: 721px) and (max-width: 940px) {
+  .overview .statements :is(table, tbody, td) { display: block; } .overview .statements thead { position: absolute; left: -9999px; }
+  .overview .statements tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 1.5rem; margin-bottom: .6rem; padding: .35rem .75rem; border: 1px solid var(--border); border-radius: 8px; }
+  .overview .statements td { display: flex; justify-content: space-between; gap: .75rem; padding: .25rem 0; border: 0; text-align: right; } .overview .statements td::before { content: attr(data-label); flex: none; color: var(--muted); font-weight: 600; }
+}
+@media (max-width: 480px) { /* the two dropdowns of the history side by side, Filter under them */
+  .txn-page .history-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; } .txn-page .filter-select { width: 100%; min-width: 0; } .txn-page .history-controls .fold { justify-self: start; }
+}
 @media (max-width: 720px) {
   .txn-page .cal-day { height: 2.5rem; } .layered option { min-height: 44px; }
   .txn-page .band-head { margin: -.75rem -.75rem .75rem; padding: .65rem .75rem .7rem .95rem; }
@@ -634,6 +800,7 @@ dialog.slip.open::backdrop { opacity: 1; }
   .txn-page .txn-item { align-items: start; } .txn-page .txn-item .item-main { display: block; } .txn-page .txn-item .txn-tags { margin-top: .35rem; }
   .txn-page .txn-amt { padding-top: .1rem; } .txn-page .txn-item { grid-template-columns: minmax(0, 1fr) auto auto; } .emi-row { padding-top: 0; }
 }
+@media (forced-colors: active) { .level-pick[aria-checked="true"] { outline: 2px solid Highlight; } } /* its ring is a shadow or a colour of ours: neither is drawn there */
 @media (forced-colors: active) { .overview .notify-row input { appearance: auto; } .overview .notify-row input::before { content: none; } }
 
 @media (max-width: 720px) {
@@ -642,7 +809,7 @@ dialog.slip.open::backdrop { opacity: 1; }
   .page-head .btn { flex: 1 1 auto; }
   .emi-sched li { grid-template-columns: 2rem 4rem minmax(0, 1fr); }
   .emi-sched li .badge { grid-column: 2 / -1; justify-self: start; white-space: normal; }
-  .content, .banner-host { padding: .6rem; } .panel { padding: .75rem; }
+  .content { padding: .6rem; } .callout-host { padding: .6rem .6rem 0; } .panel { padding: .75rem; } .health-host { margin-top: .4rem; padding: 0 .6rem 1.25rem; }
   /* tables become stacked cards on phones */
   table, thead, tbody, tr, th, td { display: block; } thead { position: absolute; left: -9999px; }
   tr { border: 1px solid var(--border); border-radius: 8px; margin-bottom: .6rem; padding: .25rem .5rem; }
@@ -662,7 +829,7 @@ dialog.slip.open::backdrop { opacity: 1; }
    transition, so a theme switch repaints at once. Panels never transform on hover: a transformed ancestor would
    mis-place the fixed ⋮ menu inside them. Reveals use `backwards` fill so no transform is left behind. */
 .btn { transition: transform var(--ease-ui), border-color var(--ease-ui), opacity var(--ease-ui); }
-.tabs a { transition: color var(--ease-ui), border-color var(--ease-ui); }
+.rail-item { transition: color var(--motion-fast), background-color var(--motion-fast); } .level-pick { transition: border-color var(--motion-fast), box-shadow var(--motion-fast); }
 input:not([type=checkbox]), select, .panel, .kpi-grid .kpi { transition: border-color var(--ease-ui); }
 button.menu-item, .combo-opt { transition: background-color var(--ease-ui); }
 /* Layered pages (motion tokens): states in --motion-fast, turns and fades in --motion-base, space in --motion-slow */
@@ -681,11 +848,13 @@ button.menu-item, .combo-opt { transition: background-color var(--ease-ui); }
   .btn.primary:hover:not(:disabled) { border-color: var(--accent-hover); }
   .panel:not(.import-panel):hover, .kpi-grid .kpi:hover { border-color: var(--border-hover); }
   input:not([type=checkbox]):hover:not(:disabled):not([aria-invalid="true"]), select:hover:not(:disabled) { border-color: var(--field-border-hover); }
-  .tabs a:hover:not(.active) { color: var(--text); border-color: var(--border-hover); }
+  .rail-item:hover:not(.active) { background: var(--off-bg); color: var(--text); } .level-pick:hover:not([aria-checked="true"]) { border-color: var(--border-hover); }
+  .layered .callout-go:hover:not(:disabled) { border-color: var(--text); } .callout-hide:hover { background: color-mix(in srgb, var(--tone) 22%, transparent); }
+  .btn.menu-btn:hover, .btn.menu-trigger:hover { transform: none; background: var(--off-bg); border-color: transparent; }
   button.menu-item:hover, .combo-opt:hover { background: var(--off-bg); }
   button.menu-item.danger:hover { background: var(--err-bg); }
   .overview .kpi-grid .kpi:hover { border-color: var(--tone); }
-  .layered .band:hover { border-color: var(--tone); }
+  .layered :is(.band, .health-card):hover { border-color: var(--tone); }
   .rewards-page .rw-chip:hover { border-color: var(--accent); }
   .txn-page .cal-day:hover:not(:disabled, [aria-selected="true"]), .txn-page .date-btn:hover:not(:disabled) { background: var(--off-bg); }
   .txn-page .del-btn:hover:not(:disabled) { border-color: var(--late-text); }
@@ -697,7 +866,6 @@ button.menu-item, .combo-opt { transition: background-color var(--ease-ui); }
 }
 
 @keyframes reveal { from { opacity: 0; transform: translateY(6px); } }
-@keyframes bar-fill { from { transform: scaleX(0); } }
 @keyframes float-in { from { opacity: 0; transform: translateY(10px); } }
 @keyframes drift { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-10px); } }
 @keyframes entry-in { from { opacity: 0; transform: translateY(12px) scale(.985); } }
@@ -719,11 +887,9 @@ button.menu-item, .combo-opt { transition: background-color var(--ease-ui); }
 .entry-intro-play .entry-tagline, .entry-intro-play .entry-grid { animation: entry-in 800ms cubic-bezier(0.16, 1, 0.3, 1) 1000ms backwards; }
 .panel, dialog.dlg[open] { animation: reveal 220ms ease-out backwards; }
 .disclosure[open] > .disclosure-body, .emi-detail, .menu-list, .kebab-list, .combo-list { animation: reveal 160ms ease-out backwards; }
-.rewards-page :is(.latest, .rw-tile) .cap-fill { animation: bar-fill var(--motion-slow) backwards; }
-.rewards-page .caps, .rewards-page .led-list { animation: reveal var(--motion-fast) backwards; }
 .rewards-page .rw-chip { transition: background-color var(--motion-fast), border-color var(--motion-fast); }
 
-/* Light <-> Dark cross-fade. themeFade.ts puts `theme-transitioning` on <html> for 240ms around a switch, so
+/* Cross-fade from one theme to another. themeFade.ts puts `theme-transitioning` on <html> for 240ms around a switch, so
    surfaces, text, borders and shadows fade over 220ms (the entry backdrop colours too, being registered <color>
    properties on <html>) while hover/focus transitions stay snappy at all other times. Only offered when the user
    has not asked for reduced motion (themeFade.ts also skips the class then). */
@@ -737,9 +903,9 @@ button.menu-item, .combo-opt { transition: background-color var(--ease-ui); }
   }
 }
 
-/* Light <-> Dark with View Transitions (themeReveal.ts), both circles anchored on the toggle (--theme-x/--theme-y).
-   To Dark: the outgoing theme sits on top and closes into the toggle, uncovering the incoming one. To Light
-   (theme-expanding): the incoming theme sits on top and opens out of the toggle over the outgoing one. Element
+/* From one theme to another with View Transitions (themeReveal.ts), both circles anchored on the button pressed (--theme-x/--theme-y).
+   To a darker one: the outgoing theme sits on top and closes into the button, uncovering the incoming one. To a brighter one
+   (theme-expanding): the incoming theme sits on top and opens out of the button over the outgoing one. Element
    transitions are off meanwhile so the incoming theme is already in its final colours. */
 html.theme-revealing::view-transition { pointer-events: none; }
 html.theme-revealing::view-transition-old(root), html.theme-revealing::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
@@ -760,6 +926,9 @@ html.theme-revealing, html.theme-revealing *, html.theme-revealing *::before, ht
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
   .btn:hover, .btn:active { transform: none !important; }
+  /* a frame, and a part that is loaded anew, still wait before they show that they do, or a quick answer would make them flash */
+  .skeleton, .bone, .callout-room { animation: skeleton-in 1ms var(--wait, var(--bars-after)) backwards !important; }
+  .layered [aria-busy="true"]:not(:has(.skeleton)) { transition: opacity 1ms var(--bars-after) !important; }
   .layered .disclosure::details-content { transition: none !important; } /* `*` does not reach this pseudo-element */
   .layered select::picker(select) { transition: none !important; } /* nor these two */
   .layered select::picker-icon { transition: none !important; }
@@ -770,6 +939,9 @@ html.theme-revealing, html.theme-revealing *, html.theme-revealing *::before, ht
 .check-item { padding: .65rem 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
 .check-item:first-child { border-top: 0; }
 .check-item p { margin: .3rem 0 0; }
+/* on System Health each finding has a rail in its tone, like the rows of Quarantine */
+.health-page h1 + p { margin: .25rem 0 0; }
+.health-page .check-item { position: relative; padding: .75rem 0 .8rem 1rem; } .health-page .check-item::before { content: ""; position: absolute; left: 0; top: .8rem; bottom: .8rem; width: 3px; border-radius: 3px; background: var(--tone); }
 .check-item .how-to-fix, p.how-to-fix { color: var(--muted); font-size: .92em; }
 /* MCC fix: one offer per rule and code under the warning, then the receipt of what changed */
 .mcc-offers { list-style: none; margin: .5rem 0 0; padding: 0; }
@@ -784,19 +956,30 @@ html.theme-revealing, html.theme-revealing *, html.theme-revealing *::before, ht
 .show-all[open] .when-open { display: inline; }
 .how-to-fix strong { color: var(--text); }
 
-/* Quarantine: one line of the row in the list, a few in the dialog */
-.q-raw { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .9em; }
-.q-foot { margin-top: .5rem; }
 .text-link { color: var(--accent); }
-.q-detail { display: grid; gap: .6rem; overflow-wrap: anywhere; } .q-detail p { margin: 0; }
+a.btn { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+.back-link { display: inline-flex; align-items: center; gap: .35rem; min-height: 1.9rem; color: var(--accent); font-size: .9em; font-weight: 600; text-decoration: none; } .back-link::before { content: "‹" / ""; font-size: 1.25em; line-height: 1; } .back-link:hover { text-decoration: underline; }
+
+/* Quarantine: the rows an import left out. A rail and a pill in the tone of the row (amber: to correct in the file; grey: deleted by the
+   user before), and the row as it stands in the file set apart from what is said about it: one line of it in the list, a few in the dialog. */
+dialog.layered::before { content: none; }
+.quarantine-page h1 + p { margin: .25rem 0 0; } .quarantine-page .items { margin: 0; }
+.quarantine-page .q-row { position: relative; gap: .5rem 1rem; padding: .75rem .25rem .8rem 1rem; }
+.quarantine-page .q-row::before { content: ""; position: absolute; left: 0; top: .8rem; bottom: .8rem; width: 3px; border-radius: 3px; background: var(--tone); }
+.quarantine-page .q-raw, .quarantine-page .q-line { border: 1px solid var(--border); border-radius: 6px; background: color-mix(in srgb, var(--off-bg) 55%, var(--panel)); font-family: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace; font-size: .85em; }
+.quarantine-page .q-raw { width: fit-content; max-width: 100%; margin: .35rem 0 .3rem; padding: .15rem .5rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quarantine-page .q-line { padding: .55rem .75rem; line-height: 1.5; overflow-wrap: anywhere; }
+.quarantine-page .q-foot { padding-top: .6rem; border-top: 1px solid var(--border); }
+/* nothing there: said in the colour of good news, in a box as solid as a figure on the other pages */
+.quarantine-page .q-none { display: flex; align-items: center; gap: .85rem; padding: .85rem 1rem .9rem 1.2rem; border: 1px solid var(--tone-line); border-radius: var(--radius); background: var(--tone-bg); box-shadow: inset 3px 0 0 var(--tone); color: var(--tone-text); }
+.quarantine-page .q-none p { margin: 0; } .quarantine-page .q-none strong { color: var(--text); }
+.quarantine-page .q-none::before { content: "✓" / ""; flex: none; width: 1.7rem; height: 1.7rem; border-radius: 50%; background: var(--tone-text); color: var(--tone-bg); font-size: .95rem; font-weight: 800; line-height: 1.7rem; text-align: center; }
+.quarantine-page .q-wide { grid-column: 1 / -1; } .q-detail { overflow-wrap: anywhere; }
+@media (hover: hover) { .quarantine-page .q-row:hover { background: color-mix(in srgb, var(--off-bg) 60%, transparent); } } .quarantine-page .q-row { transition: background-color var(--motion-fast); }
 
 /* Budget Plotter: the target, what came of it, then the months, categories and merchants behind it. The detail dialog is a
-   `slip` with .budget-page of its own. Light mode has the values Rewards has; dark mode those of :root. */
-:root:not([data-theme="dark"]) .budget-page { --canvas: #e8edf4; --border: #bcc8d6; --border-hover: #8494a8; --field-border: #a5b3c4; --field-border-hover: #64748b; --muted: #475569;
-  --lift: inset 0 1px 0 #fff, 0 1px 3px rgba(15, 23, 42, .12), 0 18px 32px -20px rgba(15, 23, 42, .5);
-  --clear-bg: #e0f5f1; --clear-line: #7cc4b8; --due-bg: #fff1d6; --due-line: #dcab4e; --late-bg: #ffe7e2; --late-line: #ea9586; --spend-line: #8fb3f7; }
-.budget-page::before { background-color: var(--canvas, transparent); }
-.budget-page p { margin: .25rem 0 0; } .budget-page h2 { margin: 0; } .budget-results:focus { outline: none; } .budget-results[aria-busy] { opacity: .6; transition: opacity var(--motion-base); }
+   `slip` with .budget-page of its own. */
+.budget-page p { margin: .25rem 0 0; } .budget-page h2 { margin: 0; } .budget-results:focus { outline: none; }
 .budget-over { color: var(--err); } .budget-page .budget-over { color: var(--late-text); }
 .budget-page .tone-severe { --tone: var(--severe); --tone-text: var(--severe-text); --tone-bg: var(--severe-bg); --tone-line: var(--severe-line); }
 /* the boxes: under each a place of two lines, so that words coming or going move no button being clicked */
@@ -860,7 +1043,7 @@ html.theme-revealing, html.theme-revealing *, html.theme-revealing *::before, ht
    and its edge and shadow show on every side, not only below. */
 .budget-page.slip { width: min(560px, calc(100vw - 1.5rem)); max-height: calc(100dvh - 1.5rem); overflow-y: auto; font-variant-numeric: tabular-nums;
   border-color: color-mix(in srgb, var(--text) 26%, var(--panel)); background: var(--panel); box-shadow: inset 3px 0 0 var(--tone), inset 0 3px 0 var(--tone), 0 0 0 1px rgba(2, 6, 23, .4), 0 6px 28px rgba(2, 6, 23, .45), 0 32px 64px -12px rgba(2, 6, 23, .7); }
-.budget-page.slip::backdrop { background: rgba(2, 6, 23, .7); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); } .budget-page.slip .btn { transition: background-color var(--motion-fast), border-color var(--motion-fast); }
+.budget-page.slip::backdrop { background: var(--behind-more, rgba(2, 6, 23, .7)); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); } .budget-page.slip .btn { transition: background-color var(--motion-fast), border-color var(--motion-fast); }
 .budget-detail .slip-cell dd { font-size: 1.15rem; font-weight: 700; }
 .budget-detail .budget-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: .75rem 1.75rem; }
 .budget-detail h4 { margin: 0 0 .15rem; color: var(--muted); font-size: .88em; font-weight: 600; } .budget-detail ul { list-style: none; margin: 0; padding: 0; }
@@ -872,7 +1055,6 @@ html.theme-revealing, html.theme-revealing *, html.theme-revealing *::before, ht
 .budget-page .budget-notify-row input:checked { background: var(--accent); border-color: var(--accent); } .budget-page .budget-notify-row input:checked::before { transform: translateX(1rem); background: var(--accent-text); }
 .budget-page .budget-notify-row input:disabled { cursor: not-allowed; }
 .budget-page .budget-plot .btn { transition: transform var(--motion-fast), background-color var(--motion-fast), border-color var(--motion-fast), color var(--motion-fast), box-shadow var(--motion-fast), opacity var(--motion-fast); } .budget-page .item { transition: background-color var(--motion-fast); }
-.budget-page .redrawn .panel { animation: none; }
 @media (hover: hover) {
   .budget-page .budget-save:hover:not(:disabled) { border-color: var(--clear-text); } .budget-page .budget-delete:hover:not(:disabled) { border-color: var(--danger-cta); background: var(--danger-cta); color: var(--danger-cta-text); }
   .budget-page .item:not(.undecided, .partial):hover { background: color-mix(in srgb, var(--off-bg) 60%, transparent); }
@@ -894,20 +1076,14 @@ html.theme-revealing, html.theme-revealing *, html.theme-revealing *::before, ht
   .budget-page .budget-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } .budget-page .budget-tile.wide, .budget-page .budget-tile:first-child:not(.wide) ~ .budget-tile:last-child:nth-child(odd), .budget-page .budget-tile.wide ~ .budget-tile:last-child:nth-child(even) { grid-column: 1 / -1; }
 }
 @media (prefers-reduced-motion: reduce) { .budget-page.slip::backdrop { transition: none; } } /* `*` does not reach it */
-@media (max-width: 720px), (pointer: coarse) { .budget-page .disclosure > summary { min-height: 44px; } }
-@media (max-width: 359px) { .budget-page .budget-boxes > :not(:last-child) .budget-slot { min-height: 4.4rem; } /* three lines there */ .budget-page .budget-tile :is(dt, .budget-sub) { font-size: .75em; } }
+@media (max-width: 359px) { .budget-page .budget-months .btn { min-width: 5.4rem; padding-inline: .4rem; } /* "Sep 2026" on one line */ .budget-page .budget-boxes > :not(:last-child) .budget-slot { min-height: 4.4rem; } /* three lines there */ .budget-page .budget-tile :is(dt, .budget-sub) { font-size: .75em; } }
 @media (forced-colors: active) { .budget-page .budget-notify-row input { appearance: auto; } .budget-page .budget-notify-row input::before { content: none; } }
 /* Notify me (Budget Plotter, Overview): a switch and its few words stay on one line on a phone */
 .budget-notify-row .check, .notify-row .check { flex: none; white-space: nowrap; }
 .budget-notify-state, .notify-state { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: .85em; }
 
 /* Setup: the cards, their reward rules, then what is still missing and how the checks stand. Its dialogs are `slip`s with .setup-page
-   and .layered of their own. Light mode has the values Rewards has; dark mode those of :root. */
-:root:not([data-theme="dark"]) .setup-page { --canvas: #e8edf4; --border: #bcc8d6; --border-hover: #8494a8; --field-border: #a5b3c4; --field-border-hover: #64748b; --muted: #475569;
-  --lift: inset 0 1px 0 #fff, 0 1px 3px rgba(15, 23, 42, .12), 0 18px 32px -20px rgba(15, 23, 42, .5);
-  --clear-bg: #e0f5f1; --clear-line: #7cc4b8; --due-bg: #fff1d6; --due-line: #dcab4e; --late-bg: #ffe7e2; --late-line: #ea9586; --reward-bg: #ebe7ff; --reward-line: #ada0f0; --spend-line: #8fb3f7; }
-.setup-page::before { background-color: var(--canvas, transparent); } dialog.setup-page::before { content: none; }
-.content:has(> .setup-page) ~ .foot { display: none; } /* System Health has a panel of its own here */
+   and .layered of their own. */
 .setup-page h2 { margin: 0; } .setup-page .setup-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem .75rem; }
 .setup-page .setup-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .65rem; }
 /* a row: the name, then facts that stand in columns under one line of headings. The rail is blue for a card, violet for a rule that
@@ -931,12 +1107,9 @@ html.theme-revealing, html.theme-revealing *, html.theme-revealing *::before, ht
 .setup-page .setup-next { list-style: none; margin: .55rem 0 0; padding: 0; } .setup-page .setup-next li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .35rem 1rem; padding: .45rem 0; border-top: 1px solid var(--border); }
 .setup-page .setup-next li:first-child { border-top: 0; } .setup-page .setup-next li:last-child { padding-bottom: 0; } .setup-page .setup-next span { flex: 1 1 15rem; min-width: 0; overflow-wrap: anywhere; }
 .setup-page .setup-outlined { border-color: color-mix(in srgb, var(--muted) 65%, var(--panel)); font-weight: 600; }
-.setup-page .setup-health { display: flex; flex-direction: column; border-color: var(--tone-line); box-shadow: inset 3px 0 0 var(--tone), var(--lift); padding-left: 1.2rem; } .setup-page .setup-health p { margin: .45rem 0 0; } .setup-page .setup-health p + p { margin-top: .15rem; }
-.setup-page .setup-found { list-style: none; margin: .45rem 0 0; padding: 0; overflow-wrap: anywhere; } .setup-page .setup-found li + li { margin-top: .3rem; } .setup-page .setup-found strong { display: block; color: var(--tone-text); font-size: .92em; }
-.setup-page .setup-health .btn { align-self: flex-start; margin-top: auto; } .setup-page .setup-health p:last-of-type { margin-bottom: .7rem; }
 /* the dialogs: opaque, with an edge on every side, over a page that is dimmed and blurred to its corners (as on Budget Plotter) */
 .setup-page.slip { border-color: color-mix(in srgb, var(--text) 26%, var(--panel)); box-shadow: inset 3px 0 0 var(--tone), inset 0 3px 0 var(--tone), 0 0 0 1px rgba(2, 6, 23, .4), 0 6px 28px rgba(2, 6, 23, .45), 0 32px 64px -12px rgba(2, 6, 23, .7); }
-.setup-page.slip::backdrop { background: rgba(2, 6, 23, .7); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
+.setup-page.slip::backdrop { background: var(--behind-more, rgba(2, 6, 23, .7)); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
 /* a form: its head and its buttons stay, what is between them scrolls. It hangs from the top, so opening a part moves only its lower edge */
 .setup-page.setup-sheet { --top: clamp(.75rem, 6vh, 3.5rem); --edge: 1.25rem; width: min(760px, calc(100vw - 1.5rem)); max-height: none; margin-block: var(--top) auto; }
 .setup-page .setup-form { display: flex; flex-direction: column; max-height: calc(100dvh - var(--top) - var(--edge) - 2px); } /* 2px: the edge of the dialog */
@@ -977,7 +1150,7 @@ html.theme-revealing, html.theme-revealing *, html.theme-revealing *::before, ht
 .setup-page .setup-buttons .btn { transition: transform var(--motion-fast), background-color var(--motion-fast), border-color var(--motion-fast), color var(--motion-fast), box-shadow var(--motion-fast), opacity var(--motion-fast); }
 .setup-page .field-error { animation: reveal var(--motion-fast) backwards; } .setup-page .combo-list { animation-duration: 150ms; }
 @media (hover: hover) {
-  .setup-page .setup-row:hover { background: color-mix(in srgb, var(--off-bg) 60%, transparent); } .setup-page .setup-health:hover { border-color: var(--tone); }
+  .setup-page .setup-row:hover { background: color-mix(in srgb, var(--off-bg) 60%, transparent); }
   .setup-page .setup-buttons .del-btn:hover:not(:disabled) { border-color: var(--late-text); } .setup-page .menu-item.danger:hover { background: var(--late-bg); }
 }
 @media (min-width: 901px) { .setup-page .setup-facts dt { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } } /* the headings say it */
@@ -988,7 +1161,7 @@ html.theme-revealing, html.theme-revealing *, html.theme-revealing *::before, ht
 }
 @media (max-width: 640px) {
   .setup-page.setup-sheet { --top: .75rem; --edge: calc(.75rem + env(safe-area-inset-bottom, 0px)); } .setup-page .setup-grid { grid-template-columns: minmax(0, 1fr); } .setup-page .setup-right { grid-column: auto; } .setup-page .setup-aside { margin: 0 0 .7rem; }
-  .setup-page .setup-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } .setup-page .setup-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .setup-page .setup-heading { flex: 1 1 0; } .setup-page .setup-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } .setup-page .setup-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .setup-page .setup-foot { flex-wrap: wrap; } .setup-page .setup-state { flex: 1 0 100%; } .setup-page .setup-buttons { flex: 1; } .setup-page .setup-buttons .btn { flex: 1; }
 }
 @media (prefers-reduced-motion: reduce) { .setup-page.slip::backdrop { transition: none; } } /* `*` does not reach it */
@@ -1009,11 +1182,14 @@ html.theme-revealing, html.theme-revealing *, html.theme-revealing *::before, ht
 @media (max-width: 720px), (pointer: coarse) {
   .btn, .btn.sm, input:not([type=checkbox]), select, .menu-item, .combo-opt, .check, .emi-row .check { min-height: 44px; }
   .btn.theme-toggle, .kebab-btn { min-width: 44px; min-height: 44px; justify-content: center; }
-  .tabs a, .health-link, .brand { display: inline-flex; align-items: center; min-height: 44px; }
+  .brand { display: inline-flex; align-items: center; min-height: 44px; }
+  .rail .rail-item, .level-pick, .layered .callout-go, .layered .disclosure > summary { min-height: 44px; }
+  .txn-page .date-btn { right: 0; top: 0; width: 44px; height: 100%; margin: 0; } .txn-page .cal { width: min(21rem, calc(100vw - 1rem)); } .txn-page .cal-step { min-width: 40px; min-height: 44px; }
+  .check-item .dismiss { margin-block: -.65rem; } /* 44px to hit, without a hole between what a finding is and what it says */
   .disclosure > summary, .banner summary { padding-block: .65rem; }
-  .toast .x, .banner .x { min-width: 40px; min-height: 40px; top: 0; right: 0; }
+  .toast .x { min-width: 40px; min-height: 40px; top: 0; right: 0; }
   .toast { padding-right: 2.75rem; min-height: 44px; }
-  .banner.dismissible { padding-right: 2.75rem; }
+  .callout .callout-hide { width: 44px; height: 44px; } .back-link { min-height: 44px; }
   .demo-notice .x { min-width: 40px; min-height: 40px; }
 }
 

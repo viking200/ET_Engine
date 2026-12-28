@@ -1,6 +1,7 @@
 // Test-only helpers for reading style.css as text. vitest runs in node (no layout), so the stylesheet text is what the
 // CSS-contract tests check: it is where the look is defined. Not imported by the app.
 import css from "./style.css?raw";
+import { DARK_LEVELS, type DarkLevel, DEFAULT_LEVEL } from "./themes";
 
 export { css };
 
@@ -25,9 +26,9 @@ export function keyframes(name: string): string {
   return start < 0 ? "" : balanced(css.indexOf("{", start));
 }
 
-/** Body of the first `@media <query> { ... }` (e.g. "(min-width: 860px)"). */
-export function media(query: string): string {
-  const start = css.indexOf(`@media ${query} {`);
+/** Body of the first `@media <query> { ... }` (e.g. "(min-width: 860px)"), from `after` on. */
+export function media(query: string, after = 0): string {
+  const start = css.indexOf(`@media ${query} {`, after);
   return start < 0 ? "" : balanced(css.indexOf("{", start));
 }
 
@@ -41,7 +42,21 @@ export const props = (body: string): string[] => [...body.matchAll(/([a-z-]+)\s*
 /** The colour token `--name` in a :root block, as #rgb or #rrggbb. */
 export const hex = (block: string, name: string): string => new RegExp(`--${name}:\\s*(#[0-9a-f]{3,6})\\b`, "i").exec(block)![1]!;
 
-function luminance(colour: string): number {
+/** What a page can look like: Light, or Dark at one of its levels. */
+export type LookName = "light" | DarkLevel;
+/** The token block of each look, from the brightest to the darkest: for `it.each`. */
+export const THEME_RULES: [look: LookName, tokens: string][] = [["light", rule(":root")],
+  ...DARK_LEVELS.map((l): [LookName, string] => [l.id, rule(`:root[data-theme="dark"]${l.id === DEFAULT_LEVEL ? "" : `[data-dark="${l.id}"]`}`)])];
+
+/** Where Light is stronger than on the entry screen: all of the workspace but its bar and panel, and the dialogs opened there; and what Light
+ *  changes there. */
+export const STRONG_PAGES = ':root[data-theme="light"] :is(.layered, .slip)';
+export const STRONG_LIGHT = rule(STRONG_PAGES);
+/** A colour as it is there: Light's own where it has one, else the token of the look. */
+export const onStrongPage = (theme: LookName, tokens: string) => (name: string): string =>
+  hex(theme === "light" && STRONG_LIGHT.includes(`--${name}:`) ? STRONG_LIGHT : tokens, name);
+
+export function luminance(colour: string): number {
   const full = colour.length === 4 ? colour.replace(/[0-9a-f]/gi, "$&$&") : colour;
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(full.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
   return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;

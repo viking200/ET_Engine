@@ -1,15 +1,12 @@
-// What Setup shows: a row per card and per reward rule, what is still missing (one line per kind, however many cards), how the
-// checks stand, and the question before a delete. Pure: elements are made through the `h` passed in, so all of this renders in
+// What Setup shows: a row per card and per reward rule, what is still missing (one line per kind, however many cards), and the
+// question before a delete. How the checks stand is a card every page has (healthCard.ts). Pure: elements are made through the `h` passed in, so all of this renders in
 // tests without a DOM. It counts settings that are there or not; no reward, cycle or money is worked out here.
-import { safeText } from "./api";
 import { displayCase } from "./combo";
 import type { Tone } from "./cycleView";
-import { localDateTime, plainCheck } from "./healthText";
-import { type DqWarning, runBadge } from "./healthWarnings";
 import type { MakeEl } from "./mccFix";
 import { formatBps, formatPaise } from "./money";
 import { emiWords, windowLabel } from "./setupForm";
-import type { Card, ConfigCheck, DqResult, Envelope, Rule } from "./types";
+import type { Card, ConfigCheck, Rule } from "./types";
 
 const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
 const toned = (base: string, tone: Tone): string => (tone ? `${base} tone-${tone}` : base);
@@ -27,7 +24,7 @@ export const activeCount = (items: readonly { is_active: boolean }[]): string =>
 // --- the two lists -------------------------------------------------------------------------------------------------------
 /** The names of the columns, once, where the rows are wide enough to be columns. Each row repeats its own for narrower ones
  *  and for screen readers, so this line is left out for those. */
-const columns = <N>(h: MakeEl<N>, first: string, rest: readonly string[]): N =>
+export const columns = <N>(h: MakeEl<N>, first: string, rest: readonly string[]): N =>
   h("div", { class: "setup-cols", "aria-hidden": "true" }, h("div", null, first), h("div", null, rest.map((c) => h("span", null, c))));
 
 const fact = <N>(h: MakeEl<N>, label: string, ...value: (N | string | null)[]): N => h("div", { class: "fact" }, h("dt", null, label), h("dd", null, value));
@@ -40,10 +37,14 @@ function row<N>(h: MakeEl<N>, name: string, active: boolean, marked: boolean, to
     h("dl", { class: "setup-facts" }, facts), menu);
 }
 
+export const CARD_COLUMNS = ["Cycle starts", "Payment due", "Credit limit", "EMI"];
+/** With one card, its name is not repeated on every row. */
+export const ruleColumns = (manyCards: boolean): string[] => ["Applies to", ...(manyCards ? ["Card"] : []), "Reward", "Cap"];
+
 /** Every card, with `menu` making the ⋮ of one. */
 export function cardList<N>(h: MakeEl<N>, cards: readonly Card[], menu: (c: Card) => N): N {
   const marked = cards.some((c) => c.is_active);
-  return h("div", { class: "setup-list setup-cards" }, columns(h, "Card", ["Cycle starts", "Payment due", "Credit limit", "EMI"]),
+  return h("div", { class: "setup-list setup-cards" }, columns(h, "Card", CARD_COLUMNS),
     h("ul", { class: "items", "aria-label": "Cards" }, cards.map((c) => {
       const emi = emiWords(c.emi);
       return row(h, c.display_name, c.is_active, marked, "spend", "", [
@@ -59,11 +60,11 @@ export function cardList<N>(h: MakeEl<N>, cards: readonly Card[], menu: (c: Card
 export const byPrecedence = (rules: readonly Rule[]): Rule[] => [...rules].sort((a, b) =>
   a.card_id.localeCompare(b.card_id) || (a.priority ?? 0) - (b.priority ?? 0) || a.rule_id.localeCompare(b.rule_id));
 
-/** Every rule, in the order the rules of a card are tried. With one card, its name is not repeated on every row. */
+/** Every rule, in the order the rules of a card are tried. */
 export function ruleList<N>(h: MakeEl<N>, rules: readonly Rule[], cards: readonly Card[], menu: (r: Rule) => N): N {
   const many = cards.length > 1, marked = rules.some((r) => r.is_active), nameOf = (id: string): string => cards.find((c) => c.card_id === id)?.display_name ?? id;
   const kinds = { MERCHANT: "Merchant", CATEGORY: "Category" } as const;
-  return h("div", { class: `setup-list ${many ? "setup-rules" : "setup-rules one-card"}` }, columns(h, "Rule", ["Applies to", ...(many ? ["Card"] : []), "Reward", "Cap"]),
+  return h("div", { class: `setup-list ${many ? "setup-rules" : "setup-rules one-card"}` }, columns(h, "Rule", ruleColumns(many)),
     h("ul", { class: "items", "aria-label": "Reward rules" }, byPrecedence(rules).map((r) => row(h, r.rule_name, r.is_active, marked, r.is_excluded ? "" : "reward",
       [r.mcc_code ? `MCC ${r.mcc_code}` : "", r.min_txn_paise ? `From ${formatPaise(r.min_txn_paise)}` : ""].filter(Boolean).join(" · "), [
         fact(h, "Applies to", ...(r.match_type === "DEFAULT" ? ["Everything else"] : [h("span", { class: "muted" }, `${kinds[r.match_type]} `), displayCase(r.match_value ?? "")])),
@@ -127,31 +128,6 @@ export function coveragePanel<N>(h: MakeEl<N>, c: Coverage, on: (s: Suggestion) 
     c.items.length ? h("dl", { class: "setup-tiles" }, c.items.map((i) => h("div", { class: toned("setup-tile", i.tone) }, h("dt", null, i.label), h("dd", null, i.value)))) : null,
     c.next.length ? h("ul", { class: "setup-next", "aria-label": "Next steps" }, c.next.map((s) => h("li", null, h("span", null, s.text),
       h("button", { type: "button", class: "btn sm setup-outlined", "aria-label": aria(s), onclick: () => on(s) }, s.label)))) : h("p", { class: "muted" }, ALL_SET));
-}
-
-// --- how the checks stand ------------------------------------------------------------------------------------------------
-/** The latest update and its warnings not dismissed, counted as System Health counts them. */
-export interface Health { run: Envelope<DqResult>["run"]; failing: readonly DqResult[]; warnings: readonly DqWarning[] }
-
-const HEALTH_TONE: Record<string, Tone> = { success: "clear", warn: "due", running: "now" };
-/** Findings named here; the page behind the button has all of them, with how to fix each. */
-export const FOUND_SHOWN = 2;
-
-/** `health` is null when it could not be read. `others`: setup checks still open that the coverage panel does not name. */
-export function healthPanel<N>(h: MakeEl<N>, health: Health | null, others: number, open: () => void): N {
-  const run = health?.run ?? null, status = run ? runBadge(run.status, health!.warnings.length) : null;
-  const tone: Tone = status ? HEALTH_TONE[status.kind] ?? "late" : "", found = [...(health?.failing ?? []), ...(health?.warnings ?? []).map((w) => w.check)].map(plainCheck);
-  const line = !health ? "The latest checks could not be read. Open System Health to try again."
-    : !run ? "Nothing to check yet. Add a transaction and the checks run by themselves."
-      : run.status === "FAILED" ? "Your figures could not be updated. They are from the last update that worked."
-        : found.length ? null : run.status === "SUCCESS" ? "Every check on your data passed." : "No active warnings.";
-  return h("section", { class: toned("panel setup-health", tone) },
-    h("div", { class: "setup-head" }, h("h2", null, "System Health"), status ? pill(h, status.label, tone) : null),
-    line ? h("p", null, line) : h("ul", { class: "setup-found" }, found.slice(0, FOUND_SHOWN).map((f) => h("li", null, h("strong", null, f.title), safeText(f.problems[0] ?? "")))),
-    !line && found.length > FOUND_SHOWN ? h("p", null, `And ${found.length - FOUND_SHOWN} more.`) : null,
-    others ? h("p", null, `${plural(others, "setup check")} to review.`) : null,
-    run ? h("p", { class: "muted" }, `Updated ${localDateTime(run.finished_at ?? run.started_at)}`) : null,
-    h("button", { type: "button", class: "btn sm setup-outlined", onclick: open }, "Open System Health"));
 }
 
 // --- the question before a delete ----------------------------------------------------------------------------------------

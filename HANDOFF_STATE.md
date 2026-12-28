@@ -26,7 +26,60 @@ before their commit; all of that work is on `main`.
   that alert may go out again.
 - **Commit title:** `01dbf6b` (V3-6) keeps its original remote subject, `<commit-message>`. Deferred to PR/merge cleanup.
 
-## Setup: tables, form checks, dialogs, coverage (2026-12-28, uncommitted)
+## App shell: panel, looks, avatars, warnings, and pages that open without a flash (2026-12-28, uncommitted)
+Four passes; this describes how it is now. **1925/1925 vitest** (1613 + 312, 59 files), typecheck and web build green (72 modules). No Python, SQL, contract or API
+change. Checked in headless Edge and Chrome; every word, figure, box and control of the seven pages is the same as before the fourth pass, for eight profiles.
+
+**How a page comes up** (no page ever starts blank or says "Loading…"):
+- `pageReads.ts` keeps the last answer to each read in this tab's memory. A page that was open before is drawn from that at once; the server is asked again
+  meanwhile, and only if it says something else is the page drawn anew. **Every save empties it**, and an answer older than 10 minutes is not shown. Pages read
+  through `ctx.read(name)`, not through `api`; a new read goes into `READS`, and into `NEEDS` in `main.ts` (asked ahead when a link is pointed at; a test compares).
+- `FRAMES` in `main.ts` has the frame of every route: the page's own headings and panels, with bars after 150 ms (`--bars-after` = `BARS_AFTER_MS`, also under
+  reduced motion). A new route needs one (`pageFrames.test.ts`). `pageShape.ts` remembers list lengths and block heights, numbers only (`cc.shape.<user_id>`),
+  so a frame is as large as its page and nothing moves.
+- `pageStage.ts` decides what goes up when: a visit shows the frame at the next paint only if something is awaited; a save leaves the page until the new one is
+  whole; a change made elsewhere waits while someone types or has something open. On a reload the workspace stands before the profile is confirmed.
+- **Alerts are sent only after `ctx.confirmed()`**, never about kept figures. A part that comes later goes through `ctx.later()`.
+- `pageKeep.ts` finds the focused control and the open folds again on a page that is drawn anew; `ctx.desk` keeps what a page wants back (the history's filters).
+
+**The shell**
+- **One element** (`.rail`) holds the links to six pages, System Health the last of them, and the profile at its foot. From 1240px it is docked under the bar,
+  with labels or as icons only (`cc.rail`). Below that it is a drawer over a scrim. 1240px because the pages lay themselves out by the *window's* width
+  and their widest layout starts at 1000px. `DOCK_QUERY` and the media query in `style.css` must stay equal (a test compares them).
+- With icons only, `.rail-tip` gives the name of what is pointed at or reached with the keyboard. The browser's `title` is only on the chip of a wide panel.
+- **Quarantine** (`#/quarantine`) is not in the panel. System Health leads there and a link above its heading leads back; `PARENT` in `main.ts` keeps System
+  Health marked meanwhile (`aria-current="true"`, not `"page"`).
+- **While the drawer is open** the page is `inert` and does not scroll (`html.nav-open`). `endShell()` gives it back before another view is drawn. Escape closes
+  the profile menu or a dialog first, then the drawer. The scrollbar is always there (`html:has(.shell)`), so nothing moves sideways between pages.
+- **Top bar:** sticky, 3.5rem (`--bar`), as high as the entry screen's strip. `scroll-padding-top` keeps what is scrolled to from ending up under it.
+- **Pop-ups:** `closeBeside` in `ui.ts` is the one rule for a click next to a dialog (a form with something typed stays). The ⋮ menu has arrow keys, Home and End,
+  and closes on Escape, Tab and a click elsewhere. `busy()` gives the focus back to its button. The profile menu is placed by CSS alone (`menuPosition.ts` is gone).
+
+**Looks**
+- **Light and Dark** (`data-theme`, `cc.theme`), and **how dark**: Soft, Slate, Pitch (`data-dark`, `cc.darkLevel`). The button in the top bar is the only thing
+  that changes the mode. The profile menu picks the level, in Dark only; in Light it says nothing about it, and the level is kept. Slate is
+  `:root[data-theme="dark"]` itself; Soft and Pitch are whole blocks of tokens over it. `themes.test.ts` holds the order, the contrast, the edges, and the copies of
+  the canvases in `index.html` and `themes.ts`. What an earlier version kept (`dim`, `black`) is read as Soft and Pitch in `index.html` only. A colour test runs over
+  all four looks with `it.each(THEME_RULES)`. **Write `[data-theme="light"]` for a rule of Light only, never "not dark".** Pitch has no washes and no visible shadows.
+- Light is stronger in the workspace than on the entry screen, by one block for all pages and their dialogs (`:is(.layered, .slip)`, `STRONG_PAGES` in the tests).
+- **While a look changes** (520 ms circle) the browser gives clicks to the bare page. `handOn` in `state.ts` ends the animation and passes the click on, also one
+  that began during it and is let go after it; `themeReveal.ts` ends the newest animation, not the one the handler belongs to.
+- **Profile badge** (`avatars.ts`): the initials, a crisp accent edge and, on the profile that is on, one still halo (`--halo`, set per look; it stays inside the
+  free room around the badge). There is nothing to pick: four sets of avatars were tried and turned down. A pick from then (`cc.avatar.<user_id>`) is never read;
+  it is removed when the app opens and when the profile is deleted.
+
+**The checks on the data**
+- **One reading** (`ctx.health()`) per drawing of a page. From it come
+  - the **callout** above the page (`.callout-host`): coral when the update failed or found errors, amber for warnings and setup checks not dismissed. Not on
+    System Health; Setup leaves out the missing base rule, which it says itself. × hides it for the visit while it says the same (`cc.calloutHidden`); a failed
+    update cannot be hidden. On a phone a warning is its title only. It took the place of the red banner (`dqBanner.ts` is gone);
+  - the **count** on the panel's link, and the **card** last on every page but System Health (Setup has it among its own panels).
+
+**Tests:** `fakeDom.ts` is a small stand-in for a document (no layout), for tests that draw a page or press keys for real; `fakeEl.ts` stays for the pure views.
+- **What this changes in the sections below:** no page has a light look, a `::before` canvas or an entrance animation of its own any more; Setup's health panel is
+  `healthCard.ts`; there is no footer; the pages do not call `api` for what they show at first.
+
+## Setup: tables, form checks, dialogs, coverage (2026-12-28, committed `3da1387`)
 Three passes; this describes how it is now. **1613/1613 vitest** (1539 + 74), typecheck and web build green; new `tests/test_setup_limits.py` 14 passed. No Python source, SQL, contract or
 API change. Checked in headless Edge and Chrome against the build before it: the same entries in both store the same cards and rules.
 - **Files:** `setupForm.ts` (what is wrong with a box, when it is said, what is sent), `setupView.ts` (rows, coverage, health, delete

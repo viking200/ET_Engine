@@ -2,8 +2,9 @@
 // was refused for. Pure: elements are made through the `h` passed in, so they render in tests without a DOM.
 import { ApiError, describeError, safeText } from "./api";
 import { cappedList, type MakeEl } from "./mccFix";
+import { skeleton } from "./skeleton";
 
-/** In place of a part of a page that could not load: what, why, and Retry (nothing is left saying "Loading…"). */
+/** In place of a part of a page that could not load: what, why, and Retry (nothing is left waiting). */
 export function loadError<N>(h: MakeEl<N>, what: string, e: unknown, retry: (button: HTMLButtonElement) => void): N {
   const d = describeError(e);
   return h("div", { class: "load-error", role: "alert" },
@@ -12,17 +13,26 @@ export function loadError<N>(h: MakeEl<N>, what: string, e: unknown, retry: (but
     h("button", { type: "button", class: "btn sm", onclick: (e2: Event) => retry(e2.currentTarget as HTMLButtonElement) }, "Retry"));
 }
 
-/** Shows "Loading…", then what `load` gave, or why it failed with a Retry that starts over. Whatever happens, the
- *  loading line never stays. */
-export async function loadInto<N, T>(h: MakeEl<N>, show: (n: N) => void, what: string, load: () => Promise<T>,
+/** Where such a part stands. */
+export interface Place<N> { wait(): void; show(n: N): void }
+
+/** `host` as the place of a part. While it is loaded, what stands there stays, marked as out of date (faded once it takes a moment,
+ *  style.css), so that a quick answer leaves no gap; where nothing stands yet, as many `rows` of bars do. */
+export const placeIn = <N>(h: MakeEl<N>, host: { firstChild: unknown; replaceChildren(...n: N[]): void; setAttribute(name: string, value: string): void; removeAttribute(name: string): void }, rows = 3): Place<N> => ({
+  wait() { if (host.firstChild) host.setAttribute("aria-busy", "true"); else host.replaceChildren(skeleton(h, rows)); },
+  show(n) { host.removeAttribute("aria-busy"); host.replaceChildren(n); },
+});
+
+/** Puts up what `load` gives, or why it failed with a Retry that starts over. Whatever happens, it never stays waiting. */
+export async function loadInto<N, T>(h: MakeEl<N>, place: Place<N>, what: string, load: () => Promise<T>,
   render: (value: T) => N): Promise<void> {
-  show(h("p", { class: "muted" }, "Loading…"));
+  place.wait();
   let value: T;
   try { value = await load(); } catch (e) {
-    show(loadError(h, what, e, () => void loadInto(h, show, what, load, render)));
+    place.show(loadError(h, what, e, () => void loadInto(h, place, what, load, render)));
     return;
   }
-  show(render(value));
+  place.show(render(value));
 }
 
 /** Refund problems shown before "Show more". */

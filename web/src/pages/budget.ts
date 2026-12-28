@@ -1,4 +1,3 @@
-import { api } from "../api";
 import { checkBudgetAlerts, type Held, type NotifyState, peekBudgetAlerts, setBudgetNotify, writeOptIn } from "../budgetAlerts";
 import { draftReview, questions, rebased } from "../budgetBaseline";
 import { buttonStates, deleteDraft, draftSession, keepDraft, saveDraft } from "../budgetDraft";
@@ -14,6 +13,7 @@ import {
 import { loadError } from "../errorView";
 import { ParseError } from "../money";
 import { keepArrowStep, keepListWhole } from "../selectKeys";
+import { bone, pageFrame, skeleton } from "../skeleton";
 import type { Ctx } from "../state";
 import type { BudgetPlan } from "../types";
 import { h, openSlip, select, slideRoom, textInput, toastInTurn as toast } from "../ui";
@@ -41,6 +41,29 @@ function targetBox(label: string, control: HTMLElement, id: string, hint: string
   };
 }
 
+const head = (): HTMLElement => h("div", null, h("h1", null, BUDGET_TITLE), h("p", { class: "muted" }, ADVICE_NOTE), h("p", { class: "muted" }, CALENDAR_NOTE),
+      h("p", { class: "muted" }, FUTURE_ROWS_NOTE));
+
+/** What stands where the plan will be, until it comes. */
+const planFrame = (): HTMLElement => h("div", { class: "stack" },
+  h("section", { class: "panel budget-summary" }, h("div", { class: "budget-callout" }, h("h2", null, bone<HTMLElement>(h, "How a typical month compares"))), skeleton<HTMLElement>(h, 1)),
+  h("section", { class: "panel" }, skeleton<HTMLElement>(h, 3)));
+
+/** The boxes of the target, with what each asks for. */
+const targetBoxes = (min: HTMLInputElement, max: HTMLInputElement, months: HTMLSelectElement) => ({
+  from: targetBox("Monthly target from ₹", min, "budget-from", FROM_HINT), to: targetBox("to ₹ (optional)", max, "budget-to", toHint(null)), window: targetBox("Based on", months, "budget-window", WINDOW_HINT),
+});
+const WINDOWS: [string, string][] = [["3", "Last 3 months"], ["6", "Last 6 months"]];
+
+/** The page draws itself before its plan is there, so this is seen only while the app opens on it. */
+export function budgetFrame(): HTMLElement {
+  const boxes = targetBoxes(textInput("", ""), textInput("", ""), select("", WINDOWS, "3")), button = (text: string, cls = ""): HTMLElement => h("button", { type: "button", class: `btn${cls}`, disabled: true }, text);
+  return pageFrame<HTMLElement>(h, "budget-page", head(),
+    h("section", { class: "panel budget-target", inert: true }, h("div", { class: "row between wrap" }, h("h2", null, "Your target")), h("div", { class: "budget-boxes" }, boxes.from.el, boxes.to.el, boxes.window.el),
+      h("div", { class: "budget-plot" }, button(DELETE_DRAFT, " budget-delete"), button(SAVE_DRAFT), button(PLOT_BUDGET, " primary"))),
+    h("section", { class: "panel compact" }, bone<HTMLElement>(h, "Notify me  Save a draft first.")), h("div", { class: "budget-results" }, planFrame()));
+}
+
 /** Read-only advice. The only request made from here is the plan itself. */
 export async function renderBudget(ctx: Ctx): Promise<HTMLElement> {
   const uid = ctx.user.user_id;
@@ -51,7 +74,9 @@ export async function renderBudget(ctx: Ctx): Promise<HTMLElement> {
   const root = h("div", { class: "stack budget-page layered" });
   keepArrowStep(root);
   keepListWhole(root, ".budget-categories select");
-  const results = h("div", { class: "budget-results", tabIndex: -1 }, h("p", { class: "muted" }, "Loading…"));
+  const results = h("div", { class: "budget-results", tabIndex: -1 }, planFrame());
+  let settle = (): void => undefined;
+  ctx.later(new Promise<void>((done) => { settle = done; })); // the plan, or why there is none
 
   const focusOn = (key: string | undefined): void => {
     if (!key) return;
@@ -65,15 +90,14 @@ export async function renderBudget(ctx: Ctx): Promise<HTMLElement> {
     const active = document.activeElement as HTMLElement | null;
     const key = active && results.contains(active) ? active.dataset.key : undefined;
     const how = (): HTMLDetailsElement | null => results.querySelector("details"), open = how()?.open;
-    results.classList.toggle("redrawn", open !== undefined); // the panels rise into place the first time only
     results.replaceChildren(budgetView<HTMLElement>(h, plan, draft, on));
     if (open) how()!.open = true; // as the user left it
     focusOn(key);
   };
   const load = (): void => {
     results.setAttribute("aria-busy", "true");
-    const settled = () => results.removeAttribute("aria-busy");
-    void latest(() => api.budgetPlan(uid, budgetQuery(draft)), (p) => { plan = p; settled(); draw(); syncDraft(); void syncNotify(); },
+    const settled = () => { results.removeAttribute("aria-busy"); settle(); };
+    void latest(() => ctx.read("plan", budgetQuery(draft)), (p) => { plan = p; settled(); draw(); syncDraft(); void syncNotify(); },
       (e) => { settled(); results.replaceChildren(loadError<HTMLElement>(h, "The budget plan", e, load)); });
   };
   const change = (wanted: Draft, reload = true): void => {
@@ -87,10 +111,8 @@ export async function renderBudget(ctx: Ctx): Promise<HTMLElement> {
   // --- target and window. Not a <form>: these are choices to look at, not edits that could be lost.
   const min = textInput("budget_min", draft.min, { inputmode: "decimal", placeholder: "e.g. 40000" });
   const max = textInput("budget_max", draft.max, { inputmode: "decimal" });
-  const windowSel = select("budget_months", [["3", "Last 3 months"], ["6", "Last 6 months"]], String(draft.months));
-  const fromBox = targetBox("Monthly target from ₹", min, "budget-from", FROM_HINT);
-  const toBox = targetBox("to ₹ (optional)", max, "budget-to", toHint(null));
-  const windowBox = targetBox("Based on", windowSel, "budget-window", WINDOW_HINT);
+  const windowSel = select("budget_months", WINDOWS, String(draft.months));
+  const { from: fromBox, to: toBox, window: windowBox } = targetBoxes(min, max, windowSel);
   let problem: TargetProblem | null = null;
   /** The lines under the boxes. "to" goes by what "from" holds now: its hint, and its example while it is empty. */
   const showProblem = (wrong: TargetProblem | null): void => {
@@ -172,7 +194,8 @@ export async function renderBudget(ctx: Ctx): Promise<HTMLElement> {
   const notifyStatus = slideRoom({ role: "status" });
   let showing = "";
   const held = (): Held => ({ plan, stored: session.stored() });
-  const syncNotify = async (): Promise<void> => drawNotify(await checkBudgetAlerts(uid, held));
+  /** Nothing is sent about a plan before the server has confirmed it: a page that is opened again starts with the one it had. */
+  const syncNotify = async (): Promise<void> => { await ctx.confirmed(); drawNotify(await checkBudgetAlerts(uid, held)); };
   const drawNotify = (state: NotifyState): void => {
     const now = JSON.stringify(state);
     if (now === showing) return; // the same words are not read out again
@@ -222,8 +245,7 @@ export async function renderBudget(ctx: Ctx): Promise<HTMLElement> {
   drawNotify(peekBudgetAlerts(uid, held()).state); // there is nothing to send before the plan arrives
   load();
   root.append(
-    h("div", null, h("h1", null, BUDGET_TITLE), h("p", { class: "muted" }, ADVICE_NOTE), h("p", { class: "muted" }, CALENDAR_NOTE),
-      h("p", { class: "muted" }, FUTURE_ROWS_NOTE)),
+    head(),
     panel,
     h("section", { class: "panel compact", "aria-label": "Budget notifications" }, notifySwitch, notifyStatus.el),
     results);

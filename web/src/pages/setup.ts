@@ -1,7 +1,8 @@
 import { done, lintToast, type ToastNote } from "../actionToast";
 import { ApiError, api } from "../api";
 import { type ComboOption, displayCase, ruleTargetOptions } from "../combo";
-import { dqWarnings, latestUpdate, MCC_CHECK, setupChecks } from "../healthWarnings";
+import { healthCard } from "../healthCard";
+import { setupChecks } from "../healthWarnings";
 import { mccChoices, mccDraft, type MccDraft, mccSuggestions, merchantsSharingMcc, pickMcc, toggleMultiple, undoMccClear } from "../mcc";
 import { ruleNameSuggestions } from "../ruleNames";
 import { keepArrowStep } from "../selectKeys";
@@ -11,11 +12,12 @@ import {
   type RuleValues, ruleValues, type SaveState, saveState, START_NOTE, targetOf, WINDOWS,
 } from "../setupForm";
 import {
-  activeCount, cardList, coveragePanel, type DeleteCopy, deleteCardCopy, deleteRuleCopy, deleteView, type Health, healthPanel, isBaseCheckOf, NO_BASE_CHECK,
-  ruleList, setupCoverage, type Suggestion,
+  activeCount, CARD_COLUMNS, cardList, columns, coveragePanel, type DeleteCopy, deleteCardCopy, deleteRuleCopy, deleteView, isBaseCheckOf, NO_BASE_CHECK,
+  ruleColumns, ruleList, setupCoverage, type Suggestion,
 } from "../setupView";
-import type { Ctx } from "../state";
-import type { CapWindowType, Card, ConfigCheck, DeleteResult, KnownMerchant, MatchType, MccMismatch, Rule } from "../types";
+import { pageFrame, skeleton } from "../skeleton";
+import type { Ctx, FrameCtx } from "../state";
+import type { CapWindowType, Card, DeleteResult, KnownMerchant, MatchType, Rule } from "../types";
 import { busy, check, combobox, empty, h, kebab, openSlip, select, slideRoom, textInput, toast, toastError } from "../ui";
 
 // --- a form in a dialog ------------------------------------------------------------------------------------------------
@@ -361,26 +363,26 @@ async function toggleRule(ctx: Ctx, r: Rule): Promise<void> {
 }
 
 // --- page -----------------------------------------------------------------------------------------
-/** The latest update, with the warnings System Health still shows. Null when it cannot be read: the page works without it. */
-async function readHealth(uid: string): Promise<Health | null> {
-  try {
-    const env = await api.dqResults(uid);
-    // the purchases behind the MCC warning only tell one that was dismissed from a new one, so they are asked for only then
-    const compare = env.warnings.some((w) => w.check_name === MCC_CHECK) && latestUpdate.log(uid).length > 0;
-    const mismatches = compare ? await api.mccMismatches(uid).catch(() => [] as MccMismatch[]) : [];
-    return { run: env.run, failing: env.failing_checks, warnings: latestUpdate.active(uid, dqWarnings(env.warnings, mismatches)) };
-  } catch { return null; }
-}
-
 const heading = (title: string, count: string, action: string, disabled: boolean, onclick: () => void): HTMLElement =>
   h("div", { class: "setup-head" }, h("div", { class: "setup-heading" }, h("h2", null, title), count ? h("span", { class: "muted" }, count) : null),
     h("button", { type: "button", class: "btn sm primary", disabled, onclick }, action));
 
+/** The page until its cards and rules have come. */
+export function setupFrame({ shape }: FrameCtx): HTMLElement {
+  const cards = shape.count("cards", 2, 8), rules = shape.count("rules", 3, 12), none = (): void => undefined;
+  const list = (cls: string, first: string, rest: readonly string[], rows: number): HTMLElement => h("div", { class: `setup-list ${cls}` }, columns<HTMLElement>(h, first, rest), skeleton<HTMLElement>(h, rows));
+  return pageFrame<HTMLElement>(h, "setup-page",
+    h("section", { class: "panel", inert: true }, heading("Cards", "", "+ Add card", false, none), ...(cards ? [list("setup-cards", "Card", CARD_COLUMNS, cards)] : [])),
+    h("section", { class: "panel", inert: true }, heading("Reward rules", "", "+ Add rule", !cards, none), ...(rules ? [list("setup-rules", "Rule", ruleColumns(cards > 1), rules)] : [])),
+    h("div", { class: "setup-below" }, h("section", { class: "panel setup-coverage" }, h("div", { class: "setup-head" }, h("h2", null, "Setup coverage"))), h("section", { class: "panel health-card" }, h("div", { class: "health-body" }, h("h2", null, "System Health")))));
+}
+
 /** The cards, their reward rules, then what is still missing and how the checks stand. */
 export async function renderSetup(ctx: Ctx): Promise<HTMLElement> {
   const uid = ctx.user.user_id;
-  const [cards, rules, merchants, checks, health] = await Promise.all([api.listCards(uid), api.listRules(uid),
-    api.merchants(uid).catch(() => [] as KnownMerchant[]), api.configChecks(uid).catch(() => [] as ConfigCheck[]), readHealth(uid)]);
+  // the page works without the checks: a reading that failed is one that says so
+  const [cards, rules, merchants, { checks, health }] = await Promise.all([ctx.read("cards"), ctx.read("rules"),
+    ctx.read("merchants").catch(() => [] as KnownMerchant[]), ctx.health()]);
   const parts: RuleParts = { cards, rules, merchants }, nameOf = (id: string) => cards.find((c) => c.card_id === id)?.display_name ?? id;
   const addCard = () => openCard(ctx, cards, null);
 
@@ -413,5 +415,5 @@ export async function renderSetup(ctx: Ctx): Promise<HTMLElement> {
     h("section", { class: "panel" }, heading("Reward rules", activeCount(rules), "+ Add rule", !cards.length, () => openRule(ctx, parts, null)),
       rules.length ? ruleList<HTMLElement>(h, rules, cards, ruleMenu)
         : empty(cards.length ? "No reward rules yet. Without one, purchases earn nothing." : "Create a card first, then add its reward rules.")),
-    h("div", { class: "setup-below" }, cards.length ? coveragePanel<HTMLElement>(h, coverage, follow) : null, healthPanel<HTMLElement>(h, health, others, () => ctx.go("health"))));
+    h("div", { class: "setup-below" }, cards.length ? coveragePanel<HTMLElement>(h, coverage, follow) : null, healthCard<HTMLElement>(h, health, others, () => ctx.go("health"))));
 }

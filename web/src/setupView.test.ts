@@ -1,13 +1,13 @@
 /// <reference types="vite/client" />
 import { describe, expect, it, vi } from "vitest";
-import { contrast, css, hex, media, mix, rule as cssRule } from "./cssTestUtil";
+import { contrast, css, hex, media, mix, onStrongPage, rule as cssRule, STRONG_LIGHT, THEME_RULES } from "./cssTestUtil";
 import { all, type El, h, press, tags, text } from "./fakeEl";
 import pageSrc from "./pages/setup.ts?raw";
 import {
-  activeCount, ALL_SET, byPrecedence, cardList, coveragePanel, deleteCardCopy, deleteRuleCopy, deleteView, FOUND_SHOWN, type Health, healthPanel, isBaseCheckOf, nameList,
+  activeCount, ALL_SET, byPrecedence, cardList, coveragePanel, deleteCardCopy, deleteRuleCopy, deleteView, isBaseCheckOf, nameList,
   ruleList, setupCoverage, type Suggestion,
 } from "./setupView";
-import type { Card, DqResult, Rule } from "./types";
+import type { Card, Rule } from "./types";
 import uiSrc from "./ui.ts?raw";
 
 const EMI = { processing_fee_bps: 0, processing_fee_min_paise: 0, processing_fee_flat_paise: 19_900, interest_rate_bps_annual: 1500, allowed_tenures_months: [3, 6, 12] }, NO_EMI = { ...EMI, processing_fee_flat_paise: 0, interest_rate_bps_annual: 0, allowed_tenures_months: [] };
@@ -120,40 +120,13 @@ describe("Setup coverage", () => {
 });
 
 describe("System Health on this page", () => {
-  const run = (status: string): Health["run"] => ({ run_id: "r", status, started_at: "2026-12-27T08:00:00", finished_at: "2026-12-27T08:00:05", error_message: null });
-  const check = (check_name: string, detail: string, severity: DqResult["severity"] = "WARN") => ({ check_name, detail, severity, passed: false, failed_rows: 1 }) as DqResult;
-  const mcc = check("UNMAPPED_MERCHANT_RATE", "txn_mcc_contradicts_rule=1; mcc_mismatch=5999|5311|MYNTRA"), rejects = check("SILVER_REJECTS", "PARSE_ERROR=2"), dupes = check("DUPLICATE_TXN", "duplicate_row_hash=1", "ERROR");
-  const health = (o: Partial<Health>): Health => ({ run: run("SUCCESS"), failing: [], warnings: [], ...o }), warn = (...checks: DqResult[]) => checks.map((c) => ({ check: c, mismatches: [] }));
-  const show = (x: Health | null, others = 0) => healthPanel<El>(h, x, others, () => {});
-  const look = (x: Health | null, others = 0) => { const p = show(x, others); return [String(p.attrs.class).replace("panel setup-health", "").trim(), cls(p, "tone-badge").map(text).join(), tags(p, "p").filter((q) => q.attrs.class !== "muted").map(text).join(" | ")]; };
-
-  it("says how the last update went, in the colour of it", () => {
-    expect(look(health({}))).toEqual(["tone-clear", "All good", "Every check on your data passed."]);
-    expect(look(health({ run: run("WARN") }))).toEqual(["tone-clear", "All good", "No active warnings."]); // all dismissed
-    expect(look(health({ run: run("FAILED") }))).toEqual(["tone-late", "Update failed", "Your figures could not be updated. They are from the last update that worked."]);
-    expect(look(health({ run: null }))).toEqual(["", "", "Nothing to check yet. Add a transaction and the checks run by themselves."]);
-    expect(look(null)).toEqual(["", "", "The latest checks could not be read. Open System Health to try again."]);
-    expect(text(show(health({})))).toMatch(/Updated 27 Dec 2026, \d\d:\d\d/);
+  it("is the card every page has (healthCard.ts), beside the coverage, from the one reading the page shares", () => {
+    expect(pageSrc).toContain('h("div", { class: "setup-below" }, cards.length ? coveragePanel<HTMLElement>(h, coverage, follow) : null, healthCard<HTMLElement>(h, health, others, () => ctx.go("health")))');
+    expect(pageSrc).toContain('ctx.read("merchants").catch(() => [] as KnownMerchant[]), ctx.health()]);');
+    expect(pageSrc).not.toMatch(/api\.(dqResults|configChecks|mccMismatches)/); // nothing is asked for a second time
   });
-  it("names what was found, two at most, in plain words", () => {
-    const found = (x: Health) => cls(show(x), "setup-found").flatMap((ul) => tags(ul, "li").map(text));
-    expect(look(health({ run: run("WARN"), warnings: warn(mcc) }))).toEqual(["tone-due", "1 Warning", ""]);
-    expect(found(health({ run: run("WARN"), warnings: warn(mcc) }))).toEqual(["Merchant category codes (MCC)1 purchase has an MCC that is not on the merchant's reward rule."]);
-    const bad = health({ run: run("DQ_FAILED"), failing: [dupes], warnings: warn(mcc, rejects) });
-    expect(look(bad)).toEqual(["tone-late", "Needs attention", "And 1 more."]);
-    expect([found(bad).length, found(bad)[0]!.startsWith("Duplicate entries")]).toEqual([FOUND_SHOWN, true]); // errors first
-  });
-  it("waits for no more than it needs, and shows the page when the checks cannot be read (page source)", () => {
-    expect(pageSrc).toContain("w.check_name === MCC_CHECK) && latestUpdate.log(uid).length > 0;");
-    expect(pageSrc).toContain("  } catch { return null; }\n}");
-    expect(pageSrc).toContain("api.configChecks(uid).catch(() => [] as ConfigCheck[]), readHealth(uid)]);");
-  });
-  it("counts the setup checks the panel beside it does not name, and has one way on", () => {
-    expect([look(health({}), 1)[2], look(health({}), 3)[2]]).toEqual(["Every check on your data passed. | 1 setup check to review.", "Every check on your data passed. | 3 setup checks to review."]);
-    const open = vi.fn(); press(healthPanel<El>(h, null, 0, open), "Open System Health");
-    expect(open).toHaveBeenCalledOnce();
+  it("counts the setup checks the panel beside it does not name", () => {
     expect(pageSrc).toContain("setupChecks.active(uid, checks).filter((c) => c.code !== NO_BASE_CHECK).length");
-    expect(css).toContain(".content:has(> .setup-page) ~ .foot { display: none; }"); // the same link at the foot of the page would say it twice
   });
 });
 
@@ -184,7 +157,7 @@ describe("the question before a delete", () => {
 describe("the dialogs (source text)", () => {
   it("a click next to a form keeps what was typed; next to the question it means no", () => {
     expect(uiSrc).toContain("closed: () => void, beside = true): void {");
-    expect(uiSrc).toContain('if (beside) dlg.addEventListener("click", (e) => { if (e.target === dlg) close(); });');
+    expect(uiSrc).toContain("if (beside) closeBeside(dlg, close);"); // uiPopups.test.ts
     expect(pageSrc).toContain("return form;\n  }, () => { attempt.end(); closed(); }, false);");
     expect(pageSrc.match(/openSlip\(/g)).toHaveLength(2);
     expect(pageSrc).not.toMatch(/openModal|confirmDialog/);
@@ -207,17 +180,15 @@ describe("the dialogs (source text)", () => {
 });
 
 describe("Setup styling (style.css)", () => {
-  const LIGHT = cssRule(":root"), DARK = cssRule(':root[data-theme="dark"]'), own = cssRule(':root:not([data-theme="dark"]) .setup-page');
+  const LIGHT = cssRule(":root");
   const start = css.indexOf("/* Setup: the cards, their reward rules"), block = css.slice(start, css.indexOf("/* Safe areas (viewport-fit=cover)")), plain = block.replace(/\/\*[\s\S]*?\*\//g, "");
 
-  it("light mode has the very values Rewards has; dark mode none of its own", () => {
-    const rewards = cssRule(':root:not([data-theme="dark"]) .rewards-page'), values = (s: string) => new Map([...s.matchAll(/--([\w-]+): ([^;]+);/g)].map((m) => [m[1]!, m[2]!]));
-    expect(values(own).size).toBeGreaterThan(14);
-    for (const [name, value] of values(own)) expect(values(rewards).get(name), name).toBe(value);
-    expect(css).not.toMatch(/:root\[data-theme="dark"\] [^{]*\.setup-page/);
+  it("has the look every page has; no theme has values of its own here", () => {
+    expect(pageSrc).toContain('return h("div", { class: "stack setup-page layered" },');
+    expect(css).not.toMatch(/:root\[data-theme="\w+"\][^{}]*\.setup-page/);
   });
-  it.each([["light", LIGHT], ["dark", DARK]])("%s: words reach 4.5:1 on what they stand on, edges and rails 3:1", (theme, tokens) => {
-    const scoped = (name: string) => (theme === "light" && own.includes(`--${name}:`) ? hex(own, name) : hex(tokens, name)), panel = scoped("panel"), quiet = mix(scoped("off-bg"), 55, panel);
+  it.each(THEME_RULES)("%s: words reach 4.5:1 on what they stand on, edges and rails 3:1", (theme, tokens) => {
+    const scoped = onStrongPage(theme, tokens), panel = scoped("panel"), quiet = mix(scoped("off-bg"), 55, panel);
     for (const [words, on] of [["muted", "panel"], ["muted", "off-bg"], ["late-text", "late-bg"], ["late-text", "panel"], ["due-text", "due-bg"], ["due-text", "panel"], ["clear-text", "clear-bg"], ["clear-text", "panel"], ["spend-text", "spend-bg"], ["spend-text", "panel"], ["reward-text", "reward-bg"], ["reward-text", "panel"],
       ["text", "late-bg"], ["text", "due-bg"], ["text", "clear-bg"], ["accent-text", "accent"], ["danger-cta-text", "danger-cta"]] as const) expect(contrast(scoped(words), scoped(on)), `${words} on ${on}`).toBeGreaterThanOrEqual(4.5);
     for (const words of ["muted", "late-text", "due-text", "clear-text"]) expect(contrast(scoped(words), quiet), `${words} beside the buttons`).toBeGreaterThanOrEqual(4.5);
@@ -225,8 +196,8 @@ describe("Setup styling (style.css)", () => {
     for (const edge of [scoped("danger-cta"), scoped("muted"), mix(scoped("muted"), 65, panel)]) expect(contrast(edge, quiet), "a button").toBeGreaterThanOrEqual(3);
   });
   it("light mode is stronger than the page was: darker hairlines and small print, a deeper shadow", () => {
-    for (const [name, on] of [["border", "panel"], ["muted", "panel"], ["field-border", "bg"]] as const) expect(contrast(hex(own, name), hex(LIGHT, on)), name).toBeGreaterThan(contrast(hex(LIGHT, name), hex(LIGHT, on)) * 1.2);
-    expect(contrast(hex(own, "muted"), hex(LIGHT, "panel"))).toBeGreaterThanOrEqual(7);
+    for (const [name, on] of [["border", "panel"], ["muted", "panel"], ["field-border", "bg"]] as const) expect(contrast(hex(STRONG_LIGHT, name), hex(LIGHT, on)), name).toBeGreaterThan(contrast(hex(LIGHT, name), hex(LIGHT, on)) * 1.2);
+    expect(contrast(hex(STRONG_LIGHT, "muted"), hex(LIGHT, "panel"))).toBeGreaterThanOrEqual(7);
   });
   it("Save is filled only while it can be pressed, Delete is filled coral, Cancel only outlined", () => {
     expect(cssRule(".setup-page .btn.primary:disabled:not(.loading)")).toMatch(/border: 1px dashed .*background: none; color: var\(--muted\); box-shadow: none;/);
@@ -237,7 +208,7 @@ describe("Setup styling (style.css)", () => {
     const backdrop = (page: string) => cssRule(`.${page}.slip::backdrop`).trim();
     expect(backdrop("setup-page")).toBe(backdrop("budget-page").replace(/ transition:.*/, ""));
     expect(cssRule("dialog.slip")).toContain("background: var(--panel)");
-    expect(plain).toContain("dialog.setup-page::before { content: none; }"); // the washes of a layered page are not for a dialog
+    expect(css).toContain("dialog.layered::before { content: none; }"); // the washes of a layered page are not for a dialog
   });
   it("a form keeps its head and buttons in view, and the line under a box its place", () => {
     expect(cssRule(".setup-page .setup-form")).toContain("max-height: calc(100dvh - var(--top) - var(--edge) - 2px);");
@@ -260,6 +231,9 @@ describe("Setup styling (style.css)", () => {
     expect(plain).toContain(".setup-page select::picker(select) { position-try-order: normal; }");
     expect(plain).not.toMatch(/appearance/); // no look of its own: the shared one
   });
+  it("on a phone the button of a list stays at the end of its heading; how many there are goes under the name where both do not fit", () => {
+    expect(plain).toMatch(/@media \(max-width: 640px\) \{[\s\S]*?\.setup-page \.setup-heading \{ flex: 1 1 0; \}/);
+  });
   it("the names of the facts are hidden only where the headings stand in for them", () => {
     expect(media("(min-width: 901px)")).toMatch(/cycle/); // Overview's comes first
     expect(plain).toMatch(/@media \(min-width: 901px\) \{ \.setup-page \.setup-facts dt \{ position: absolute; [^}]*clip-path: inset\(50%\);/);
@@ -275,6 +249,6 @@ describe("Setup styling (style.css)", () => {
   it("keeps its rules to itself", () => {
     const parts = [...plain.matchAll(/[^{};]+(?=\{)/g)].map((m) => m[0].trim()).filter((s) => !s.startsWith("@")).flatMap((s) => s.split(/,(?![^(]*\))/)).map((s) => s.trim());
     expect(parts.length).toBeGreaterThan(80);
-    for (const part of parts) expect(part).toMatch(/^(?:(?::root:not\(\[data-theme="dark"\]\) |dialog)?\.setup-page\b|\.content:has\(> \.setup-page\) ~ \.foot$)/);
+    for (const part of parts) expect(part).toMatch(/^(?:dialog)?\.setup-page\b/);
   });
 });

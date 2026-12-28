@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 import { describe, expect, it } from "vitest";
-import { contrast, css, hex, rule } from "./cssTestUtil";
+import { contrast, css, hex, media, rule, THEME_RULES } from "./cssTestUtil";
 import { categoryOf, type HistoryRow, txnTone } from "./historyView";
 import pageSrc from "./pages/transactions.ts?raw";
 import type { SilverTxn } from "./types";
@@ -94,8 +94,16 @@ describe("what opens in place", () => {
   });
 });
 
+describe("the history on a phone", () => {
+  it("has its two dropdowns side by side, equally wide, with Filter under them", () => {
+    const phone = media("(max-width: 480px)", css.indexOf("/* nine columns do not fit on a tablet"));
+    expect(phone).toContain(".txn-page .history-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }");
+    expect(phone).toContain(".txn-page .filter-select { width: 100%; min-width: 0; }");
+  });
+});
+
 describe("Transactions colours", () => {
-  it.each([["light", rule(":root")], ["dark", rule(':root[data-theme="dark"]')]])("%s: words reach 4.5:1 on their tints, both buttons too", (_, block) => {
+  it.each(THEME_RULES)("%s: words reach 4.5:1 on their tints, both buttons too", (_, block) => {
     for (const name of ["spend", "tag"]) expect(contrast(hex(block, `${name}-text`), hex(block, `${name}-bg`)), name).toBeGreaterThanOrEqual(4.5);
     expect(contrast(hex(block, "clear-cta"), hex(block, "clear-cta-text")), "Record payment").toBeGreaterThanOrEqual(4.5);
     expect(contrast(hex(block, "accent"), hex(block, "accent-text")), "Add transaction").toBeGreaterThanOrEqual(4.5);

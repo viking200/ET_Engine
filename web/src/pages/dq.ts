@@ -1,19 +1,30 @@
 import { done } from "../actionToast";
 import { api, safeText } from "../api";
+import { badgeTone } from "../healthCard";
 import { type Dismissals, dismissAllConfirmed, visibleItems } from "../dismissals";
 import { localDateTime, plainCheck, plainConfigCheck } from "../healthText";
 import { type DqWarning, LATEST_UPDATE_LABEL, MCC_CHECK, SETUP_CHECKS_LABEL, canDismiss, dqWarnings, latestUpdate, runBadge, setupChecks, setupHeading } from "../healthWarnings";
 import { dismissalControls, findingRow, QUARANTINE_CHECK, quarantineOffer } from "../healthView";
 import { applyFix, dismissReceipt, fixOffers, receiptsFor, receiptView, undoMccFix, withoutExamples } from "../mccFix";
 import { QUARANTINE_ROUTE } from "../quarantineView";
+import { pageFrame, skeleton } from "../skeleton";
 import type { Ctx } from "../state";
 import type { ConfigCheck, MccMismatch } from "../types";
-import { badge, busy, confirmDialog, disclosure, empty, h, toast } from "../ui";
+import { busy, confirmDialog, disclosure, empty, h, toast } from "../ui";
+
+/** The heading, and the way to the rows that imports left out: they belong here, so this is where Quarantine is reached. */
+const head = (): HTMLElement => h("div", { class: "row between wrap" },
+  h("div", null, h("h1", null, "System Health"),
+    h("p", { class: "muted" }, "Checks on your data from the last time your figures were updated.")),
+  h("a", { class: "btn sm outlined", href: `#/${QUARANTINE_ROUTE}` }, "Open Quarantine"));
+/** What stands there until the checks have been read. */
+export const healthFrame = (): HTMLElement => pageFrame<HTMLElement>(h, "health-page", head(), h("section", { class: "panel" }, h("h2", null, LATEST_UPDATE_LABEL), skeleton<HTMLElement>(h, 2)));
 
 export async function renderDq(ctx: Ctx): Promise<HTMLElement> {
   const uid = ctx.user.user_id;
-  const [env, checks, mismatches] = await Promise.all([api.dqResults(uid), api.configChecks(uid).catch(() => [] as ConfigCheck[]),
-    api.mccMismatches(uid).catch(() => [] as MccMismatch[])]);  // offers only: the page works without them
+  const [{ env, error, checks }, mismatches] = await Promise.all([ctx.health(),
+    ctx.read("mcc").catch(() => [] as MccMismatch[])]);  // offers only: the page works without them
+  if (!env) throw error;
 
   // --- rule fixes: applied and taken back on a click only; loading this page changes nothing. The receipts below are
   // what was applied; they are never mixed with the warnings dismissed (a separate store, healthWarnings.ts).
@@ -56,11 +67,8 @@ export async function renderDq(ctx: Ctx): Promise<HTMLElement> {
       controls.log);
   };
 
-  const title = h("div", { class: "row between wrap" },
-    h("div", null, h("h1", null, "System Health"),
-      h("p", { class: "muted" }, "Checks on your data from the last time your figures were updated.")),
-    h("button", { type: "button", class: "btn sm", onclick: () => ctx.go(QUARANTINE_ROUTE) }, "Open Quarantine"));
-  if (!env.run) return h("div", { class: "stack" }, title, receipts, h("section", { class: "panel" }, empty("Nothing to check yet. Add a transaction and the checks run by themselves.")), setupPanel());
+  const page = "stack health-page layered";
+  if (!env.run) return h("div", { class: page }, head(), receipts, h("section", { class: "panel" }, empty("Nothing to check yet. Add a transaction and the checks run by themselves.")), setupPanel());
 
   const failed = env.data.filter((d) => !d.passed);
   const passed = env.data.filter((d) => d.passed);
@@ -79,10 +87,10 @@ export async function renderDq(ctx: Ctx): Promise<HTMLElement> {
     describe: (w) => ({ heading: plainCheck(w.check).title, text: plainCheck(w.check).problems.join(" ") }),
     onDismissAll: dismissAll(latestUpdate, LATEST_UPDATE_LABEL, warnings),
   });
-  const status = runBadge(run.status, warnings.length);
-  return h("div", { class: "stack" }, title, receipts,
+  const status = runBadge(run.status, warnings.length), tone = badgeTone(status.kind);
+  return h("div", { class: page }, head(), receipts,
     h("section", { class: "panel" },
-      h("div", { class: "row between wrap" }, h("h2", null, LATEST_UPDATE_LABEL), badge(status.label, status.kind)),
+      h("div", { class: "row between wrap" }, h("h2", null, LATEST_UPDATE_LABEL), h("span", { class: `badge tone-badge${tone ? ` tone-${tone}` : ""}` }, status.label)),
       h("p", { class: "muted" }, `Updated ${localDateTime(run.finished_at ?? run.started_at)}`),
       run.status === "FAILED" ? h("div", null,
         h("p", { class: "warn-text" }, "Your figures could not be updated. What you see is from the last update that worked."),

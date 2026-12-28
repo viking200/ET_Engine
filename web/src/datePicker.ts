@@ -75,6 +75,7 @@ export function dateBox(input: HTMLInputElement, label: string): HTMLElement {
     const now = isOpen();
     button.setAttribute("aria-expanded", String(now));
     for (const type of ["resize", "scroll"]) window[now ? "addEventListener" : "removeEventListener"](type, place, true);
+    if (!now && document.activeElement === document.body) button.focus({ preventScroll: true }); // closed by a click on nothing in particular
   });
   grid.addEventListener("keydown", (e) => {
     const to = e.ctrlKey || e.metaKey || e.altKey ? null : keyMove(e.key, e.shiftKey, cursor, firstDay);

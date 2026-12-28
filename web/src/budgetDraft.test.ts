@@ -406,7 +406,7 @@ describe("on the page", () => {
   });
 
   it("starts with Save, Delete and Plot off, and follows typing and every change", () => {
-    expect(pageSrc.match(/disabled: true/g)).toHaveLength(3);
+    expect(pageSrc.slice(pageSrc.indexOf("export async function renderBudget(")).match(/disabled: true/g)).toHaveLength(3);
     expect(pageSrc).toContain('el.addEventListener("input", () => syncDraft())');
     expect(pageSrc).toMatch(/session\.keep\(next\);\s+syncDraft\(\);/);
     expect(pageSrc).toContain("buttonStates(min.value, max.value, draft.tiers, stored, !!plan)");
