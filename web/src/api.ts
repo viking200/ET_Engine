@@ -214,11 +214,12 @@ export const api = {
   clearCycle: (id: string, card: string, cycle: string, payment_date?: string) =>
     request<RunPayload>("POST", `${u(id)}/cycles/${encodeURIComponent(card)}/${cycle}/clear`, payment_date ? { payment_date } : {}),
 
-  cycleSummary: (id: string) => request<Envelope<CycleSummary>>("GET", `${u(id)}/gold/cycle-summary${q({ limit: 1000 })}`),
+  // the lists: at most 1,000 rows an answer, from `offset` on. pageReads.ts reads them to their end
+  cycleSummary: (id: string, offset = 0) => request<Envelope<CycleSummary>>("GET", `${u(id)}/gold/cycle-summary${q({ limit: 1000, offset })}`),
   rewardLedger: (id: string, f: { card_id?: string; entry_type?: string; cap_status?: string; offset?: number } = {}) =>
     request<Envelope<LedgerRow>>("GET", `${u(id)}/gold/reward-ledger${q({ ...f, limit: 1000 })}`),
   capUsage: (id: string, offset = 0) => request<Envelope<CapUsage>>("GET", `${u(id)}/gold/cap-usage${q({ limit: 1000, offset })}`),
-  emiSchedules: (id: string, f: { txn_id?: string } = {}) =>
+  emiSchedules: (id: string, f: { txn_id?: string; offset?: number } = {}) =>
     request<Envelope<EmiRow>>("GET", `${u(id)}/silver/emi-schedules${q({ ...f, limit: 1000 })}`),
   cycleStatus: (id: string) => request<Envelope<CycleStatusRow>>("GET", `${u(id)}/silver/cycle-status${q({ limit: 1000 })}`),
   transactions: (id: string, f: { card_id?: string; txn_type?: SilverTxn["txn_type"]; limit?: number; offset?: number } = {}) =>

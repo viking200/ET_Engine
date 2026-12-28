@@ -2,29 +2,45 @@
 // is drawn from that at once, so going back and forth shows no frame and moves nothing; the server is asked again meanwhile, and
 // only when it says something else does the page change. Every save empties the lot: figures known to be out of date are never shown
 // again. It all lives in this tab's memory and goes with it. No DOM.
-import { api } from "./api";
+import { ApiError, api } from "./api";
 import { QUARANTINE_PAGE } from "./quarantineView";
 import type { BudgetQuery, Envelope } from "./types";
 
-/** The reads cap one answer at this many rows. */
+/** The reads cap one answer at this many rows, and do not say when there are more. */
 export const READ_LIMIT = 1000;
+/** How often a list is read from the beginning because the figures changed under it, before the page says that it could not be read. */
+export const READ_TRIES = 4;
 
-export async function readAll<T>(read: (offset: number) => Promise<Envelope<T>>): Promise<T[]> {
-  const rows: T[] = [];
-  for (let offset = 0; ; offset += READ_LIMIT) {
-    const { data } = await read(offset);
-    rows.push(...data);
-    if (data.length < READ_LIMIT) return rows;
+/** A list read to its end, however many answers that takes: the envelope of the first, with the rows of all. Rows are asked for by their
+ *  place, so when the server works the figures out anew in between (a save in another tab), some would come twice and others not at all.
+ *  Every answer names the run it is from: once that is another one, the list is begun again. One that is never whole is not handed on:
+ *  a figure that is missing looks like one that is not there. */
+export async function readWhole<T>(read: (offset: number) => Promise<Envelope<T>>): Promise<Envelope<T>> {
+  for (let tries = 0; tries < READ_TRIES; tries++) {
+    const first = await read(0), data = [...first.data];
+    let more = first.data.length === READ_LIMIT, same = true;
+    while (more && same) {
+      const next = await read(data.length);
+      same = next.run?.run_id === first.run?.run_id;
+      more = next.data.length === READ_LIMIT;
+      data.push(...next.data);
+    }
+    if (same) return { ...first, count: data.length, data };
   }
+  throw new ApiError(503, "the figures kept changing while they were read", null); // "CardLedger is busy": wait a moment and retry
 }
+
+/** `readWhole`, for those who need only the rows. */
+export const readAll = async <T>(read: (offset: number) => Promise<Envelope<T>>): Promise<T[]> => (await readWhole(read)).data;
 
 /** Each thing pages are drawn from, under one name: two pages that need the same thing share the answer. */
 export const READS = {
   cards: (uid: string) => api.listCards(uid),
   rules: (uid: string) => api.listRules(uid),
   merchants: (uid: string) => api.merchants(uid),
-  cycles: (uid: string) => api.cycleSummary(uid),
-  emi: (uid: string) => api.emiSchedules(uid),
+  /** Every statement and every EMI instalment, with how the update they are from went. */
+  cycles: (uid: string) => readWhole((offset) => api.cycleSummary(uid, offset)),
+  emi: (uid: string) => readWhole((offset) => api.emiSchedules(uid, { offset })),
   /** Every transaction, every ledger entry and every cap window of the profile; a choice of them is made on the page, or read by itself. */
   history: (uid: string) => readAll((offset) => api.transactions(uid, { limit: READ_LIMIT, offset })),
   ledger: (uid: string) => readAll((offset) => api.rewardLedger(uid, { offset })),

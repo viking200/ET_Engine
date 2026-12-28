@@ -29,7 +29,7 @@ async function draw(history: SilverTxn[], desk: Map<string, unknown> = new Map()
   const { renderTransactions } = await import("./pages/transactions"), parts: Promise<unknown>[] = [];
   const known: Record<string, unknown> = { cards, merchants: [], cycles: { data: [] }, history, ledger: [] };
   const ctx = { user: { user_id: "u1", display_name: "U" }, desk, shape: createShape("u1", () => 1280, { getItem: () => null, setItem: () => undefined, removeItem: () => undefined }),
-    read: async (name: string) => structuredClone(known[name]), later: (p: Promise<unknown>) => { parts.push(p); } } as unknown as Ctx;
+    read: async (name: string) => structuredClone(known[name]), health: async () => ({ env: null, error: null, health: null, checks: [] }), later: (p: Promise<unknown>) => { parts.push(p); } } as unknown as Ctx;
   const el = (await renderTransactions(ctx)) as unknown as FakeElement;
   page.body.replaceChildren(el);
   await settle();

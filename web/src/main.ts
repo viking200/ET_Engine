@@ -1,6 +1,7 @@
 import { avatarMark, removeAvatar } from "./avatars";
 import { forgetBudgetAlerts } from "./budgetAlerts";
 import { removeSavedDraft } from "./budgetDraft";
+import { retryDiscards, tryAgain } from "./failedUpdate";
 import { type Callout, calloutFor, calloutView, openCount } from "./healthCallout";
 import { createHealthFeed, healthCard, type HealthReading } from "./healthCard";
 import { forgetDismissals, setupChecks } from "./healthWarnings";
@@ -61,7 +62,7 @@ const FRAMES: Record<string, (c: FrameCtx) => HTMLElement> = {
 };
 /** What each page asks for. When a link is pointed at, this is asked for ahead, so the page is often there with the click. */
 const NEEDS: Record<string, Plain[]> = {
-  overview: ["cards", "cycles", "emi"], transactions: ["cards", "merchants", "cycles", "history", "ledger"], rewards: ["cards", "caps", "ledger"], budget: [], [SETUP]: ["cards", "rules", "merchants"], [HEALTH]: ["mcc"],
+  overview: ["cards", "cycles", "emi"], transactions: ["cards", "merchants", "cycles", "history", "ledger"], rewards: ["cards", "caps", "cycles", "ledger"], budget: [], [SETUP]: ["cards", "rules", "merchants"], [HEALTH]: ["mcc"],
 };
 
 const app = document.getElementById("app")!;
@@ -586,8 +587,14 @@ function workspace(user: User): (confirmed: User) => Promise<void> {
     const seen = c && (c.key === null || c.key !== hiddenCallout()) ? c : null, now = seen ? JSON.stringify(seen) : "";
     if (now === calloutShown) return;
     calloutShown = now;
-    calloutHost.replaceChildren(...(seen ? [calloutView<HTMLElement>(h, seen, { open: () => shared.go(HEALTH), hide: () => { hideCallout(seen.key!); showCallout(null); if (document.activeElement === document.body) content.focus({ preventScroll: true }); } })] : []));
+    calloutHost.replaceChildren(...(seen ? [calloutView<HTMLElement>(h, seen, { open: () => shared.go(HEALTH), hide: () => { hideCallout(seen.key!); showCallout(null); if (document.activeElement === document.body) content.focus({ preventScroll: true }); }, retry })] : []));
   };
+  /** "Try again" after an update that failed. The page is drawn anew then, so it is asked first whether what was typed on it may go. */
+  const retry = (button: HTMLButtonElement): void => void busy(button, async () => {
+    if (dirty.isDirty() && !(await confirmDialog(retryDiscards.title, retryDiscards.body, retryDiscards.confirm, true))) return;
+    await tryAgain(api, uid, { toast, refresh: shared.refresh });
+    if (!button.isConnected && document.activeElement === document.body) content.focus({ preventScroll: true }); // it worked: the button went with the callout
+  });
   /** As the app opens, nothing is known of the warnings but how much room they took: that is kept free, so the page does not move. */
   function expectWarnings(route: string): void {
     const height = (shape.blocks(`above ${route}`)[0] ?? 0) - parseFloat(getComputedStyle(calloutHost).paddingTop);

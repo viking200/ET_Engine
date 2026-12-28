@@ -32,11 +32,14 @@ describe("row MCC badge", () => {
     expect(mccBadgeText(txn({ txn_mcc_code: "5311", mcc_code: "5411" }))).toBe("MCC 5311");
   });
   it("is one plain badge: nothing to click", () => {
-    const el = mccBadge(h, txn());
+    const el = mccBadge(h, txn())!;
     expect(text(el)).toBe("MCC 5311");
     expect(tags(el, "button")).toHaveLength(0);
     expect(all(el, () => true)).toHaveLength(1);
-    expect(String(mccBadge(h, txn({ txn_mcc_code: null })).attrs.class)).toContain("none");
+  });
+  it("a purchase without a code has none: the code is optional, so a badge on every row would point out nothing. View Details says it", () => {
+    expect([mccBadge(h, txn({ txn_mcc_code: null, mcc_code: null })), mccBadge(h, txn({ txn_mcc_code: "", mcc_code: null }))]).toEqual([null, null]);
+    expect(slip(txn({ txn_mcc_code: null, mcc_code: null })).mcc).toBe("No MCC");
   });
 });
 

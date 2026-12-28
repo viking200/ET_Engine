@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { contrast, css, hex, mix, onStrongPage, rule, STRONG_LIGHT, THEME_RULES } from "./cssTestUtil";
 import pageSrc from "./pages/rewards.ts?raw";
 import {
-  capMeter, capReadout, capStatusLabel, cardName, entryMarks, entryName, entryTone, filterCaps, fullestCap, ledgerMeta, ledgerTotals,
+  capMeter, capReadout, capStatusLabel, cardName, endedCaps, entryMarks, entryName, entryTone, filterCaps, fullestCap, LEDGER_NOTE, ledgerMeta, ledgerTotals,
   NEAR_CAP_PERCENT, rewardText, SPENT_CAP_PERCENT, splitEntries, splitPeriods, windowPeriod, windowValue,
 } from "./rewardsView";
 import type { CapUsage, Card, LedgerRow } from "./types";
@@ -93,6 +93,82 @@ describe("the latest period of each cap first, the older ones behind one toggle"
     const top = fullestCap([cap(), ...other])!;
     expect([top.cap, top.of]).toEqual([other[1], 2]); // the full October window is over
     expect(fullestCap([])).toBeNull();
+  });
+});
+
+describe("a cap period that has ended", () => {
+  const cycle = (billing_cycle: string, cycle_end_date: string, card_id = "C1") => ({ card_id, billing_cycle, cycle_end_date });
+  /** Which of these windows of one cap are over on `today`. */
+  const over = (type: string, keys: string[], today: string, cycles: ReturnType<typeof cycle>[] = []) => {
+    const rows = keys.map((cap_window_key) => cap({ cap_window_type: type, cap_window_key })), ended = endedCaps(rows, cycles, today);
+    return rows.filter((c) => ended.has(c)).map((c) => c.cap_window_key);
+  };
+
+  it.each([
+    ["MONTH", "2026-12", "2026-12-31", "2027-01-01"], ["QUARTER", "2026-Q4", "2026-12-31", "2027-01-01"], ["QUARTER", "2026-Q1", "2026-03-31", "2026-04-01"], ["YEAR", "2026", "2026-12-31", "2027-01-01"],
+    ["BILLING_QUARTER", "2026-09-20..2026-12-19", "2026-12-19", "2026-12-20"],
+  ])("%s %s: runs to its last day, and is over the day after", (type, key, last, next) => {
+    expect([over(type, [key], last), over(type, [key], next)]).toEqual([[], [key]]);
+  });
+
+  it("a billing cycle ends on the day its own card's statement says, not with the month in its name", () => {
+    const cycles = [cycle("2026-11", "2026-12-24"), cycle("2026-11", "2026-11-30", "C2"), cycle("2026-12", "2027-01-24")];
+    expect([over("CYCLE", ["2026-11"], "2026-12-24", cycles), over("CYCLE", ["2026-11"], "2026-12-25", cycles), over("CYCLE", ["2026-11", "2026-12"], "2026-12-28", cycles)]).toEqual([[], ["2026-11"], ["2026-11"]]);
+  });
+
+  it("where the statements could not be read the newest cycle is not called over, and the ones before it are", () => {
+    expect(over("CYCLE", ["2026-09", "2026-10", "2026-11"], "2027-06-01")).toEqual(["2026-09", "2026-10"]);
+  });
+
+  it("rolling 90 days move along with the day: over once used again later, or once the last purchase in them is out of the 90 days up to today", () => {
+    const first = "2026-08-23..2026-11-20", last = "2026-09-17..2026-12-15";
+    expect(over("ROLLING_90D", [first, last], "2026-12-28")).toEqual([first]);
+    expect([over("ROLLING_90D", [last], "2027-03-14"), over("ROLLING_90D", [last], "2027-03-15")]).toEqual([[], [last]]); // 15 Dec is the first of the 90 days up to 14 Mar
+    const ahead = "2026-10-23..2027-01-20"; // a purchase dated in January
+    expect(over("ROLLING_90D", [first, last, ahead], "2026-12-28")).toEqual([first]);
+  });
+
+  it("each card and each cap is looked at by itself", () => {
+    const rows = [cap({ cap_window_type: "ROLLING_90D", cap_window_key: "2026-08-23..2026-11-20" }), cap({ card_id: "C2", cap_window_type: "ROLLING_90D", cap_window_key: "2026-09-17..2026-12-15" })];
+    expect(endedCaps(rows, [], "2026-12-28").size).toBe(0);
+  });
+
+  it("is in none of the zones, however full it was, and what was left of it is unused, not left", () => {
+    expect([100, 90, 75, 10].map((p) => { const m = capMeter({ used_paise: p, cap_amount_paise: 100 }, true); return [m.label, m.tone, m.note]; }))
+      .toEqual([["100%", "", "Ended"], ["90%", "", "Ended"], ["75%", "", "Ended"], ["10%", "", "Ended"]]);
+    expect(capReadout(cap(), true)).toEqual({ used: "₹189.95 of ₹4,000.00", left: "₹3,810.05 unused" });
+  });
+
+  it("is never the fullest: that is among the periods still running, and nothing when there is none", () => {
+    const full = cap({ cap_group: "old", cap_window_key: "2026-11", used_paise: 400_000 }), some = cap({ cap_group: "now", cap_window_key: "2026-12", used_paise: 40_000 }), rows = [full, some];
+    const ended = endedCaps(rows, [cycle("2026-11", "2026-12-24"), cycle("2026-12", "2027-01-24")], "2026-12-28");
+    expect(fullestCap(rows, ended)).toEqual({ cap: some, of: 1 });
+    expect(fullestCap([full], ended)).toBeNull();
+  });
+
+  it("stays where a cap has no other, with its older ones behind the toggle; a running one is never put behind it, not even by one a purchase is dated ahead in", () => {
+    const rows = ["2026-10", "2026-11", "2026-12", "2027-01"].map((cap_window_key) => cap({ cap_window_type: "MONTH", cap_window_key })), names = (list: CapUsage[]) => list.map((c) => c.cap_window_key);
+    const on = (today: string) => { const { latest, older } = splitPeriods(rows, endedCaps(rows, [], today)); return [names(latest), names(older)]; };
+    expect(on("2026-12-28")).toEqual([["2026-12", "2027-01"], ["2026-11", "2026-10"]]);
+    expect(on("2027-02-01")).toEqual([["2027-01"], ["2026-12", "2026-11", "2026-10"]]);
+    for (const today of ["2026-09-01", "2026-11-15", "2030-01-01"]) expect(on(today).flat().sort()).toEqual(names(rows)); // none is lost
+  });
+
+  it("is drawn in grey: no zone behind it, no mark, no coral, and words that can be read", () => {
+    expect(rule(".rewards-page .cap.ended .cap-track::before, .rewards-page .cap.ended .cap-track::after, .rewards-page .cap.ended .cap-marks")).toContain("display: none");
+    expect(rule(".rewards-page .cap.ended .tone-badge")).toBe(" border-color: var(--border-hover); color: var(--off); ");
+    for (const [theme, block] of THEME_RULES) {
+      const c = onStrongPage(theme, block), panel = hex(block, "panel");
+      for (const words of ["off", "muted"]) expect(contrast(c(words), panel), `${theme}: ${words}`).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(mix(hex(block, "off"), 70, hex(block, "off-bg")), hex(block, "off-bg")), `${theme}: the bar`).toBeGreaterThanOrEqual(3);
+    }
+  });
+});
+
+describe("what the ledger's note says", () => {
+  it("explains the tag most new entries have, instead of calling it an exception", () => {
+    expect(LEDGER_NOTE).toBe("Accrual: earned on a purchase. Reversal: taken back when it is refunded. Unsettled: its statement is not paid off yet.");
+    expect(entryMarks(entry()).flags.map((f) => f.text)).toEqual(["Unsettled"]); // an ordinary purchase of a cycle in progress
   });
 });
 

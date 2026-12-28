@@ -1,8 +1,9 @@
 import { done } from "../actionToast";
 import { api, safeText } from "../api";
-import { badgeTone } from "../healthCard";
+import { badgeTone, updatedAt } from "../healthCard";
 import { type Dismissals, dismissAllConfirmed, visibleItems } from "../dismissals";
-import { localDateTime, plainCheck, plainConfigCheck } from "../healthText";
+import { FAILED_LEAD, FAILED_TITLE, TRY_AGAIN, tryAgain } from "../failedUpdate";
+import { plainCheck, plainConfigCheck } from "../healthText";
 import { type DqWarning, LATEST_UPDATE_LABEL, MCC_CHECK, SETUP_CHECKS_LABEL, canDismiss, dqWarnings, latestUpdate, runBadge, setupChecks, setupHeading } from "../healthWarnings";
 import { dismissalControls, findingRow, QUARANTINE_CHECK, quarantineOffer } from "../healthView";
 import { applyFix, dismissReceipt, fixOffers, receiptsFor, receiptView, undoMccFix, withoutExamples } from "../mccFix";
@@ -91,10 +92,12 @@ export async function renderDq(ctx: Ctx): Promise<HTMLElement> {
   return h("div", { class: page }, head(), receipts,
     h("section", { class: "panel" },
       h("div", { class: "row between wrap" }, h("h2", null, LATEST_UPDATE_LABEL), h("span", { class: `badge tone-badge${tone ? ` tone-${tone}` : ""}` }, status.label)),
-      h("p", { class: "muted" }, `Updated ${localDateTime(run.finished_at ?? run.started_at)}`),
+      h("p", { class: "muted" }, updatedAt(run)),
       run.status === "FAILED" ? h("div", null,
-        h("p", { class: "warn-text" }, "Your figures could not be updated. What you see is from the last update that worked."),
-        h("p", { class: "how-to-fix" }, h("strong", null, "How to fix: "), "Try your last change again. If it keeps failing, share the error details below when reporting it."),
+        h("p", { class: "warn-text" }, `${FAILED_TITLE} ${FAILED_LEAD}`),
+        h("p", { class: "how-to-fix" }, h("strong", null, "How to fix: "), `${TRY_AGAIN}.${run.error_message ? " If it keeps failing, share the error details below when reporting it." : ""}`),
+        // no callout stands above this page, so its button is here
+        h("p", null, h("button", { type: "button", class: "btn sm primary", onclick: (e: Event) => void busy(e.currentTarget as HTMLButtonElement, () => tryAgain(api, uid, { toast, refresh: ctx.refresh })) }, TRY_AGAIN)),
         run.error_message ? disclosure("Error details", h("p", { class: "muted" }, safeText(run.error_message))) : null) : null,
       controls.dismissAll ? h("div", { class: "row end" }, controls.dismissAll) : null,
       shown.length ? h("ul", { class: "check-list" }, shown.map(row))

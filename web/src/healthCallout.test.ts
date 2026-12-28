@@ -20,7 +20,7 @@ function reading(status: string | null, o: { failing?: DqResult[]; warnings?: Dq
   return { env, error: null, health: { run, failing, warnings: warnings.map((w) => ({ check: w, mismatches: [] })) }, checks: [] };
 }
 const DOWN: HealthReading = { env: null, error: new Error("offline"), health: null, checks: [] };
-const show = (c: Callout, on = { open: vi.fn(), hide: vi.fn() }) => calloutView<El>(h, c, on);
+const show = (c: Callout, on = { open: vi.fn(), hide: vi.fn(), retry: vi.fn() }) => calloutView<El>(h, c, on);
 const cls = (n: El, name: string): El[] => all(n, (x) => String(x.attrs.class ?? "").split(" ").includes(name));
 
 describe("when there is a callout", () => {
@@ -48,10 +48,15 @@ describe("when there is a callout", () => {
     for (const f of c.findings) expect(f.fix, f.title).not.toBe("");
   });
 
-  it("an update that failed: coral, and it cannot be hidden", () => {
+  it("an update that failed: coral, and it cannot be hidden. It may have left the figures old or gone, so it does not say which", () => {
     const c = calloutFor(reading("FAILED", { warnings: [mcc] }), [setup("Rule “A”")])!;
     expect([c.tone, c.title, c.key, c.findings]).toEqual(["late", "Your figures could not be updated.", null, []]);
-    expect(c.lead).toBe("What you see is from the last update that worked. Try your last change again.");
+    expect(c.lead).toBe("Statements and rewards may be missing or out of date until an update works. Nothing you saved before is lost.");
+  });
+
+  it("only that one offers to try again: for errors and warnings in the data another update changes nothing", () => {
+    const all = [reading("FAILED"), reading("DQ_FAILED", { failing: [dupes] }), reading("WARN", { warnings: [mcc] })];
+    expect(all.map((r) => calloutFor(r, [])!.retry)).toEqual([true, false, false]);
   });
 
   it("the count on the panel's link is everything open", () => {
@@ -82,7 +87,7 @@ describe("hiding it", () => {
 
 describe("what it looks like on the page", () => {
   it("a named region: its title, what was found, one way on, and a way to hide it", () => {
-    const on = { open: vi.fn(), hide: vi.fn() }, view = show(calloutFor(reading("WARN", { warnings: [mcc, rejects] }), [setup("Rule “A”")])!, on);
+    const on = { open: vi.fn(), hide: vi.fn(), retry: vi.fn() }, view = show(calloutFor(reading("WARN", { warnings: [mcc, rejects] }), [setup("Rule “A”")])!, on);
     expect(view.attrs).toMatchObject({ class: "callout tone-due", "aria-label": "System warnings" });
     expect(view.attrs.role).toBeUndefined(); // a warning does not interrupt what is being read out
     expect([text(cls(view, "callout-title")[0]!), tags(view, "li").length]).toEqual(["3 warnings to review", 2]);
@@ -94,8 +99,20 @@ describe("what it looks like on the page", () => {
 
   it("errors are announced; one that cannot be hidden has no ×", () => {
     const view = show(calloutFor(reading("FAILED"), [])!);
-    expect([view.attrs.role, view.attrs.class, tags(view, "button").map(text)]).toEqual(["alert", "callout tone-late", ["See what happened"]]);
+    expect([view.attrs.role, view.attrs.class, tags(view, "button").map(text)]).toEqual(["alert", "callout tone-late", ["Try again", "See what happened"]]);
     expect(text(show(calloutFor(reading("DQ_FAILED", { failing: [refunds] }), [])!))).toContain("How to fix: On Transactions, delete the extra refund.");
+  });
+
+  it("Try again is the solid button, and is handed on, so that it can be switched off while it works; what explains it is outlined beside it", () => {
+    const on = { open: vi.fn(), hide: vi.fn(), retry: vi.fn() }, view = show(calloutFor(reading("FAILED"), [])!, on), [again, why] = tags(view, "button");
+    expect([again!.attrs.class, why!.attrs.class]).toEqual(["btn sm callout-go", "btn sm callout-go callout-more"]);
+    press(view, "Try again");
+    expect([on.retry.mock.calls, on.open.mock.calls.length]).toEqual([[[again]], 0]);
+    press(view, "See what happened");
+    expect([on.retry.mock.calls.length, on.open.mock.calls.length]).toEqual([1, 1]);
+    expect(rule(".layered .callout-more")).toBe(" background: none; color: var(--tone-text); ");
+    expect(css.indexOf(".layered .callout-more {")).toBeGreaterThan(css.indexOf(".layered .callout-go {")); // as strong as that rule, so it has to come later
+    expect(media("(max-width: 640px)")).toContain(".callout:has(.callout-more) .callout-go { flex-basis: auto; }"); // on a phone they share a row
   });
 
   it("is a filled box with a full edge and a heavy rail in its tone, and a solid button: not one more card", () => {
@@ -160,6 +177,15 @@ describe("where it stands (main.ts)", () => {
     expect(room).toContain("shape.blocks(`above ${route}`)[0] ?? 0");
     expect(room).toContain('height > 0 ? [h("div", { class: "callout-room", style: `height: ${height}px` })] : []');
     expect(body("whole")).toContain("shape.measured(`above ${route}`, [high(calloutHost)]);");
+  });
+
+  it("Try again asks first whether what is typed on the page may go, works everything out again, and hands the focus on when it went with the callout", () => {
+    const at = mainSrc.indexOf("const retry = (button: HTMLButtonElement)"), retry = mainSrc.slice(at, mainSrc.indexOf("\n  });\n", at));
+    const steps = ["void busy(button,", "if (dirty.isDirty() && !(await confirmDialog(retryDiscards.title, retryDiscards.body, retryDiscards.confirm, true))) return;",
+      "await tryAgain(api, uid, { toast, refresh: shared.refresh });", "if (!button.isConnected && document.activeElement === document.body) content.focus({ preventScroll: true });"];
+    const places = steps.map((s) => retry.indexOf(s));
+    expect(places.every((i, n) => i > (places[n - 1] ?? 0)), `all of them, in this order: ${places.join()}`).toBe(true);
+    expect(mainSrc).toMatch(/calloutView<HTMLElement>\(h, seen, \{.*, retry \}\)/);
   });
 
   it("hidden from its ×, which goes with it, the page has the focus", () => {

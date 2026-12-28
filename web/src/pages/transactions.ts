@@ -12,8 +12,9 @@ import {
   toEngineCsv, uploadedRows, validateAll, withRole,
 } from "../csvImport";
 import { loadError, loadInto, placeIn, uploadProblems, uploadProblemsView } from "../errorView";
-import { displayCase, entryOptions, entryText, RULE_ONLY } from "../combo";
+import { displayCase, entryOptions, entryText, NEW_MERCHANT } from "../combo";
 import { dateBox } from "../datePicker";
+import { isFailedRun, NO_PURCHASES, NO_TRANSACTIONS, updateFailed } from "../failedUpdate";
 import { mccHelp, mccSuggestions, txnMcc } from "../mcc";
 import { formatPaise, ParseError, paiseToInput, parseRupeesToPaise, parseWholeNumber } from "../money";
 import { amountSaveError, amountTextError, limitMccLength, MCC_DIGITS_ONLY, MCC_LENGTH, mccSaveError, mccTextError } from "../numericInput";
@@ -34,6 +35,10 @@ import {
 } from "../ui";
 
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
+/** Rows the server takes in one file, unless it is set up otherwise (`DEFAULT_MAX_ROWS` in bronze.py), which the page cannot know. So this is
+ *  said before any work goes into a longer file, but refusing it is left to the server. */
+const MAX_IMPORT_ROWS = 1000;
+const grouped = (n: number): string => n.toLocaleString("en-IN");
 const DESC_MAX = 100, DESC_HINT = "100 characters max allowed", DESC_FULL = "Max character limit reached";
 const SLIP_MS = 180;  // keep in step with --slip-ms in style.css
 const TYPE_LABEL: Record<SilverTxn["txn_type"], string> = { PURCHASE: "Purchase", REFUND: "Refund", FEE: "Card fee", PAYMENT: "Repayment" };
@@ -108,11 +113,6 @@ function wire(form: HTMLFormElement, fn: () => Promise<void>): void {
   });
 }
 
-/** A run that finished with status FAILED comes back as HTTP 500 with the normal run body. */
-function runFromError(e: unknown): RunPayload | null {
-  return e instanceof ApiError && e.status === 500 && e.body && typeof e.body === "object" ? (e.body as RunPayload) : null;
-}
-
 /** Saves, reports the automatic pipeline run, refreshes. FAILED runs are reported, then rethrown as errors. */
 async function save(ctx: FrameCtx, what: string, call: () => Promise<RunPayload>): Promise<RunPayload | null> {
   try {
@@ -123,7 +123,7 @@ async function save(ctx: FrameCtx, what: string, call: () => Promise<RunPayload>
     await ctx.refresh();
     return res;
   } catch (e) {
-    if (runFromError(e)) await ctx.refresh();
+    if (isFailedRun(e)) await ctx.refresh();
     throw e;
   }
 }
@@ -138,7 +138,7 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
   history.catch(() => undefined); // said further down, where it would stand
   const [cards, merchants, cycles] = await Promise.all([ctx.read("cards"), ctx.read("merchants").catch(() => [] as KnownMerchant[]),
     ctx.read("cycles").then((e) => e.data).catch(() => [] as CycleSummary[])]);
-  return page(ctx, { cards, merchants, cycles }, ctx.shape.count("history", 5, 10), { history, later: ctx.later });
+  return page(ctx, { cards, merchants, cycles }, ctx.shape.count("history", 5, 10), { history, later: ctx.later, failed: () => ctx.health().then((r) => updateFailed(r.env?.run)) });
 }
 
 /** The page until its cards have come: the forms as they will be, with nothing in them to choose from, and out of reach. */
@@ -151,9 +151,15 @@ export function transactionsFrame(ctx: FrameCtx): HTMLElement {
   return el;
 }
 
+/** What comes after the page itself. `failed`: whether the last update did, which matters only where something is missing. */
+interface Coming { history: Promise<[SilverTxn[], LedgerEntry[] | null]>; later: Ctx["later"]; failed(): Promise<boolean> }
+
 /** `coming`: every transaction and what is known of its rewards, on their way; left out for the frame. `rows` of bars stand there until then. */
-function page(ctx: FrameCtx, { cards, merchants, cycles }: Basis, rows: number, coming?: { history: Promise<[SilverTxn[], LedgerEntry[] | null]>; later: Ctx["later"] }): HTMLElement {
+function page(ctx: FrameCtx, { cards, merchants, cycles }: Basis, rows: number, coming?: Coming): HTMLElement {
   const uid = ctx.user.user_id;
+  /** Nothing is listed at all, and the last update failed: it may have been stopped before the transactions were put back. So an empty
+   *  list says nothing here, neither of the history nor of a card's purchases. */
+  const unlisted: Promise<boolean> = coming ? coming.history.then(([every]) => !every.length && coming.failed()).catch(() => false) : Promise.resolve(false);
   /** A soft warning under a date field while it holds a date after today. Never blocks saving. */
   const futureNote = (input: HTMLInputElement) => {
     const el = h("small", { class: "soft-warn", role: "status", hidden: true });
@@ -186,16 +192,18 @@ function page(ctx: FrameCtx, { cards, merchants, cycles }: Basis, rows: number, 
   const cardName = (id: string) => cards.find((c) => c.card_id === id)?.display_name ?? id;
   const defaultCard = (cards.find((c) => c.is_active) ?? cards[0]!).card_id;
 
-  // purchases per card, for refund pickers (cached for this render; every write re-renders the page). null: they could
-  // not be loaded. That is not cached, so the next look tries again, and never read as "no purchases".
+  // every purchase of a card, for refund pickers (cached for this render; every write re-renders the page): of a part of them it could not be
+  // said that there is none. null: they could not be loaded, or not be listed. The first is not cached, so the next look tries again, and
+  // neither is ever read as "no purchases".
   const purchaseCache = new Map<string, Promise<SilverTxn[] | null>>();
   const purchasesFor = (card: string): Promise<SilverTxn[] | null> => {
     if (!purchaseCache.has(card))
-      purchaseCache.set(card, api.transactions(uid, { card_id: card, txn_type: "PURCHASE", limit: 50 })
-        .then((env) => env.data.filter((t) => t.source_txn_ref)).catch(() => { purchaseCache.delete(card); return null; }));
+      purchaseCache.set(card, readAll((offset) => api.transactions(uid, { card_id: card, txn_type: "PURCHASE", limit: READ_LIMIT, offset }))
+        .then(async (rows) => (rows.length || !(await unlisted) ? rows.filter((t) => t.source_txn_ref) : null)).catch(() => { purchaseCache.delete(card); return null; }));
     return purchaseCache.get(card)!;
   };
   const NOT_LOADED = "Purchases could not be loaded. Change the date or card to try again.", CHOOSE = "Choose the original purchase";
+  const whyNone = async (): Promise<string> => ((await unlisted) ? NO_PURCHASES : NOT_LOADED);
   /** Empties a picker while its purchases are on their way. It says so only when that takes a moment. */
   const awaitPurchases = (sel: HTMLSelectElement): (() => void) => {
     const first = h("option", { value: "" }, CHOOSE);
@@ -204,14 +212,16 @@ function page(ctx: FrameCtx, { cards, merchants, cycles }: Basis, rows: number, 
     const late = setTimeout(() => { first.textContent = "Loading purchases…"; }, BARS_AFTER_MS);
     return () => clearTimeout(late);
   };
-  /** Fills a <select> with the card's recent purchases made on or before the refund date (a refund can only
-   *  reverse an earlier purchase); value = the purchase's reference. Fully refunded purchases are shown, disabled.
-   *  Returns the purchases offered. */
-  const fillPurchases = async (sel: HTMLSelectElement, card: string, refundDate: string, keep = sel.value): Promise<SilverTxn[]> => {
+  /** Fills a <select> with the card's purchases made on or before the refund date (a refund can only reverse an
+   *  earlier purchase), the newest first; value = the purchase's reference. Fully refunded purchases are shown, disabled.
+   *  Returns the purchases offered; null when it was `overtaken` by another card or date: the many of one card may come
+   *  after the few of the next. */
+  const fillPurchases = async (sel: HTMLSelectElement, card: string, refundDate: string, overtaken: () => boolean, keep = sel.value): Promise<SilverTxn[] | null> => {
     const here = awaitPurchases(sel);
-    const loaded = await purchasesFor(card);
+    const loaded = await purchasesFor(card), none = loaded ? "" : await whyNone();
     here();
-    if (!loaded) { put(sel, h("option", { value: "" }, NOT_LOADED)); return []; }
+    if (overtaken()) return null;
+    if (!loaded) { put(sel, h("option", { value: "" }, none)); return []; }
     const all = loaded;
     const list = refundDate ? all.filter((t) => t.txn_date <= refundDate) : all;
     const open = list.filter((t) => remainingRefundable(t) > 0);
@@ -238,10 +248,7 @@ function page(ctx: FrameCtx, { cards, merchants, cycles }: Basis, rows: number, 
   // merchant combobox: history + mappings + reward rules; the category is resolved by the pipeline from the merchant text
   const mOptions = entryOptions(merchants);
   const catHint = h("small", { class: "hint" });
-  const showCategory = (picked: ComboOption | null, text: string) => {
-    catHint.textContent = picked ? (picked.meta === RULE_ONLY ? "In your reward rules · no transactions yet" : `Known merchant · category ${picked.meta}`)
-      : text.trim() ? "New merchant · category comes from your merchant rules (otherwise OTHER)" : "";
-  };
+  const showCategory = (picked: ComboOption | null, text: string) => { catHint.textContent = picked?.hint ?? (text.trim() ? NEW_MERCHANT : ""); };
   const merchant = combobox("merchant", mOptions, {
     placeholder: mOptions.length ? "Search or type a merchant" : "e.g. Swiggy", maxLength: 200,
     onChange: (v, p) => { showCategory(p, v); syncMcc(); syncRefund(false); },  // a pick fires no input event
@@ -320,6 +327,7 @@ function page(ctx: FrameCtx, { cards, merchants, cycles }: Basis, rows: number, 
     const t = type.value as TxnType;
     mccField.hidden = t !== "PURCHASE";
     feeNote.hidden = t !== "FEE";
+    catHint.hidden = t === "FEE"; // which has no category
     refField.hidden = t !== "REFUND";
     emiRow.hidden = t !== "PURCHASE";
     if (t !== "PURCHASE") emiInput.checked = false;
@@ -396,10 +404,10 @@ function page(ctx: FrameCtx, { cards, merchants, cycles }: Basis, rows: number, 
     showAmountError(amountTextError(amountIn.value) ?? (orig && amountIn.value.trim() ? refundAmountError(amountIn.value, remainingRefundable(orig)) : null));
   };
   const loadOriginals = async (keep?: string) => {
-    const seq = ++loadSeq, card = cardSel.value;
-    const list = await fillPurchases(refSel, card, dateIn.value, keep);
+    const seq = ++loadSeq, card = cardSel.value, overtaken = () => seq !== loadSeq;
+    const list = await fillPurchases(refSel, card, dateIn.value, overtaken, keep);
     const all = await purchasesFor(card);
-    if (seq !== loadSeq || type.value !== "REFUND") return;  // superseded, or no longer a refund
+    if (!list || overtaken() || type.value !== "REFUND") return;  // superseded, or no longer a refund
     refOffered = list;
     if (!all) { refAvail = null; applyLock(); return; }  // not loaded: the picker says so; nothing is locked as "none"
     const open = (t: SilverTxn) => remainingRefundable(t) > 0;
@@ -587,11 +595,15 @@ function page(ctx: FrameCtx, { cards, merchants, cycles }: Basis, rows: number, 
       void Promise.all([chosen.text(), loadRecorded()]).then(([text]) => {
         const grid = parseCsv(text);
         if (grid.length < 2) { toast("warn", "Nothing to import", ["The file has no data rows."]); return; }
-        const mapping = detectMapping(grid);
+        const mapping = detectMapping(grid), rows = grid.length - mapping.headerRow - 1;
         state = { name: chosen.name, original: chosen, grid, overrides: {}, mapping, rows: [], edited: false, pinned: pinnedColumns(mapping) };
         colFields = new Map();
         colGrid.replaceChildren();
-        host.replaceChildren(colBox, matchedLine, body);
+        // first of all, so that nobody matches columns and corrects rows of a file that is then refused
+        const tooLong = rows > MAX_IMPORT_ROWS ? [h("div", { class: "banner warn", role: "status" },
+          h("strong", null, `This file has ${grouped(rows)} rows. One import takes at most ${grouped(MAX_IMPORT_ROWS)}.`),
+          h("div", null, "Split it into smaller files before you correct anything below."))] : [];
+        host.replaceChildren(...tooLong, colBox, matchedLine, body);
         analyse();
       }, () => toast("error", "Could not read the file", ["Save it as UTF-8 CSV and try again."]));
     });
@@ -635,7 +647,7 @@ function page(ctx: FrameCtx, { cards, merchants, cycles }: Basis, rows: number, 
     /** A refund row's original-purchase picker: purchases of this file dated on or before it, then recorded ones. */
     const fillImportPicker = async (sel: HTMLSelectElement, r: ImportRow): Promise<void> => {
       const here = awaitPurchases(sel);
-      const loaded = await purchasesFor(r.card_id);
+      const loaded = await purchasesFor(r.card_id), none = loaded ? "" : await whyNone();
       here();
       if (!state || !sel.isConnected) return;
       const onCard = loaded ?? [];
@@ -648,7 +660,7 @@ function page(ctx: FrameCtx, { cards, merchants, cycles }: Basis, rows: number, 
       const anyOnCard = onCard.length > 0 || state.rows.some((p) => p.txn_type === "PURCHASE" && !p.skip && p.card_id === r.card_id);
       const current = linkValue(r, batch);
       put(sel, h("option", { value: "" }, open ? CHOOSE
-        : !loaded && !inFile.length ? NOT_LOADED
+        : !loaded && !inFile.length ? none
         : listed.length || inFile.length ? "Every purchase up to this date is fully refunded"
           : anyOnCard ? "No purchases on or before this date" : "No purchases on this card yet"),
         inFile.length ? h("optgroup", { label: "In this file" },
@@ -730,10 +742,11 @@ function page(ctx: FrameCtx, { cards, merchants, cycles }: Basis, rows: number, 
       const ready = state.rows.filter((r) => !r.skip && !r.issues.length).length;
       const flagged = state.rows.filter((r) => !r.skip && r.issues.length).length;
       const skipped = state.rows.filter((r) => r.skip).length;
-      put(summary,         h("strong", null, `${ready} ready`),
-        flagged ? h("span", { class: "warn-text" }, ` · ${flagged} need attention (left out unless fixed)`) : null,
-        skipped ? h("span", { class: "muted" }, ` · ${skipped} skipped`) : null);
-      importNow.textContent = `Import ${ready} row${ready === 1 ? "" : "s"}`;
+      put(summary, h("strong", null, `${grouped(ready)} ready`),
+        ready > MAX_IMPORT_ROWS ? h("span", { class: "warn-text" }, ` · more than the ${grouped(MAX_IMPORT_ROWS)} that one import takes`) : null,
+        flagged ? h("span", { class: "warn-text" }, ` · ${grouped(flagged)} need attention (left out unless fixed)`) : null,
+        skipped ? h("span", { class: "muted" }, ` · ${grouped(skipped)} skipped`) : null);
+      importNow.textContent = `Import ${grouped(ready)} row${ready === 1 ? "" : "s"}`;
       importNow.disabled = ready === 0;
     };
 
@@ -772,7 +785,7 @@ function page(ctx: FrameCtx, { cards, merchants, cycles }: Basis, rows: number, 
         m.missing.length ? null : h("div", { class: "stack tight" },
           summary,
           flaggedIdx.length ? h("div", { class: "flag-list" }, flaggedIdx.map((i) => rowEditor(i))) : null,
-          ready.length ? disclosure(`Show ${ready.length} ready row${ready.length === 1 ? "" : "s"}`, table([
+          ready.length ? disclosure(`Show ${grouped(ready.length)} ready row${ready.length === 1 ? "" : "s"}`, table([
             { head: "Date", cell: (r: ImportRow) => shortDate(r.txn_date) },
             { head: "Merchant", cell: (r) => r.merchant || "—" },
             ...(hasCategory ? [{ head: "Category", cell: (r: ImportRow) => r.category || "—" }] : []),
@@ -791,7 +804,7 @@ function page(ctx: FrameCtx, { cards, merchants, cycles }: Basis, rows: number, 
       h("p", { class: "muted" }, "Bulk-add transactions from a card statement. Rows that read cleanly go straight in; only unclear rows are shown for a quick fix."),
       h("div", { class: "form grid2" },
         field("Statement for card", impCard, "Used for rows without a card column"),
-        field("CSV file", file, "Max 5 MB")),
+        field("CSV file", file, `Max 5 MB and ${grouped(MAX_IMPORT_ROWS)} rows. Split a longer statement into several files.`)),
       reference, host);
   }
 
@@ -820,7 +833,7 @@ function page(ctx: FrameCtx, { cards, merchants, cycles }: Basis, rows: number, 
       toastRun(res, done(`The ${TYPE_LABEL[t.txn_type].toLowerCase()} of ${formatPaise(t.amount_paise)}`, "deleted"));
       await ctx.refresh();
     } catch (e) {
-      if (runFromError(e)) await ctx.refresh();
+      if (isFailedRun(e)) await ctx.refresh();
       throw e;
     }
   }
@@ -848,7 +861,8 @@ function page(ctx: FrameCtx, { cards, merchants, cycles }: Basis, rows: number, 
     });
   }
 
-  // Reward-ledger entries per transaction, read once with the history (display only; a failure just leaves them out).
+  // Reward-ledger entries per transaction, read once with the history (display only; a failure just leaves them out). Not
+  // loaded is also a ledger that a failed update left empty: it does not say that a purchase earned nothing.
   let ledger = new Map<string, LedgerEntry[]>();
   let ledgerLoaded = false;
 
@@ -904,7 +918,7 @@ function page(ctx: FrameCtx, { cards, merchants, cycles }: Basis, rows: number, 
       if (content) showDetail();
       else if (open) void emiDetail(t, (n) => { content = h("div", { class: "emi-detail" }, n); showDetail(); }).catch(() => { content = null; });
     });
-    const amount = signed(t), category = categoryOf(t);
+    const amount = signed(t), category = categoryOf(t), mcc = mccBadge<HTMLElement>(h, t as TxnRow);
     const menu: HTMLElement = kebab(`Actions for ${label(t)} on ${shortDate(t.txn_date)}`, [
       { label: "View Details", run: () => showDetails(t, menu.querySelector<HTMLElement>(".kebab-btn")) },
       { label: "Delete…", danger: true, run: () => deleteTxn(t, menu.querySelector<HTMLElement>(".kebab-btn")) }]);
@@ -914,7 +928,7 @@ function page(ctx: FrameCtx, { cards, merchants, cycles }: Basis, rows: number, 
           h("span", { class: "txn-name" }, label(t)),
           t.txn_type !== "PURCHASE" ? badge(t.is_unlinked_refund ? "Refund · unlinked" : TYPE_LABEL[t.txn_type], "tone-badge") : null),
         h("div", { class: "txn-meta muted" }, `${shortDate(t.txn_date)} · ${cardName(t.card_id)}`),
-        h("div", { class: "txn-tags" }, category ? badge(category, "category") : null, mccBadge<HTMLElement>(h, t as TxnRow), toggle)),
+        category || mcc || toggle ? h("div", { class: "txn-tags" }, category ? badge(category, "category") : null, mcc, toggle) : null),
       h("div", { class: "txn-amt num" }, formatPaise(amount)),
       menu,
       room?.el);
@@ -923,7 +937,7 @@ function page(ctx: FrameCtx, { cards, merchants, cycles }: Basis, rows: number, 
   // Fix 3A: the card's (or every card's) history is loaded once, then filtered and sorted here; "Show more" pages
   // the sorted result, so order never depends on which server page a row came from.
   const was = ctx.desk.get("history") as HistoryView | undefined;
-  let all: SilverTxn[] = [];
+  let all: SilverTxn[] = [], gone = false;
   let shown = was?.shown ?? PAGE;
   let filter: HistoryFilter = { ...(was?.filter ?? NO_FILTER) };
   if (was && cards.some((c) => c.card_id === was.card)) filterSel.value = was.card;
@@ -964,7 +978,7 @@ function page(ctx: FrameCtx, { cards, merchants, cycles }: Basis, rows: number, 
     filterBtn.textContent = n ? `Filter (${n})` : "Filter";
     filterBtn.classList.toggle("on", n > 0);
     historyList.setAttribute("aria-label", `Transactions, ${SORT_OPTIONS.find(([k]) => k === sortSel.value)![1].toLowerCase()}`);
-    if (!all.length) { put(historyHost, empty(filterSel.value ? "No transactions on this card yet." : "No transactions yet. Add one above or import a statement.")); return; }
+    if (!all.length) { put(historyHost, empty(gone ? NO_TRANSACTIONS : filterSel.value ? "No transactions on this card yet." : "No transactions yet. Add one above or import a statement.")); return; }
     if (!rows.length) { put(historyHost, empty("No transactions match these filters.", h("button", { type: "button", class: "btn sm", onclick: () => clearBtn.click() }, "Clear filters"))); return; }
     const count = h("p", { class: "muted list-count" });
     const foot = (): void => {
@@ -992,10 +1006,12 @@ function page(ctx: FrameCtx, { cards, merchants, cycles }: Basis, rows: number, 
     const mine = ++turn, known = first;
     first = undefined; // Retry, and a card chosen later, ask anew
     const [transactions, entries] = await (known ?? readHistory(filterSel.value));
+    const missing = !transactions.length && (await unlisted);
     if (mine !== turn) return; // another card was chosen meanwhile
-    all = transactions;
+    all = transactions; gone = missing;
     ledger = entries ? ledgerByTxn(entries) : new Map();
     ledgerLoaded = entries !== null;
+    if (!entries?.length) void coming?.failed().then((failed) => { if (failed && mine === turn) ledgerLoaded = false; }); // the rows do not wait for it
     const keep = fCat.value || filter.category;
     fCat.replaceChildren(...[["", "All categories"], ...categoriesIn(all).map((c) => [c, c])].map(([v, l]) => h("option", { value: v }, l)));
     fCat.value = categoriesIn(all).includes(keep) ? keep : "";

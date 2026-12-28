@@ -23,10 +23,12 @@ describe("the System Health card", () => {
   it("says how the last update went, in the colour of it, and when that was", () => {
     expect(look(health({}))).toEqual(["tone-clear", "All good", "Every check on your data passed."]);
     expect(look(health({ run: run("WARN") }))).toEqual(["tone-clear", "All good", "No active warnings."]); // all dismissed
-    expect(look(health({ run: run("FAILED") }))).toEqual(["tone-late", "Update failed", "Your figures could not be updated. They are from the last update that worked."]);
+    expect(look(health({ run: run("FAILED") }))).toEqual(["tone-late", "Update failed", "Your figures could not be updated. They may be missing or out of date."]);
     expect(look(health({ run: null }))).toEqual(["", "", "Nothing to check yet. Add a transaction and the checks run by themselves."]);
     expect(look(null)).toEqual(["", "", "The latest checks could not be read. Open System Health to try again."]);
     expect(text(show(health({})))).toMatch(/Updated 27 Dec 2026, \d\d:\d\d/);
+    expect(text(show(health({ run: run("FAILED") })))).toMatch(/Last tried 27 Dec 2026, \d\d:\d\d/); // one that failed has updated nothing
+    expect(text(show(health({ run: run("FAILED") })))).not.toContain("Updated");
   });
 
   it("names what was found, two at most, in plain words, errors first", () => {
@@ -76,6 +78,13 @@ describe("one reading of the checks for everything drawn together", () => {
     const r = await createHealthFeed(from).read("u-feed");
     expect(r.health!.warnings.map((w) => w.check.check_name)).toEqual(["DUPLICATE_TXN"]);
     expect([r.health!.run, r.checks, r.error]).toEqual([r.env!.run, setup, null]);
+  });
+
+  it("an update that is still open was cut off (the server answers between updates only): for the callout, the card and the page it has failed like any other", async () => {
+    const open = { ...env(), run: { ...run("RUNNING")!, finished_at: null } }, r = await createHealthFeed(source({ dqResults: vi.fn(async () => open) })).read("u1");
+    expect([r.env!.run!.status, r.health!.run!.status, open.run.status]).toEqual(["FAILED", "FAILED", "RUNNING"]);
+    expect(text(show(r.health))).toMatch(/^System HealthUpdate failedYour figures could not be updated\. They may be missing or out of date\..*Last tried 27 Dec 2026/);
+    for (const status of ["SUCCESS", "WARN", "DQ_FAILED"]) expect((await createHealthFeed(source({ dqResults: vi.fn(async () => ({ ...env(), run: run(status) })) })).read("u1")).env!.run!.status).toBe(status);
   });
 
   it("asks for the purchases behind the MCC warning only when something was dismissed that they could tell from a new one", async () => {

@@ -598,9 +598,11 @@ dialog.slip.open::backdrop { opacity: 1; }
 .callout-body { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; } .callout-title { display: block; color: var(--tone-text); font-size: 1.02rem; line-height: 1.35; padding-top: .15rem; }
 .callout-body :is(li, p) { text-wrap: pretty; } .callout-body p { margin: .25rem 0 0; } .callout-body ul { list-style: none; margin: .3rem 0 0; padding: 0; } .callout-body li + li { margin-top: .3rem; } .callout-fix { margin-top: .1rem; }
 .layered .callout-go { flex: none; min-height: 36px; padding-inline: .9rem; border-color: var(--tone-text); background: var(--tone-text); color: var(--tone-bg); font-weight: 700; white-space: nowrap; }
+.layered .callout-more { background: none; color: var(--tone-text); } /* beside a solid one that may help at once */
 .callout-hide { flex: none; align-self: flex-start; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--tone-text); font: inherit; font-size: 1.3rem; line-height: 1; cursor: pointer; }
 .callout :focus-visible { outline-color: var(--tone-text); }
-@media (max-width: 640px) { .layered .tone-due .callout-text { display: none; } .callout { flex-wrap: wrap; padding-right: .5rem; } .callout-mark { display: none; } .callout-body { flex: 1 1 0; } .callout-hide { order: 1; margin: -.3rem 0 0; } .layered .callout-go { order: 2; flex: 1 0 100%; margin-right: .3rem; } }
+@media (max-width: 640px) { .layered .tone-due .callout-text { display: none; } .callout { flex-wrap: wrap; padding-right: .5rem; } .callout-mark { display: none; } .callout-body { flex: 1 1 0; } .callout-hide { order: 1; margin: -.3rem 0 0; } .layered .callout-go { order: 2; flex: 1 0 100%; margin-right: .3rem; }
+  .callout:has(.callout-more) .callout-body { flex-basis: 100%; } .callout:has(.callout-more) .callout-go { flex-basis: auto; } } /* two buttons share the row under the words */
 
 /* The frame of a page while it loads (skeleton.ts): its headings and panels are there at once, the bars after a moment (BARS_AFTER_MS), so
    that a quick answer shows none of them. A bar is as wide and as high as the words that come; a row, as the two lines and the figure of
@@ -729,6 +731,10 @@ dialog.slip.open::backdrop { opacity: 1; }
 .rewards-page .cap-marks { position: absolute; inset: 0 10% 0 75%; }
 .rewards-page .cap-marks::before, .rewards-page .cap-marks::after { content: ""; position: absolute; inset-block: var(--tick-out, 0px); width: 2px; margin-inline: -1px; background: var(--tick, var(--gap, var(--panel))); box-shadow: var(--tick-halo, none); }
 .rewards-page .cap-marks::before { left: 0; } .rewards-page .cap-marks::after { right: 0; }
+/* a period that has ended: the same figures in grey, and no zones, which are about what can still be earned */
+.rewards-page .cap.ended { --tone: color-mix(in srgb, var(--off) 70%, var(--off-bg)); } .rewards-page .cap.ended .cap-left strong { color: var(--muted); font-weight: 600; }
+.rewards-page .cap.ended .cap-track { background: var(--off-bg); } .rewards-page .cap.ended .cap-track::before, .rewards-page .cap.ended .cap-track::after, .rewards-page .cap.ended .cap-marks { display: none; }
+.rewards-page .cap.ended .tone-badge { border-color: var(--border-hover); color: var(--off); } .rewards-page .cap.ended .tone-badge::before { background: var(--tone); }
 /* a ledger entry: what, what is out of the ordinary, and what it gave. The ones that gave nothing are folded away, small and
    grey. Rows are not controls: nothing on them reacts to the pointer, takes a ring, or gets caught in a selection but the words. */
 .rewards-page .led-row { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(6.5rem, auto); align-items: center; gap: .2rem 1.25rem; padding: .65rem .5rem; border-top: 1px solid var(--border); } .rewards-page .led-row:focus { outline: none; }

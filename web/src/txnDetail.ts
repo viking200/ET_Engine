@@ -1,4 +1,4 @@
-// Transaction history only: the MCC badge on each row, the read-only "View Details" slip and the question before a
+// Transaction history only: the MCC badge of a row, the read-only "View Details" slip and the question before a
 // delete. Pure and display-only: it reads what the API already returns and writes nothing. Only things a person can read are shown:
 // no internal IDs, hashes, source files or raw paise. The elements are made through the `h` passed in, so they
 // render in tests without a DOM.
@@ -18,11 +18,9 @@ export type LedgerEntry = Pick<LedgerRow, "txn_id" | "entry_type" | "rule_name" 
 export const mccOf = (t: TxnRow): string | null => t.txn_mcc_code || t.mcc_code || null;
 export const mccBadgeText = (t: TxnRow): string => { const m = mccOf(t); return m ? `MCC ${m}` : "No MCC"; };
 
-/** The one tag a history row carries. */
-export function mccBadge<N>(h: MakeEl<N>, t: TxnRow): N {
-  const code = mccOf(t);
-  return h("span", { class: `badge mcc-badge${code ? "" : " none"}` }, mccBadgeText(t));
-}
+/** On a history row, for a code there is. None needs no badge there: the code is optional and changes no reward. View Details has a cell for
+ *  it, which says so. */
+export const mccBadge = <N>(h: MakeEl<N>, t: TxnRow): N | null => (mccOf(t) ? h("span", { class: "badge mcc-badge" }, mccBadgeText(t)) : null);
 
 export function ledgerByTxn<T extends Pick<LedgerEntry, "txn_id">>(rows: readonly T[]): Map<string, T[]> {
   const out = new Map<string, T[]>();

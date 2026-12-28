@@ -26,6 +26,27 @@ before their commit; all of that work is on `main`.
   that alert may go out again.
 - **Commit title:** `01dbf6b` (V3-6) keeps its original remote subject, `<commit-message>`. Deferred to PR/merge cleanup.
 
+## Pass A: the pages say only what is true (2026-12-28, uncommitted)
+From the site audit of the same day (`.claude_reports/full_website_audit_report.md`, not in git). **1999/1999 vitest** (1929 + 70, 61 files), typecheck and web
+build green (73 modules). No Python, SQL, contract or API change. Checked in headless Edge and Chrome on scratch data; outside Transactions and Rewards every word
+of the pages is the same as before, for eight profiles.
+- **Reads** (`readWhole` in `pageReads.ts`): every list but Quarantine (paged by itself) is read to its end, now also statements, EMI instalments and the purchases
+  a refund can name. It keeps the first answer's envelope. Every answer names its run: when that changes on the way, the list is begun again; after four tries the
+  page says "CardLedger is busy" instead of a mix. The server sorts by card and never says that there are more rows, so a new list belongs in `READS`, through this.
+- **After an update that failed** (`failedUpdate.ts` has all the words and "Try again"): `silver.py` clears the statements and rewards before it works them out, so
+  they may be whole, old or gone. A run still marked `RUNNING` was cut off and counts as failed (`createHealthFeed`), as in the Budget Plotter and the alerts. An
+  empty page says so instead of "nothing yet" or ₹0.00. "Try again" (`POST /pipeline/run`) is in the callout, and on System Health, which has none. It draws the
+  page anew, so it asks first when something is typed there. Reloading does not repair it: the catch-up at the start only compares dates.
+- **Caps** (`endedCaps` in `rewardsView.ts`): a window exists from its first purchase on, so the newest one of a cap can be long over. Such a one is grey,
+  "unused" instead of "left", and never the fullest. Only dates are compared; a billing cycle's end comes from its statement row. A running window is never put
+  under "older periods", not even by one a purchase is dated ahead in.
+- **Import:** the 1,000-row limit is beside the file box and said before any work. It is a copy of `DEFAULT_MAX_ROWS` (a test compares them), and the server's can be
+  changed by `CARDLEDGER_MAX_UPLOAD_ROWS`, which the page cannot see: so it warns and does not refuse.
+- **Categories:** the hint under Merchant no longer says that a reward rule sets one. By hand it is OTHER unless a merchant mapping sets one, and there is no
+  screen for mappings (audit F1, Pass B, not started).
+- **Tests:** `pageTruth.test.ts` draws whole pages from a stand-in server with awkward data. 25 of its 30 tests fail on the code before this pass.
+- **Next:** a decision on Pass B (merchant categories; needs a small change in `config_loader.lint_config` first) and Pass C.
+
 ## App shell: panel, looks, avatars, warnings, and pages that open without a flash (2026-12-28, uncommitted)
 Four passes; this describes how it is now. **1925/1925 vitest** (1613 + 312, 59 files), typecheck and web build green (72 modules). No Python, SQL, contract or API
 change. Checked in headless Edge and Chrome; every word, figure, box and control of the seven pages is the same as before the fourth pass, for eight profiles.

@@ -2,17 +2,18 @@ import { api } from "../api";
 import { displayCase } from "../combo";
 import { shortDate, type Tone } from "../cycleView";
 import { loadInto, placeIn } from "../errorView";
+import { NO_REWARDS, updateFailed } from "../failedUpdate";
 import { formatPaise } from "../money";
 import { readAll } from "../pageReads";
 import {
-  type CapFilter, capMeter, capReadout, cardName, entryMarks, entryName, filterCaps, fullestCap, LEDGER_NOTE, ledgerMeta, ledgerTotals,
+  type CapFilter, capMeter, capReadout, cardName, endedCaps, entryMarks, entryName, filterCaps, fullestCap, LEDGER_NOTE, ledgerMeta, ledgerTotals,
   type LedgerTotals, rewardText, splitEntries, splitPeriods, windowPeriod, windowType, windowValue,
 } from "../rewardsView";
 import { keepArrowStep } from "../selectKeys";
 import { bone, pageFrame, skeleton } from "../skeleton";
 import type { Ctx, FrameCtx } from "../state";
-import type { CapUsage, Card, LedgerRow } from "../types";
-import { empty, h, select, slideRoom } from "../ui";
+import type { CapUsage, Card, CycleSummary, LedgerRow } from "../types";
+import { empty, h, select, slideRoom, todayIso } from "../ui";
 
 /** Ledger entries shown at a time, as in the transaction history. */
 const PAGE = 25;
@@ -27,10 +28,17 @@ export async function renderRewards(ctx: Ctx): Promise<HTMLElement> {
   const uid = ctx.user.user_id;
   const entries = ctx.read("ledger"); // asked for along with the rest, not after it
   entries.catch(() => undefined);     // said further down, where they would stand
-  const [cards, caps] = await Promise.all([ctx.read("cards"), ctx.read("caps")]);
+  const [cards, caps, cycles] = await Promise.all([ctx.read("cards"), ctx.read("caps"),
+    ctx.read("cycles").then((e) => e.data).catch(() => [] as CycleSummary[])]); // only for when a cycle ends: the page works without
   const root = h("div", { class: "stack rewards-page layered" });
   if (!cards.length) { root.append(h("div", { class: "panel" }, empty("No cards yet — add one in Setup."))); return root; }
+  // no cap and no entry: after an update that failed that does not say that nothing was earned
+  if (!caps.length && (await entries.catch(() => null))?.length === 0 && updateFailed((await ctx.health()).env?.run)) {
+    root.append(h("section", { class: "panel" }, empty(NO_REWARDS)));
+    return root;
+  }
   keepArrowStep(root);
+  const ended = endedCaps(caps, cycles, todayIso());
   const cardOptions: [string, string][] = [["", "All cards"], ...cards.map((c) => [c.card_id, c.display_name] as [string, string])];
 
   const strip = h("section", { class: "panel rw-strip", "aria-label": "Rewards at a glance" });
@@ -46,14 +54,14 @@ export async function renderRewards(ctx: Ctx): Promise<HTMLElement> {
     return loadInto<HTMLElement, LedgerRow[]>(h, { wait: place.wait, show: (n) => { if (turn === latest) place.show(n); } }, "The reward ledger",
       async () => (await (known ?? readAll((offset) => api.rewardLedger(uid, { ...filter, offset })))).reverse(), // the server lists the oldest first
       (rows) => {
-        if (whole) strip.replaceChildren(...glance(cards, caps, ledgerTotals(cards, rows))); // the strip is about everything, not the filters
+        if (whole) strip.replaceChildren(...glance(cards, caps, ended, ledgerTotals(cards, rows))); // the strip is about everything, not the filters
         return ledger(cards, rows, zeros);
       });
   };
-  strip.append(...glance(cards, caps, null)); // the caps are known even if the ledger cannot be read
+  strip.append(...glance(cards, caps, ended, null)); // the caps are known even if the ledger cannot be read
   await load();
 
-  root.append(strip, capSection(cards, caps, cardOptions),
+  root.append(strip, capSection(cards, caps, ended, cardOptions),
     h("section", { class: "panel" }, h("h2", null, "Reward ledger"),
       h("p", { class: "muted" }, LEDGER_NOTE),
       filterBar([
@@ -112,8 +120,8 @@ const count = (n: number, one: string, many: string): string => `${n} ${n === 1 
 const tile = (label: HTMLElement | string, value: HTMLElement | string, tone: Tone, ...below: (HTMLElement | string)[]): HTMLElement => h("div", { class: toned("rw-tile", tone) },
   h("div", { class: "rw-label" }, label), h("div", { class: "rw-value" }, value), below.map((b) => (typeof b === "string" || b.matches(".bone") ? h("div", { class: "rw-sub" }, b) : b)));
 
-function glance(cards: Card[], caps: CapUsage[], t: LedgerTotals | null): HTMLElement[] {
-  const top = fullestCap(caps), meter = top && capMeter(top.cap);
+function glance(cards: Card[], caps: CapUsage[], ended: ReadonlySet<CapUsage>, t: LedgerTotals | null): HTMLElement[] {
+  const top = fullestCap(caps, ended), meter = top && capMeter(top.cap);
   const earned = !t ? "—" : [t.cashback_paise === null ? "" : formatPaise(t.cashback_paise), t.points === null ? "" : `${t.points} pts`].filter(Boolean).join(" + ") || formatPaise(0);
   const whose = cards.length === 1 ? cards[0]!.display_name : "All cards";
   return [
@@ -123,9 +131,9 @@ function glance(cards: Card[], caps: CapUsage[], t: LedgerTotals | null): HTMLEl
         h("div", { class: "rw-scope" }, `${whose}${t?.since ? `, since ${t.since}` : ""}`),
         ...(!t ? ["The ledger could not be read"] : t.reversals ? [`After ${count(t.reversals, "reversal", "reversals")}`] : [])),
       top && meter
-        ? tile(top.of > 1 ? `Fullest of ${top.of} caps` : "Cap used", meter.label, meter.tone, track(meter.percent),
+        ? tile(top.of > 1 ? `Fullest of ${top.of} current caps` : "Cap used", meter.label, meter.tone, track(meter.percent),
           `${cardName(cards, top.cap.card_id)}, ${windowPeriod(top.cap.cap_window_key)} · ${meter.note || capReadout(top.cap).left}`)
-        : tile("Cap used", "—", "", "No capped rewards yet"),
+        : tile("Cap used", "—", "", caps.length ? "Nothing used in the current period" : "No capped rewards yet"),
       tile("Entries that earned", t ? `${t.earning} of ${t.earning + t.zero}` : "—", "clear", ...(t ? [`${count(t.zero, "entry", "entries")} at zero`] : []))),
     ...(t?.unsettled ? [h("p", { class: "rw-quiet" }, dot(`${count(t.unsettled, "reward is", "rewards are")} not settled yet.`, "due"))] : []),
   ];
@@ -135,27 +143,30 @@ function glance(cards: Card[], caps: CapUsage[], t: LedgerTotals | null): HTMLEl
 /** The bar alone, its three zones marked; whoever draws it says the percentage in words beside it. */
 const track = (percent: number): HTMLElement => h("div", { class: "cap-track", "aria-hidden": "true" }, h("div", { class: "cap-fill", style: `--pct:${percent}` }), h("div", { class: "cap-marks" }));
 
-/** One cap window. Each is an entry of its own, also where its figures equal its neighbour's: a cap starts over each time. */
-function capItem(cards: Card[], c: CapUsage): HTMLLIElement {
-  const m = capMeter(c), money = capReadout(c);
-  return h("li", { class: `cap tone-${m.tone}` },
+/** One cap window. Each is an entry of its own, also where its figures equal its neighbour's: a cap starts over each time. One that has
+ *  ended is history, in grey. `tagged`: it says so, or how near the cap it is; among older periods, all of them ended, that is no news. */
+function capItem(cards: Card[], c: CapUsage, ended: boolean, tagged: boolean): HTMLLIElement {
+  const m = capMeter(c, ended), money = capReadout(c, ended);
+  return h("li", { class: ended ? "cap ended" : `cap tone-${m.tone}` },
     h("div", { class: "cap-window" }, h("strong", null, windowPeriod(c.cap_window_key)), h("div", { class: "muted" }, `Per ${windowType(c.cap_window_type)}`)),
     h("div", { class: "cap-card" }, cards.length > 1 ? h("div", null, cardName(cards, c.card_id)) : null, h("div", { class: cards.length > 1 ? "muted" : "" }, c.rule_names.join(", "))),
     h("div", { class: "cap-meter" }, h("div", { class: "cap-share" }, h("strong", null, m.label), h("span", null, money.used)), track(m.percent)),
-    h("div", { class: "cap-left" }, h("strong", null, money.left), m.note ? pill(m.note, m.tone) : null));
+    h("div", { class: "cap-left" }, h("strong", null, money.left), tagged && m.note ? pill(m.note, m.tone) : null));
 }
 
-const capLegend = (): HTMLElement => h("p", { class: "cap-legend" }, h("span", null, "The latest period of each cap."), dot("Under 75% used: plenty left", "clear"), dot("From 75%: near cap", "due"), dot("From 90%: almost or fully used", "late"));
+/** `ended`: one of the periods listed first has, which is said only then. */
+const capLegend = (ended = false): HTMLElement => h("p", { class: "cap-legend" }, h("span", null, "The last period each cap was used in."),
+  dot("Under 75% used: plenty left", "clear"), dot("From 75%: near cap", "due"), dot("From 90%: almost or fully used", "late"), ended ? dot("Ended: nothing used since", "") : null);
 
-function capSection(cards: Card[], caps: CapUsage[], cardOptions: [string, string][]): HTMLElement {
+function capSection(cards: Card[], caps: CapUsage[], ended: ReadonlySet<CapUsage>, cardOptions: [string, string][]): HTMLElement {
   const sec = h("section", { class: "panel" }, h("h2", null, "Reward cap usage"));
   if (!caps.length) { sec.append(h("p", { class: "muted" }, "No capped reward rules have been used yet.")); return sec; }
   const capFilter: CapFilter = { card_id: "", merchant: "", category: "", window: "" };
   const capHost = h("div");
-  const list = (rows: CapUsage[], cls: string) => h("ul", { class: `caps ${cls}` }, rows.map((c) => capItem(cards, c)));
+  const list = (rows: CapUsage[], cls: "latest" | "older") => h("ul", { class: `caps ${cls}` }, rows.map((c) => capItem(cards, c, ended.has(c), cls === "latest")));
   let olderOpen = false; // closed to start with; as the user left it when a filter redraws the list
   const show = () => {
-    const { latest, older } = splitPeriods(filterCaps(caps, capFilter));
+    const { latest, older } = splitPeriods(filterCaps(caps, capFilter), ended);
     capHost.replaceChildren(latest.length ? list(latest, "latest") : h("p", { class: "muted" }, "No caps match."));
     if (older.length) {
       capHost.append(h("details", { class: "disclosure show-all", open: olderOpen, ontoggle: (e: Event) => { olderOpen = (e.currentTarget as HTMLDetailsElement).open; } },
@@ -167,7 +178,7 @@ function capSection(cards: Card[], caps: CapUsage[], cardOptions: [string, strin
   const windows = new Map(caps.map((c) => [windowValue(c), `${windowPeriod(c.cap_window_key)} · ${windowType(c.cap_window_type)}`]));
   const picker = (key: keyof CapFilter, label: string, options: [string, string][]): Picker => ({ name: `cap_${key}`, label, options, set: (v) => { capFilter[key] = v; } });
   sec.append(
-    capLegend(),
+    capLegend(splitPeriods(caps, ended).latest.some((c) => ended.has(c))),
     filterBar([
       picker("card_id", "Card", cardOptions),
       picker("merchant", "Merchant", [["", "All merchants"], ...unique(caps.flatMap((c) => c.merchants), displayCase)]),

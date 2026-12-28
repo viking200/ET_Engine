@@ -1,7 +1,9 @@
 /// <reference types="vite/client" />
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { describeError } from "./api";
 import mainSrc from "./main.ts?raw";
-import { createReads, KEPT_MS, READ_LIMIT, readAll, READS } from "./pageReads";
+import { createReads, KEPT_MS, READ_LIMIT, READ_TRIES, readAll, READS, readWhole } from "./pageReads";
+import type { Envelope } from "./types";
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
@@ -200,5 +202,74 @@ describe("the requests behind the names", () => {
     const rows = Array.from({ length: READ_LIMIT + 3 }, (_, i) => i), read = vi.fn(async (offset: number) => ({ data: rows.slice(offset, offset + READ_LIMIT) }) as never);
     expect(await readAll(read)).toEqual(rows);
     expect(read.mock.calls).toEqual([[0], [READ_LIMIT]]);
+  });
+});
+
+describe("a list longer than one answer", () => {
+  /** A server with `n` rows that says of itself what the real one does. `runs`: the run each request is answered from, the last one from then on;
+   *  a row says which run it is from. */
+  function long(n: number, runs: string[] = ["r1"]) {
+    const asked: number[] = [];
+    const read = async (offset: number): Promise<Envelope<string>> => {
+      const run_id = runs[Math.min(asked.length, runs.length - 1)]!;
+      asked.push(offset);
+      return { user_id: "u1", run: { run_id, status: "WARN", started_at: "", finished_at: "", error_message: null }, dq_failed: false, failing_checks: [], warnings: [{ check_name: "X" }], count: Math.min(READ_LIMIT, n - offset),
+        data: Array.from({ length: Math.max(0, Math.min(READ_LIMIT, n - offset)) }, (_, i) => `${run_id} ${offset + i}`) } as unknown as Envelope<string>;
+    };
+    return { read, asked, rows: (run: string) => Array.from({ length: n }, (_, i) => `${run} ${i}`) };
+  }
+  const N = READ_LIMIT;
+
+  it("comes whole, in the envelope of its first answer: what the page is told of the update it is from stays with it", async () => {
+    const s = long(2 * N + 60), whole = await readWhole(s.read);
+    expect([s.asked, whole.data]).toEqual([[0, N, 2 * N], s.rows("r1")]);
+    expect(whole).toMatchObject({ user_id: "u1", run: { run_id: "r1", status: "WARN" }, dq_failed: false, warnings: [{ check_name: "X" }], count: 2 * N + 60 });
+  });
+
+  it.each([[0, [0]], [N - 1, [0]], [N, [0, N]], [N + 1, [0, N]]])("of %i rows none is left out, and nobody asks without need", async (n, asked) => {
+    const s = long(n);
+    expect([(await readWhole(s.read)).data.length, s.asked]).toEqual([n, asked]);
+  });
+
+  it("is begun again when the figures were worked out anew in between: no row twice, none missing, none of an older update", async () => {
+    const s = long(2 * N + 5, ["r1", "r1", "r2"]), whole = await readWhole(s.read);
+    expect(s.asked).toEqual([0, N, 2 * N, 0, N, 2 * N]); // the third answer was from another run
+    expect([whole.run!.run_id, whole.data]).toEqual(["r2", s.rows("r2")]);
+    const early = long(3 * N, ["r1", "r2"]);
+    await readWhole(early.read);
+    expect(early.asked).toEqual([0, N, 0, N, 2 * N, 3 * N]); // the rest of a list that is no longer whole is not asked for
+  });
+
+  it("the first update of all, while it is read, is another one too", async () => {
+    let n = 0;
+    const read = async (offset: number) => ({ ...(await long(N + 1).read(offset)), run: n++ ? { run_id: "r1" } : null }) as Envelope<string>;
+    expect([(await readWhole(read)).data.length, n]).toEqual([N + 1, 4]);
+  });
+
+  it("one that is never whole is not handed on as if it were: the page says that the server is busy, and can be tried again", async () => {
+    let n = 0;
+    const s = long(N + 1), read = async (offset: number) => ({ ...(await s.read(offset)), run: { run_id: `r${n++}` } }) as Envelope<string>;
+    const e: unknown = await readWhole(read).then(() => null, (x: unknown) => x);
+    expect(describeError(e)).toEqual({ title: "CardLedger is busy", lines: ["Wait a moment and retry."] });
+    expect(s.asked).toHaveLength(2 * READ_TRIES);
+    await expect(readAll(read)).rejects.toMatchObject({ status: 503 }); // the same for those who take the rows only
+  });
+
+  it("an answer that fails fails the whole list: what came before it is no list", async () => {
+    const s = long(N + 1);
+    await expect(readWhole(async (offset) => { if (offset) throw new Error("down"); return s.read(offset); })).rejects.toThrow("down");
+  });
+
+  it.each([["cycles", "/gold/cycle-summary"], ["emi", "/silver/emi-schedules"], ["history", "/silver/transactions"], ["ledger", "/gold/reward-ledger"], ["caps", "/gold/cap-usage"]] as const)("%s: every row there is, however many", async (name, path) => {
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      const u = new URL(url), from = Number(u.searchParams.get("offset")), limit = Number(u.searchParams.get("limit"));
+      urls.push(`${u.pathname} ${limit} ${from}`);
+      return Response.json({ run: { run_id: "r1", status: "SUCCESS" }, dq_failed: false, data: Array.from({ length: Math.max(0, Math.min(limit, 1060 - from)) }, (_, i) => from + i) });
+    }));
+    const said = await READS[name]("u1"), rows = Array.isArray(said) ? said : said.data;
+    expect(rows).toEqual(Array.from({ length: 1060 }, (_, i) => i));
+    expect(urls).toEqual([`/users/u1${path} 1000 0`, `/users/u1${path} 1000 1000`]);
+    if (name === "cycles" || name === "emi") expect(said).toMatchObject({ run: { run_id: "r1", status: "SUCCESS" }, dq_failed: false }); // Overview goes by it
   });
 });

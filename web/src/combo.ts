@@ -1,7 +1,8 @@
 // Suggestion lists for the Merchant / Category comboboxes. Pure (no DOM).
 import type { KnownMerchant, MatchType, Rule } from "./types";
 
-export interface ComboOption { value: string; label: string; meta?: string; keywords?: string }
+/** `hint`: what stands under the box once this one is in it. */
+export interface ComboOption { value: string; label: string; meta?: string; keywords?: string; hint?: string }
 /** `entry`: the text to send for this merchant. The box shows it in display casing. */
 export interface EntryOption extends ComboOption { entry: string }
 
@@ -24,12 +25,21 @@ export function displayCase(name: string): string {
   return shown.toUpperCase() === name ? shown : name; // a letter whose case does not convert back
 }
 
+/** The category of a purchase that is entered by hand is the one its merchant mapping sets, else OTHER (silver.py). A reward rule never
+ *  gives it one, nor does what earlier purchases there were imported with: so theirs is only sure where a mapping is behind it. */
+export const NEW_MERCHANT = "New merchant · category OTHER unless a merchant mapping sets one";
+export function merchantHint(m: Pick<KnownMerchant, "category" | "source">): string {
+  if (!m.category) return "In your reward rules · no transactions yet";
+  if (m.source === "MAPPING" || m.category === "OTHER") return `Known merchant · category ${m.category}`;
+  return `Known merchant · ${m.category} so far, but OTHER when entered here unless a merchant mapping sets one`;
+}
+
 /** The Add-transaction Merchant box: every known merchant (history, mappings, rules), shown as it is then entered. Typing
  *  finds it by its name too. */
 export function entryOptions(merchants: KnownMerchant[]): EntryOption[] {
   return merchants.map((m) => {
     const shown = displayCase(m.entry_text);
-    return { value: shown, label: shown, meta: m.category || RULE_ONLY, keywords: `${m.name} ${m.entry_text}`, entry: m.entry_text };
+    return { value: shown, label: shown, meta: m.category || RULE_ONLY, keywords: `${m.name} ${m.entry_text}`, entry: m.entry_text, hint: merchantHint(m) };
   });
 }
 

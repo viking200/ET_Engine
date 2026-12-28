@@ -4,7 +4,7 @@
 import { displayCase } from "./combo";
 import { cycleLabel, shortDate, type Tone } from "./cycleView";
 import { formatPaise } from "./money";
-import type { CapUsage, Card, LedgerRow } from "./types";
+import type { CapUsage, Card, CycleSummary, LedgerRow } from "./types";
 
 const WINDOW_LABEL: Record<string, string> = { CYCLE: "billing cycle", BILLING_QUARTER: "billing quarter", MONTH: "month", QUARTER: "quarter", YEAR: "year", ROLLING_90D: "rolling 90 days" };
 
@@ -33,9 +33,9 @@ export function filterCaps(rows: CapUsage[], f: CapFilter): CapUsage[] {
     && (!f.window || windowValue(c) === f.window));
 }
 
-/** A cap window in money: what is used of it, and what is left. */
-export const capReadout = (c: CapUsage): { used: string; left: string } =>
-  ({ used: `${formatPaise(c.used_paise)} of ${formatPaise(c.cap_amount_paise)}`, left: `${formatPaise(c.remaining_paise)} left` });
+/** A cap window in money: what is used of it, and what is left. Of one that has `ended` nothing is left to use: it went unused. */
+export const capReadout = (c: CapUsage, ended = false): { used: string; left: string } =>
+  ({ used: `${formatPaise(c.used_paise)} of ${formatPaise(c.cap_amount_paise)}`, left: `${formatPaise(c.remaining_paise)} ${ended ? "unused" : "left"}` });
 
 /** The three zones of the meter, by the share of a cap that is used: plenty left, near the cap, almost or fully used. The
  *  same two numbers are drawn on the bar (`.cap-track` in style.css). */
@@ -43,31 +43,69 @@ export const NEAR_CAP_PERCENT = 75, SPENT_CAP_PERCENT = 90;
 
 export interface CapMeter { percent: number; label: string; tone: Tone; /** The colour in words; "" while there is plenty left. */ note: string }
 
-/** How full one cap window is. The percentage is for display only (whole, rounded down): it reaches 100 only when nothing is left. */
-export function capMeter(c: Pick<CapUsage, "used_paise" | "cap_amount_paise">): CapMeter {
+/** How full one cap window is. The percentage is for display only (whole, rounded down): it reaches 100 only when nothing is left. The
+ *  zones are about what can still be earned, so one that has `ended` is in none of them. */
+export function capMeter(c: Pick<CapUsage, "used_paise" | "cap_amount_paise">, ended = false): CapMeter {
   const percent = c.cap_amount_paise > 0 ? Math.min(100, Math.trunc((c.used_paise * 100) / c.cap_amount_paise)) : 0;
   const label = percent === 0 && c.used_paise > 0 && c.cap_amount_paise > 0 ? "<1%" : `${percent}%`;
+  if (ended) return { percent, label, tone: "", note: "Ended" };
   if (percent >= SPENT_CAP_PERCENT) return { percent, label, tone: "late", note: percent >= 100 ? "Cap reached" : "Almost used up" };
   return percent >= NEAR_CAP_PERCENT ? { percent, label, tone: "due", note: "Near cap" } : { percent, label, tone: "clear", note: "" };
 }
 
-/** The latest period of each cap, and the ones before it (each cap's together, newest first). Nothing is merged or left
- *  out. A cap is a rule or a shared group on one card. Its windows all have one type, and the keys of any type sort by
- *  time ("2026-12", "2026-Q4", "2026", "2026-10-03..2026-12-31"), so this holds for every type there is. */
-export function splitPeriods(rows: CapUsage[]): { latest: CapUsage[]; older: CapUsage[] } {
+/** The windows of each cap, newest first. A cap is a rule or a shared group on one card. Its windows all have one type, and the keys
+ *  of any type sort by time ("2026-12", "2026-Q4", "2026", "2026-10-03..2026-12-31"), so this holds for every type there is. */
+function byCap(rows: readonly CapUsage[]): CapUsage[][] {
   const caps = new Map<string, CapUsage[]>();
   for (const c of rows) {
     const key = JSON.stringify([c.card_id, c.cap_group, c.cap_window_type]);
     caps.set(key, [...(caps.get(key) ?? []), c]);
   }
-  const newestFirst = [...caps.values()].map((own) => own.sort((a, b) => (a.cap_window_key < b.cap_window_key ? 1 : a.cap_window_key > b.cap_window_key ? -1 : 0)));
-  return { latest: newestFirst.map((own) => own[0]!), older: newestFirst.flatMap((own) => own.slice(1)) };
+  return [...caps.values()].map((own) => own.sort((a, b) => (a.cap_window_key < b.cap_window_key ? 1 : a.cap_window_key > b.cap_window_key ? -1 : 0)));
 }
 
-/** Of the latest periods, the fullest. Null without caps. */
-export function fullestCap(rows: CapUsage[]): { cap: CapUsage; of: number } | null {
-  const { latest } = splitPeriods(rows), [cap] = [...latest].sort((a, b) => capMeter(b).percent - capMeter(a).percent);
-  return cap ? { cap, of: latest.length } : null;
+const dayNumber = (iso: string): number => Date.parse(iso) / 86_400_000; // a date alone is read as UTC, where every day is as long
+
+/** The periods of all `caps` that are over on `today` (YYYY-MM-DD). A window is there from the first purchase in it, so the newest one of a
+ *  cap that was not used lately is an old one: how full it is says nothing about now. Dates are compared, none is worked out: a
+ *  billing cycle ends when its statement says so (`cycles`), the other types have their time in the key. */
+export function endedCaps(caps: readonly CapUsage[], cycles: readonly Pick<CycleSummary, "card_id" | "billing_cycle" | "cycle_end_date">[], today: string): ReadonlySet<CapUsage> {
+  const cycleEnd = new Map(cycles.map((r) => [JSON.stringify([r.card_id, r.billing_cycle]), r.cycle_end_date]));
+  const year = today.slice(0, 4), month = today.slice(0, 7), quarter = `${year}-Q${Math.ceil(Number(today.slice(5, 7)) / 3)}`;
+  const isOver = (c: CapUsage, own: CapUsage[]): boolean => {
+    const key = c.cap_window_key, [from = "", to = ""] = key.split("..");
+    switch (c.cap_window_type) {
+      case "CYCLE": { // without its dates: once there is a later one
+        const end = cycleEnd.get(JSON.stringify([c.card_id, key]));
+        return end === undefined ? c !== own[0] : end < today;
+      }
+      case "BILLING_QUARTER": return to < today;
+      case "MONTH": return key < month;
+      case "QUARTER": return key < quarter;
+      case "YEAR": return key < year;
+      // it moves along with the day. Over: used again since, or its last purchase lies further back than the window is long
+      case "ROLLING_90D": return own.some((x) => x.cap_window_key > key && x.cap_window_key.split("..")[1]! <= today) || dayNumber(today) - dayNumber(to) > dayNumber(to) - dayNumber(from);
+      default: return c !== own[0];
+    }
+  };
+  return new Set(byCap(caps).flatMap((own) => own.filter((c) => isOver(c, own))));
+}
+
+/** What stands first for each cap, and its older periods (each cap's together, newest first). Nothing is merged or left out. First is
+ *  every period that has not `ended`: the running one, then any that a purchase is dated ahead in. Of a cap without one it is the last
+ *  period it was used in. Left out, `ended` is all but the newest. */
+export function splitPeriods(rows: CapUsage[], ended?: ReadonlySet<CapUsage>): { latest: CapUsage[]; older: CapUsage[] } {
+  const split = byCap(rows).map((own) => {
+    const running = ended ? own.filter((c) => !ended.has(c)).reverse() : [], first = running.length ? running : own.slice(0, 1);
+    return { first, rest: own.filter((c) => !first.includes(c)) };
+  });
+  return { latest: split.flatMap((s) => s.first), older: split.flatMap((s) => s.rest) };
+}
+
+/** Of the periods that have not ended, the fullest, and of how many. Null when there is none. */
+export function fullestCap(rows: CapUsage[], ended?: ReadonlySet<CapUsage>): { cap: CapUsage; of: number } | null {
+  const running = splitPeriods(rows, ended).latest.filter((c) => !ended?.has(c)), [cap] = [...running].sort((a, b) => capMeter(b).percent - capMeter(a).percent);
+  return cap ? { cap, of: running.length } : null;
 }
 
 const isPoints = (cards: Card[], cardId: string): boolean => cards.find((c) => c.card_id === cardId)?.reward_unit === "POINTS";
@@ -130,7 +168,7 @@ export interface EntryMarks {
   kind: { text: string; tone: Tone };
   /** Why it gave nothing, where a rule says so: a word in the same line. */
   aside: string;
-  /** Only what is out of the ordinary. Applied in full and settled have none. */
+  /** What a cap took off it, and that it is not settled yet (LEDGER_NOTE says when it is). Applied in full and settled have none. */
   flags: { text: string; tone: Tone }[];
 }
 export function entryMarks(r: LedgerRow): EntryMarks {
@@ -140,4 +178,5 @@ export function entryMarks(r: LedgerRow): EntryMarks {
   return { kind: { text: TYPE_LABEL[r.entry_type], tone: entryTone(r) }, aside: r.cap_status === "EXCLUDED" ? capStatusLabel("EXCLUDED") : "", flags };
 }
 
-export const LEDGER_NOTE = "Accrual: earned on a purchase. Reversal: taken back when it is refunded. Tags mark exceptions only.";
+/** Settled as the server has it (silver.py `is_settled`): the statement an entry is on is paid. So the newest entries are not. */
+export const LEDGER_NOTE = "Accrual: earned on a purchase. Reversal: taken back when it is refunded. Unsettled: its statement is not paid off yet.";

@@ -4,6 +4,7 @@ import {
   amountDueTone, balanceView, canMarkCleared, type CardCycles, CREDIT_NOTE, cycleFacts, cycleLabel, cycleStatusLabel, cycleTone, type Fact,
   groupCycles, pastDue, payOffAmount, rowFacts, shortDate, splitStatements, type Tone,
 } from "../cycleView";
+import { NO_STATEMENTS, updateFailed } from "../failedUpdate";
 import { formatPaise } from "../money";
 import { firstState } from "../notify";
 import { MORE_ALERTS } from "../overviewAlertText";
@@ -28,8 +29,8 @@ export async function renderOverview(ctx: Ctx): Promise<HTMLElement> {
     return root;
   }
   const notify = await notifySection(ctx, { cards, rows: summary.data, today: todayIso(), run: summary.run, dq_failed: summary.dq_failed });
-  if (!summary.data.length) {
-    root.append(h("section", { class: "panel" }, empty("No statements yet. Add a transaction or import a CSV.",
+  if (!summary.data.length) { // after an update that failed that does not say that there are none
+    root.append(h("section", { class: "panel" }, updateFailed(summary.run) ? empty(NO_STATEMENTS) : empty("No statements yet. Add a transaction or import a CSV.",
       h("button", { class: "btn primary", onclick: () => ctx.go("transactions") }, "Add transactions"))), notify);
     return root;
   }
