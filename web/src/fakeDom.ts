@@ -103,6 +103,9 @@ export class FakeElement extends FakeNode {
   querySelector(selector: string): FakeElement | null { return this.querySelectorAll(selector)[0] ?? null; }
 
   getBoundingClientRect(): FakeElement["box"] { return this.box; }
+  getAnimations(): never[] { return []; } // nothing moves here
+  /** Of a form: its boxes by name. */
+  get elements(): { namedItem(name: string): FakeElement | null } { return { namedItem: (name) => this.querySelectorAll("input, select").find((x) => x.name === name) ?? null }; }
   scrollIntoView(): void { /* nothing scrolls here */ }
   focus(): void { this.page.focusOn(this); }
   showModal(): void { this.open = true; }

@@ -1,9 +1,14 @@
 import { done, lintToast, type ToastNote } from "../actionToast";
 import { ApiError, api } from "../api";
 import { type ComboOption, displayCase, ruleTargetOptions } from "../combo";
+import { loadError } from "../errorView";
 import { healthCard } from "../healthCard";
 import { setupChecks } from "../healthWarnings";
 import { mccChoices, mccDraft, type MccDraft, mccSuggestions, merchantsSharingMcc, pickMcc, toggleMultiple, undoMccClear } from "../mcc";
+import {
+  asksText, categoryOptions, changedEntry, DRAFT_NOTE, MATCH_KINDS, merchantBody, type MerchantBox, type MerchantEntry, merchantNotes, merchantProblems, type MerchantSubject, type MerchantValues,
+  merchantValues, type NamedPurchases, ofEntry, reachText, RECALCULATES, TEXT_LABEL,
+} from "../merchantMap";
 import { ruleNameSuggestions } from "../ruleNames";
 import { keepArrowStep } from "../selectKeys";
 import {
@@ -12,12 +17,12 @@ import {
   type RuleValues, ruleValues, type SaveState, saveState, START_NOTE, targetOf, WINDOWS,
 } from "../setupForm";
 import {
-  activeCount, CARD_COLUMNS, cardList, columns, coveragePanel, type DeleteCopy, deleteCardCopy, deleteRuleCopy, deleteView, isBaseCheckOf, NO_BASE_CHECK,
-  ruleColumns, ruleList, setupCoverage, type Suggestion,
+  activeCount, CARD_COLUMNS, cardList, columns, coveragePanel, type DeleteCopy, deleteCardCopy, deleteRuleCopy, deleteView, isBaseCheckOf, MERCHANT_COLUMNS, MERCHANT_FACTS, merchantList, NO_BASE_CHECK,
+  removeMerchantCopy, ruleColumns, ruleList, setupCoverage, type Suggestion,
 } from "../setupView";
 import { pageFrame, skeleton } from "../skeleton";
 import type { Ctx, FrameCtx } from "../state";
-import type { CapWindowType, Card, DeleteResult, KnownMerchant, MatchType, Rule } from "../types";
+import type { CapWindowType, Card, DeleteResult, KnownMerchant, MatchKind, MatchType, Rule, RunPayload } from "../types";
 import { busy, check, combobox, empty, h, kebab, openSlip, select, slideRoom, textInput, toast, toastError } from "../ui";
 
 // --- a form in a dialog ------------------------------------------------------------------------------------------------
@@ -68,6 +73,8 @@ interface SetupForm<K extends string> {
   send(): Promise<() => Promise<void>>;
   /** The box to start in. Left out: the title, so that no list opens and no keyboard comes up by itself. */
   first?: K;
+  /** The id of what is read out with the title as the form opens, where that must not be missed. */
+  notice?: string;
 }
 
 /** A form in a dialog: the title and the buttons stay, and what is between them scrolls. Save can be pressed when nothing is
@@ -75,7 +82,7 @@ interface SetupForm<K extends string> {
 function openForm<K extends string>(make: (sync: () => void, attempt: ReturnType<typeof createAttempt<K>>) => SetupForm<K>): void {
   let sync = (): void => {}, closed = (): void => {};
   const attempt = createAttempt<K>(), f = make(() => sync(), attempt), gone = new Promise<void>((resolve) => { closed = resolve; });
-  openSlip({ class: `slip setup-page setup-sheet layered tone-${f.tone}`, "aria-labelledby": "setup-title" }, (close) => {
+  openSlip({ class: `slip setup-page setup-sheet layered tone-${f.tone}`, "aria-labelledby": "setup-title", "aria-describedby": f.notice }, (close) => {
     const title = h("h3", { id: "setup-title", tabIndex: -1 }, f.title), state = h("p", { class: "setup-state", role: "status" });
     const save = h("button", { type: "submit", class: "btn primary" }, f.save);
     const form = h("form", { class: "setup-form", autocomplete: "off", noValidate: true },
@@ -362,26 +369,99 @@ async function toggleRule(ctx: Ctx, r: Rule): Promise<void> {
   await ctx.afterWrite(done(`Rule “${r.rule_name}”`, r.is_active ? "deactivated" : "reactivated"), res.pipeline);
 }
 
+// --- merchants ------------------------------------------------------------------------------------
+/** A change is stored even when the update it sets off fails, and the notice of that does not say so. */
+const savedAnyway = (run: RunPayload | null): ToastNote | null => (run?.status === "FAILED" ? { kind: "error", lines: ["It is saved, but your figures could not be updated with it yet."] } : null);
+
+/** The form for the category of a merchant: of an entry in the list below, or of a purchase on Transactions, which opens it too. `names`: the
+ *  purchases there are, as soon as they are known. */
+export function openMerchant(ctx: Pick<FrameCtx, "user" | "afterWrite">, about: MerchantSubject, merchants: KnownMerchant[], names?: Promise<NamedPurchases[] | null>): void {
+  const was = merchantValues(about), known = categoryOptions(merchants, about), title = displayCase(about.name ?? about.entry!.canonical_merchant);
+  openForm<MerchantBox>((sync, attempt) => {
+    let picked = false, counted: NamedPurchases[] | null = null;
+    const changed = (): void => { attempt.begin(); sync(); }; // a pick from a list comes without an event of its own
+    const categoryIn = combobox("category", known, {
+      placeholder: known.length ? "Choose or type a category" : "e.g. Dining",
+      merge: (_typed, value) => { picked = true; return displayCase(value); },
+      onChange: () => { if (picked) { picked = false; attempt.leave("category"); } changed(); },
+    });
+    const merchantIn = combobox("merchant_name", ruleTargetOptions("MERCHANT", merchants, [...about.rules]), { merge: (_typed, value) => displayCase(value), onChange: changed });
+    const category = box("category", "Category", categoryIn.input, { control: categoryIn.el });
+    const merchant = box("merchant", "Merchant name (optional)", merchantIn.input, { name: "Merchant name", control: merchantIn.el });
+    const kindIn = select("match_kind", MATCH_KINDS, was.match_kind), kind = box("match_kind", "Applies to", kindIn);
+    const text = box("match_text", TEXT_LABEL[was.match_kind], textInput("match_text", was.match_text, { required: true }));
+    const active = check("is_active", was.is_active, "Active"), activeIn = active.querySelector("input")!;
+    categoryIn.input.value = was.category;
+    merchantIn.input.value = was.merchant;
+    categoryIn.input.required = true;
+    const textRoom = slideRoom(), reach = h("div");
+    let asked: boolean | null = null;
+    const read = (): MerchantValues => ({ category: categoryIn.input.value, merchant: merchantIn.input.value, match_kind: kindIn.value as MatchKind, match_text: text.input.value, is_active: activeIn.checked });
+    void names?.then((n) => { counted = n; sync(); });
+    return {
+      tag: "Merchant", title: about.name === null ? `Edit ${title}` : `Set the category of ${title}`, tone: "spend", save: "Save category",
+      boxes: [category, merchant, kind, text],
+      fields: [
+        h("div", { class: "setup-grid" }, category.el, merchant.el, kind.el, textRoom.el),
+        h("div", { class: "banner warn", role: "note", id: "setup-notice" }, h("strong", null, RECALCULATES), reach, h("div", null, DRAFT_NOTE)),
+        ...(about.name === null ? [h("div", { class: "setup-switch" }, active)] : []),
+      ],
+      notice: "setup-notice",
+      arrange() {
+        const v = read(), asks = asksText(v, about), says = reachText(v, about, counted);
+        text.rename(TEXT_LABEL[v.match_kind]);
+        if (reach.textContent !== says) reach.textContent = says;
+        if (asks === asked) return; // putting it in again would take the focus off it
+        asked = asks;
+        textRoom.replaceChildren(...(asks ? [text.el] : []));
+      },
+      look() {
+        const v = read(), problems = merchantProblems(v, about), stored = changedEntry(v, about), fine = Object.keys(problems).length === 0;
+        return { problems, notes: merchantNotes(v, about, { known, named: attempt.hasLeft("category"), names: counted }), changed: stored && (!fine || isChanged(merchantBody(v, about), stored)) };
+      },
+      async send() {
+        const v = read(), body = merchantBody(v, about), uid = ctx.user.user_id;
+        const r = changedEntry(v, about) ? await api.updateMapping(uid, body) : await api.createMapping(uid, body);
+        return () => ctx.afterWrite(done(`The category of “${displayCase(body.canonical_merchant)}”`, "saved"), r.pipeline, savedAnyway(r.pipeline));
+      },
+    };
+  });
+}
+
+async function removeMerchant(ctx: Ctx, e: MerchantEntry): Promise<void> {
+  if (!(await askDelete(removeMerchantCopy(e)))) return;
+  const r = await api.deleteMapping(ctx.user.user_id, e.map_id);
+  await ctx.afterWrite(done(`The category of “${displayCase(e.canonical_merchant)}”`, "removed"), r.pipeline, savedAnyway(r.pipeline));
+}
+
+const MERCHANTS_NOTE = "The category that purchases there get. To add one, pick “Set category…” in the ⋮ menu of a purchase on Transactions.";
+const NO_MERCHANTS = "No merchant has a category yet, so every purchase you enter by hand is “Other”. On Transactions, pick “Set category…” in the ⋮ menu of a purchase.";
+const NO_CARD_YET = "Create a card first. Merchants then get their category from their purchases, on Transactions.";
+
 // --- page -----------------------------------------------------------------------------------------
 const heading = (title: string, count: string, action: string, disabled: boolean, onclick: () => void): HTMLElement =>
   h("div", { class: "setup-head" }, h("div", { class: "setup-heading" }, h("h2", null, title), count ? h("span", { class: "muted" }, count) : null),
     h("button", { type: "button", class: "btn sm primary", disabled, onclick }, action));
+/** Merchants are added from their purchases, so there is no button beside theirs. */
+const merchantHeading = (count: string): HTMLElement => h("div", { class: "setup-head" }, h("div", { class: "setup-heading" }, h("h2", null, "Merchants"), count ? h("span", { class: "muted" }, count) : null));
 
 /** The page until its cards and rules have come. */
 export function setupFrame({ shape }: FrameCtx): HTMLElement {
-  const cards = shape.count("cards", 2, 8), rules = shape.count("rules", 3, 12), none = (): void => undefined;
+  const cards = shape.count("cards", 2, 8), rules = shape.count("rules", 3, 12), merchants = shape.count("mappings", 0, 10), none = (): void => undefined;
   const list = (cls: string, first: string, rest: readonly string[], rows: number): HTMLElement => h("div", { class: `setup-list ${cls}` }, columns<HTMLElement>(h, first, rest), skeleton<HTMLElement>(h, rows));
   return pageFrame<HTMLElement>(h, "setup-page",
     h("section", { class: "panel", inert: true }, heading("Cards", "", "+ Add card", false, none), ...(cards ? [list("setup-cards", "Card", CARD_COLUMNS, cards)] : [])),
     h("section", { class: "panel", inert: true }, heading("Reward rules", "", "+ Add rule", !cards, none), ...(rules ? [list("setup-rules", "Rule", ruleColumns(cards > 1), rules)] : [])),
+    h("section", { class: "panel", inert: true }, merchantHeading(""), ...(merchants ? [h("div", { class: "setup-list", style: MERCHANT_FACTS }, columns<HTMLElement>(h, "Merchant", MERCHANT_COLUMNS), skeleton<HTMLElement>(h, merchants))] : [])),
     h("div", { class: "setup-below" }, h("section", { class: "panel setup-coverage" }, h("div", { class: "setup-head" }, h("h2", null, "Setup coverage"))), h("section", { class: "panel health-card" }, h("div", { class: "health-body" }, h("h2", null, "System Health")))));
 }
 
-/** The cards, their reward rules, then what is still missing and how the checks stand. */
+/** The cards, their reward rules, the merchants with a category, then what is still missing and how the checks stand. */
 export async function renderSetup(ctx: Ctx): Promise<HTMLElement> {
   const uid = ctx.user.user_id;
-  // the page works without the checks: a reading that failed is one that says so
-  const [cards, rules, merchants, { checks, health }] = await Promise.all([ctx.read("cards"), ctx.read("rules"),
+  // the page works without the checks: a reading that failed is one that says so. So does the list of merchants, in its own place
+  const [cards, rules, { entries, failed }, merchants, { checks, health }] = await Promise.all([ctx.read("cards"), ctx.read("rules"),
+    ctx.read("mappings").then((all) => ({ entries: all, failed: null as unknown }), (e: unknown) => ({ entries: null, failed: e })),
     ctx.read("merchants").catch(() => [] as KnownMerchant[]), ctx.health()]);
   const parts: RuleParts = { cards, rules, merchants }, nameOf = (id: string) => cards.find((c) => c.card_id === id)?.display_name ?? id;
   const addCard = () => openCard(ctx, cards, null);
@@ -395,6 +475,10 @@ export async function renderSetup(ctx: Ctx): Promise<HTMLElement> {
     { label: "Edit", run: () => openRule(ctx, parts, r) },
     { label: r.is_active ? "Deactivate" : "Reactivate", run: () => toggleRule(ctx, r) },
     { label: "Delete…", danger: true, run: () => deleteRule(ctx, r, nameOf(r.card_id)) },
+  ]);
+  const merchantMenu = (e: MerchantEntry) => kebab(`Actions for ${displayCase(e.canonical_merchant)}`, [
+    { label: "Edit", run: () => openMerchant(ctx, ofEntry(e, entries!, rules), merchants) },
+    { label: "Remove…", danger: true, run: () => removeMerchant(ctx, e) },
   ]);
 
   // what is missing. A base rule the user decided against in System Health is not brought up again; the checks it does not
@@ -415,5 +499,9 @@ export async function renderSetup(ctx: Ctx): Promise<HTMLElement> {
     h("section", { class: "panel" }, heading("Reward rules", activeCount(rules), "+ Add rule", !cards.length, () => openRule(ctx, parts, null)),
       rules.length ? ruleList<HTMLElement>(h, rules, cards, ruleMenu)
         : empty(cards.length ? "No reward rules yet. Without one, purchases earn nothing." : "Create a card first, then add its reward rules.")),
+    h("section", { class: "panel" }, merchantHeading(activeCount(entries ?? [])),
+      !entries ? loadError<HTMLElement>(h, "Your merchants", failed, () => void ctx.refresh())
+        : entries.length ? [h("p", { class: "muted" }, MERCHANTS_NOTE), merchantList<HTMLElement>(h, entries, merchantMenu)]
+          : cards.length ? empty(NO_MERCHANTS, h("button", { type: "button", class: "btn sm", onclick: () => ctx.go("transactions") }, "Go to Transactions")) : empty(NO_CARD_YET)),
     h("div", { class: "setup-below" }, cards.length ? coveragePanel<HTMLElement>(h, coverage, follow) : null, healthCard<HTMLElement>(h, health, others, () => ctx.go("health"))));
 }

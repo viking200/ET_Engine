@@ -38,6 +38,8 @@ export const READS = {
   cards: (uid: string) => api.listCards(uid),
   rules: (uid: string) => api.listRules(uid),
   merchants: (uid: string) => api.merchants(uid),
+  /** Which merchants have a category of their own (merchantMap.ts). */
+  mappings: (uid: string) => api.listMappings(uid),
   /** Every statement and every EMI instalment, with how the update they are from went. */
   cycles: (uid: string) => readWhole((offset) => api.cycleSummary(uid, offset)),
   emi: (uid: string) => readWhole((offset) => api.emiSchedules(uid, { offset })),

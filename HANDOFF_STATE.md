@@ -26,7 +26,24 @@ before their commit; all of that work is on `main`.
   that alert may go out again.
 - **Commit title:** `01dbf6b` (V3-6) keeps its original remote subject, `<commit-message>`. Deferred to PR/merge cleanup.
 
-## Pass A: the pages say only what is true (2026-12-28, uncommitted)
+## Pass B: merchants with a category (2026-12-28, uncommitted)
+From the same audit (F1). **804/804 pytest** (770 + 34), **2066/2066 vitest** (1999 + 67, 62 files), typecheck and web build green (74 modules). No SQL, contract,
+API or `style.css` change. Checked in headless Edge and Chrome on scratch data; Overview, Rewards, Budget Plotter, System Health and Quarantine are the same as before, word for word and box for box.
+- **Was:** a purchase entered by hand was always OTHER, and no screen could change that. The mapping API had been without one since Stage 3A.
+- **"Set category…"** in the ⋮ menu of a purchase or refund, and beside the preview in the entry form. **Merchants** in Setup lists the mappings, to change or remove them.
+  Both open one form: `openMerchant` in `pages/setup.ts`. A change saves through the four mapping calls of `api.ts`. The form always says that past purchases, rewards and caps
+  are recalculated, and that a saved budget draft may ask again.
+- **`merchantMap.ts`** says beforehand which mapping decides about a name: a copy of `silver._resolve_merchants`, for the preview only. The rows of `SAMPLES` in
+  `merchantMap.test.ts` also run in `tests/test_match_key.py`, on the real one. **Change the rule in silver only together with it, and add a row.**
+- **Priorities are not asked for.** The form gives them (`rank`): an exact name 0, else the longer text first, so an exception holds whatever is set for the rest. Beside a mapping with a
+  number of its own (a file, the API) that says less, it takes the number before that one.
+- **A mapping always sets the merchant's name too.** "Starts with" and "contains" put all their purchases under one name, and merchant rules go by it. The form says which rule that brings or takes.
+- **What is typed in the two entry forms is kept** when a category is saved (`ctx.desk`, `data-typed`). A chosen import file cannot be: it is asked first.
+- **Dead rules** (`config_loader.lint_config`): only a merchant rule whose merchant a mapping calls something else is reported, with that name. A rule no mapping mentions is not dead, and of a category
+  rule it cannot be said, because the check does not see which categories the statements have.
+- **Next:** a decision on Pass C (Overview by urgency, the entry form, a tab left open, Setup grouped by card).
+
+## Pass A: the pages say only what is true (2026-12-28, committed `07bf50a`)
 From the site audit of the same day (`.claude_reports/full_website_audit_report.md`, not in git). **1999/1999 vitest** (1929 + 70, 61 files), typecheck and web
 build green (73 modules). No Python, SQL, contract or API change. Checked in headless Edge and Chrome on scratch data; outside Transactions and Rewards every word
 of the pages is the same as before, for eight profiles.
@@ -42,10 +59,9 @@ of the pages is the same as before, for eight profiles.
   under "older periods", not even by one a purchase is dated ahead in.
 - **Import:** the 1,000-row limit is beside the file box and said before any work. It is a copy of `DEFAULT_MAX_ROWS` (a test compares them), and the server's can be
   changed by `CARDLEDGER_MAX_UPLOAD_ROWS`, which the page cannot see: so it warns and does not refuse.
-- **Categories:** the hint under Merchant no longer says that a reward rule sets one. By hand it is OTHER unless a merchant mapping sets one, and there is no
-  screen for mappings (audit F1, Pass B, not started).
+- **Categories:** the hint under Merchant no longer says that a reward rule sets one. By hand it is OTHER unless a merchant mapping sets one (a screen for those came
+  with Pass B, above).
 - **Tests:** `pageTruth.test.ts` draws whole pages from a stand-in server with awkward data. 25 of its 30 tests fail on the code before this pass.
-- **Next:** a decision on Pass B (merchant categories; needs a small change in `config_loader.lint_config` first) and Pass C.
 
 ## App shell: panel, looks, avatars, warnings, and pages that open without a flash (2026-12-28, uncommitted)
 Four passes; this describes how it is now. **1925/1925 vitest** (1613 + 312, 59 files), typecheck and web build green (72 modules). No Python, SQL, contract or API

@@ -224,4 +224,12 @@ describe("how the shell wires the link (main.ts)", () => {
     expect(src).toMatch(/content\.addEventListener\("change", noteEdit, true\)/);
     expect(src.match(/dirty\.reset\(\)/g)!.length).toBeGreaterThanOrEqual(3);   // render, error render, navigation
   });
+
+  it("a page that has what was typed on the one before it is not a clean one (Transactions, when a category is saved on the way)", async () => {
+    const src = (await import("./main.ts?raw")).default, put = src.slice(src.indexOf("  function put("), src.indexOf("  function whole("));
+    expect(put).toMatch(/dirty\.reset\(\);[^\n]*\n    if \(page\.querySelector\("form\[data-typed\]"\)\) dirty\.note\(\{ isTrusted: true \}, true\);/);
+    const t = createDirtyTracker();
+    t.reset(); t.note({ isTrusted: true }, true);
+    expect(t.isDirty()).toBe(true);
+  });
 });

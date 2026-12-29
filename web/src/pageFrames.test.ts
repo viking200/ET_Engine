@@ -62,7 +62,7 @@ describe("every page has a frame", () => {
     ["transactions", ["h1:Transactions", "h2:Add a transaction", "h2:Record a card payment", "h2:Transaction history"]],
     ["rewards", ["h2:Reward cap usage", "h2:Reward ledger"]],
     ["budget", ["h1:Budget Plotter", "h2:Your target"]],
-    ["setup", ["h2:Cards", "h2:Reward rules", "h2:Setup coverage", "h2:System Health"]],
+    ["setup", ["h2:Cards", "h2:Reward rules", "h2:Merchants", "h2:Setup coverage", "h2:System Health"]],
     ["health", ["h1:System Health", "h2:Latest update"]],
     ["quarantine", ["h1:Quarantine"]],
   ])("%s: the headings that are always there are there at once", (route, headings) => {
@@ -81,6 +81,7 @@ describe("as large as the page was", () => {
 
   it("as many rows as the lists had, up to a screenful", () => {
     expect([rows("setup", { cards: 1, rules: 0 }), rows("setup", { cards: 3, rules: 5 }), rows("setup", { cards: 30, rules: 80 })]).toEqual([1, 8, 20]);
+    expect([rows("setup", { cards: 1, rules: 0, mappings: 4 }), rows("setup", { cards: 1, rules: 0, mappings: 60 })]).toEqual([5, 11]); // the merchants; the rest of them are folded
     expect([rows("quarantine", { quarantine: 2 }), rows("quarantine", { quarantine: 500 })]).toEqual([2, 8]);
     expect(rows("transactions", { cards: 1, history: 3 })).toBe(3);
   });

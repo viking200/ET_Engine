@@ -3,9 +3,10 @@ import { describe, expect, it, vi } from "vitest";
 import { contrast, css, hex, media, mix, onStrongPage, rule as cssRule, STRONG_LIGHT, THEME_RULES } from "./cssTestUtil";
 import { all, type El, h, press, tags, text } from "./fakeEl";
 import pageSrc from "./pages/setup.ts?raw";
+import type { MerchantEntry } from "./merchantMap";
 import {
-  activeCount, ALL_SET, byPrecedence, cardList, coveragePanel, deleteCardCopy, deleteRuleCopy, deleteView, isBaseCheckOf, nameList,
-  ruleList, setupCoverage, type Suggestion,
+  activeCount, ALL_SET, byPrecedence, cardList, coveragePanel, deleteCardCopy, deleteRuleCopy, deleteView, isBaseCheckOf, MERCHANT_FACTS, merchantList, MERCHANTS_SHOWN, nameList,
+  removeMerchantCopy, ruleList, setupCoverage, type Suggestion,
 } from "./setupView";
 import type { Card, Rule } from "./types";
 import uiSrc from "./ui.ts?raw";
@@ -15,6 +16,7 @@ const card = (id: string, o: Partial<Card> = {}) => ({ card_id: id, display_name
 const rule = (id: string, card_id: string, o: Partial<Rule> = {}) => ({ rule_id: id, card_id, rule_name: `Rule ${id}`, match_type: "MERCHANT", match_value: "MYNTRA", priority: 30, reward_rate_bps: 750, is_excluded: false,
   min_txn_paise: 0, is_capped: false, cap_amount_paise: null, cap_window_type: "NONE", cap_group: null, is_active: true, mcc_code: null, ...o }) as Rule;
 const base = (id: string, card_id: string, o: Partial<Rule> = {}) => rule(id, card_id, { match_type: "DEFAULT", match_value: null, priority: 100, reward_rate_bps: 100, ...o });
+const merchant = (map_id: string, o: Partial<MerchantEntry> = {}): MerchantEntry => ({ map_id, match_kind: "EXACT", merchant_pattern: "SWIGGY", canonical_merchant: "SWIGGY", category: "DINING", mcc_code: null, priority: 0, is_active: true, ...o });
 const menu = (x: Card | Rule): El => h("i", { menu: "rule_id" in x ? x.rule_id : x.card_id });
 const rows = (list: El): El[] => tags(list, "li"), cls = (n: El, name: string): El[] => all(n, (x) => String(x.attrs.class ?? "").split(" ").includes(name));
 const facts = (li: El): string[][] => cls(li, "fact").map((f) => f.kids.map((k) => text(k)));
@@ -146,11 +148,36 @@ describe("the question before a delete", () => {
   });
   it("only a press on Delete deletes (page source)", () => {
     expect(pageSrc).toContain("(close) => deleteView<HTMLElement>(h, copy, close, () => { agreed = true; close(); }), () => resolve(agreed));");
-    for (const kind of ["Card", "Rule"]) {
-      const start = pageSrc.indexOf(`async function delete${kind}(`), fn = pageSrc.slice(start, pageSrc.indexOf("\n}\n", start));
-      expect(fn.split("\n")[1], kind).toMatch(/^  if \(!\(await askDelete\(.+\)\)\) return;$/); // first of all, and nothing goes on without a yes
-      expect(fn.split(`api.delete${kind}(`)).toHaveLength(2);
+    for (const [name, call] of [["deleteCard", "api.deleteCard("], ["deleteRule", "api.deleteRule("], ["removeMerchant", "api.deleteMapping("]] as const) {
+      const start = pageSrc.indexOf(`async function ${name}(`), fn = pageSrc.slice(start, pageSrc.indexOf("\n}\n", start));
+      expect(fn.split("\n")[1], name).toMatch(/^  if \(!\(await askDelete\(.+\)\)\) return;$/); // first of all, and nothing goes on without a yes
+      expect([fn.split(call).length, pageSrc.split(call).length], name).toEqual([2, 2]);
     }
+  });
+  it("of a merchant's category says that the purchases stay, what they fall back to, and what is worked out again", () => {
+    const view = deleteView<El>(h, removeMerchantCopy(merchant("a", { canonical_merchant: "SWIGGY", merchant_pattern: "SWIG", match_kind: "CONTAINS" })), () => {}, () => {});
+    expect(text(view)).toBe("Remove this category?SwiggyDining · Contains “Swig”No purchase is deleted. Its purchases then go by another entry that covers them, by the category of their statement, or are “Other”."
+      + "Past rewards and caps are recalculated. If you saved a Budget Plotter draft, it may ask you to confirm its priorities again.CancelRemove");
+  });
+});
+
+describe("the merchants with a category", () => {
+  const list = (n: number): El => merchantList<El>(h, Array.from({ length: n }, (_, i) => merchant(`m${i}`, { canonical_merchant: `SHOP ${String(n - i).padStart(2, "0")}` })), (e) => h("i", { menu: e.map_id }));
+  it("one a row: its name, what it covers in words, its category, and its own menu; A to Z", () => {
+    const some = merchantList<El>(h, [merchant("b", { canonical_merchant: "ZOMATO", merchant_pattern: "ZOMATO", match_kind: "PREFIX", mcc_code: "5814" }), merchant("a", { is_active: false })], (e) => h("i", { menu: e.map_id }));
+    expect(rows(some).map((li) => [text(li.kids[0] as El), facts(li), (li.kids[2] as El).attrs.menu, li.attrs.class])).toEqual([
+      ["SwiggyInactive", [["Covers", "Exactly “Swiggy”"], ["Category", "Dining"]], "a", "item setup-row off"], ["ZomatoMCC 5814", [["Covers", "Starts with “Zomato”"], ["Category", "Dining"]], "b", "item setup-row tone-spend"]]);
+    const head = cls(some, "setup-cols")[0]!;
+    expect(tags(head, "span").map(text)).toEqual(facts(rows(some)[0]!).map(([name]) => name));
+    expect(text(some)).not.toMatch(/PREFIX|EXACT|SWIGGY|ZOMATO/);
+  });
+  it("a long list is folded after ten, so that the coverage stays within reach; nothing is folded for the sake of two", () => {
+    const shown = (n: number) => { const l = list(n), fold = tags(l, "details")[0]; return [rows(l).length, fold ? tags(fold, "li").length : 0, fold ? text(tags(fold, "summary")[0]!) : ""]; };
+    expect([shown(1), shown(MERCHANTS_SHOWN), shown(MERCHANTS_SHOWN + 2), shown(MERCHANTS_SHOWN + 3)]).toEqual([[1, 0, ""], [10, 0, ""], [12, 0, ""], [13, 3, "Show 3 more merchants"]]);
+    expect(rows(list(13)).map((li) => text(cls(li, "setup-name")[0]!)).slice(8, 11)).toEqual(["Shop 09", "Shop 10", "Shop 11"]); // and goes on from there
+  });
+  it("its columns are as wide as the headings over them", () => {
+    expect([list(1).attrs.style, pageSrc.match(/style: MERCHANT_FACTS/g)!.length, css.includes("grid-template-columns: var(--facts)")]).toEqual([MERCHANT_FACTS, 1, true]); // on the page, and in its frame
   });
 });
 
@@ -170,7 +197,7 @@ describe("the dialogs (source text)", () => {
     expect(pageSrc).toContain("`slip setup-page setup-sheet layered tone-${f.tone}`");
     expect(pageSrc).toContain('class: "slip setup-page layered tone-late", role: "alertdialog"');
     expect(pageSrc).toContain("keepArrowStep(form);");
-    expect([...pageSrc.matchAll(/select\("(\w+)"/g)].map((m) => m[1]).sort()).toEqual(["cap_window", "card_id", "excl_by", "fee_kind", "kind"]);
+    expect([...pageSrc.matchAll(/select\("(\w+)"/g)].map((m) => m[1]).sort()).toEqual(["cap_window", "card_id", "excl_by", "fee_kind", "kind", "match_kind"]);
   });
   it("what a choice asks for slides in and out", () => {
     expect(pageSrc).toContain("const feeRoom = slideRoom(), minRoom = slideRoom();");

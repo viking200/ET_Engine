@@ -12,10 +12,11 @@ import {
   toEngineCsv, uploadedRows, validateAll, withRole,
 } from "../csvImport";
 import { loadError, loadInto, placeIn, uploadProblems, uploadProblemsView } from "../errorView";
-import { displayCase, entryOptions, entryText, NEW_MERCHANT } from "../combo";
+import { displayCase, entryOptions, entryText, RULE_ONLY } from "../combo";
 import { dateBox } from "../datePicker";
 import { isFailedRun, NO_PURCHASES, NO_TRANSACTIONS, updateFailed } from "../failedUpdate";
 import { mccHelp, mccSuggestions, txnMcc } from "../mcc";
+import { categoryPreview, type MerchantEntry, merchantLookup, ofPurchase, OTHER, purchasesByName, sameName, storedName } from "../merchantMap";
 import { formatPaise, ParseError, paiseToInput, parseRupeesToPaise, parseWholeNumber } from "../money";
 import { amountSaveError, amountTextError, limitMccLength, MCC_DIGITS_ONLY, MCC_LENGTH, mccSaveError, mccTextError } from "../numericInput";
 import {
@@ -28,11 +29,12 @@ import { keepArrowStep } from "../selectKeys";
 import { BARS_AFTER_MS, skeleton } from "../skeleton";
 import type { Ctx, FrameCtx } from "../state";
 import { deleteView, dialogTone, type LedgerEntry, ledgerByTxn, mccBadge, slipFor, slipView, type TxnRow, wireReadMore } from "../txnDetail";
-import type { Card, CycleSummary, EmiRow, KnownMerchant, RunPayload, SilverTxn, TransactionBody, TxnType } from "../types";
+import type { Card, CycleSummary, EmiRow, KnownMerchant, Rule, RunPayload, SilverTxn, TransactionBody, TxnType } from "../types";
 import {
-  badge, busy, checked, closeBeside, type ComboOption, combobox, disclosure, empty, field, h, kebab, select, slideRoom, table, textInput,
-  todayIso, toast, toastRun, val,
+  badge, busy, checked, closeBeside, combobox, confirmDialog, disclosure, empty, field, h, kebab, select, slideRoom, table, textInput,
+  todayIso, toast, toastError, toastRun, val,
 } from "../ui";
+import { openMerchant } from "./setup";
 
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
 /** Rows the server takes in one file, unless it is set up otherwise (`DEFAULT_MAX_ROWS` in bronze.py), which the page cannot know. So this is
@@ -128,23 +130,28 @@ async function save(ctx: FrameCtx, what: string, call: () => Promise<RunPayload>
   }
 }
 
-/** What the page is drawn from. The history comes by itself. */
-interface Basis { cards: Card[]; merchants: KnownMerchant[]; cycles: CycleSummary[] }
+/** What the page is drawn from. The history comes by itself. `mapped`: the merchants with a category; null when they could not be loaded. */
+interface Basis { cards: Card[]; merchants: KnownMerchant[]; cycles: CycleSummary[]; mapped: MerchantEntry[] | null; rules: Rule[] }
 /** What someone made of the history: found again when a save draws the page anew. */
 interface HistoryView { card: string; sort: SortKey; filter: HistoryFilter; open: boolean; shown: number }
+/** What is typed in the two forms. When a category is saved meanwhile, the page that is drawn anew has it again. */
+interface Typed {
+  card: string; type: TxnType; date: string; fields: RefundFields; mcc: string; emi: boolean; tenure: string; original: string;
+  payment: { card: string; date: string; amount: string };
+}
 
 export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
   const history = Promise.all([ctx.read("history"), ctx.read("ledger").catch(() => null)]); // asked for along with the rest, not after it
   history.catch(() => undefined); // said further down, where it would stand
-  const [cards, merchants, cycles] = await Promise.all([ctx.read("cards"), ctx.read("merchants").catch(() => [] as KnownMerchant[]),
-    ctx.read("cycles").then((e) => e.data).catch(() => [] as CycleSummary[])]);
-  return page(ctx, { cards, merchants, cycles }, ctx.shape.count("history", 5, 10), { history, later: ctx.later, failed: () => ctx.health().then((r) => updateFailed(r.env?.run)) });
+  const [cards, merchants, cycles, mapped, rules] = await Promise.all([ctx.read("cards"), ctx.read("merchants").catch(() => [] as KnownMerchant[]),
+    ctx.read("cycles").then((e) => e.data).catch(() => [] as CycleSummary[]), ctx.read("mappings").catch(() => null), ctx.read("rules").catch(() => [] as Rule[])]);
+  return page(ctx, { cards, merchants, cycles, mapped, rules }, ctx.shape.count("history", 5, 10), { history, later: ctx.later, failed: () => ctx.health().then((r) => updateFailed(r.env?.run)) });
 }
 
 /** The page until its cards have come: the forms as they will be, with nothing in them to choose from, and out of reach. */
 export function transactionsFrame(ctx: FrameCtx): HTMLElement {
   const { shape } = ctx, known = shape.count("cards", 1), card = { card_id: "", display_name: "\u00a0", is_active: true, emi: { allowed_tenures_months: [3] } } as unknown as Card;
-  const el = page(ctx, { cards: known ? [card] : [], merchants: [], cycles: [] }, shape.count("history", 5, 10));
+  const el = page(ctx, { cards: known ? [card] : [], merchants: [], cycles: [], mapped: [], rules: [] }, shape.count("history", 5, 10));
   el.setAttribute("aria-busy", "true");
   for (const block of el.children) (block as HTMLElement).inert = true;
   if (!known) el.firstElementChild!.replaceChildren(); // what is said without a card is not known to be true yet
@@ -155,7 +162,7 @@ export function transactionsFrame(ctx: FrameCtx): HTMLElement {
 interface Coming { history: Promise<[SilverTxn[], LedgerEntry[] | null]>; later: Ctx["later"]; failed(): Promise<boolean> }
 
 /** `coming`: every transaction and what is known of its rewards, on their way; left out for the frame. `rows` of bars stand there until then. */
-function page(ctx: FrameCtx, { cards, merchants, cycles }: Basis, rows: number, coming?: Coming): HTMLElement {
+function page(ctx: FrameCtx, { cards, merchants, cycles, mapped, rules }: Basis, rows: number, coming?: Coming): HTMLElement {
   const uid = ctx.user.user_id;
   /** Nothing is listed at all, and the last update failed: it may have been stopped before the transactions were put back. So an empty
    *  list says nothing here, neither of the history nor of a card's purchases. */
@@ -191,6 +198,25 @@ function page(ctx: FrameCtx, { cards, merchants, cycles }: Basis, rows: number, 
   const knownCards = cards.map((c) => ({ card_id: c.card_id, display_name: c.display_name }));
   const cardName = (id: string) => cards.find((c) => c.card_id === id)?.display_name ?? id;
   const defaultCard = (cards.find((c) => c.is_active) ?? cards[0]!).card_id;
+
+  // What is typed in the forms, for when a category is saved from this page: that draws it anew, and must not cost anyone their entry
+  const typed = ctx.desk.get("typed") as Typed | undefined;
+  ctx.desk.delete("typed");
+  const NOTHING_TYPED: Typed = { card: defaultCard, type: "PURCHASE", date: todayIso(), fields: NO_FIELDS, mcc: "", emi: false, tenure: "", original: "", payment: { card: defaultCard, date: todayIso(), amount: "" } };
+  const readTyped = (): Typed => ({ card: cardSel.value, type: type.value as TxnType, date: dateIn.value, fields: readFields(), mcc: mcc.input.value, emi: emiInput.checked, tenure: emiInput.checked ? tenure.value : "",
+    original: type.value === "REFUND" ? refSel.value : "", payment: { card: payCard.value, date: payDate.value, amount: payAmount.value } });
+  /** The form for the category of a merchant (Setup has it too): the one of a purchase below, or of the one that is being entered. */
+  const setCategory = async (name: string, category: string): Promise<void> => {
+    // a file that was chosen, also when its panel is closed for the moment, cannot be handed on
+    if (importPanel.querySelector(".import-body")?.firstChild
+      && !(await confirmDialog("Leave the import?", "Saving a category draws this page anew. The file under Import CSV then has to be chosen again, and what you corrected in it is gone.", "Leave it", true))) return;
+    const known = mapped ?? (await api.listMappings(uid)); // the page was drawn without them
+    openMerchant({ user: ctx.user, afterWrite: (...saved) => {
+      const now = readTyped();
+      if (JSON.stringify(now) !== JSON.stringify(NOTHING_TYPED)) ctx.desk.set("typed", now);
+      return ctx.afterWrite(...saved);
+    } }, ofPurchase(name, category, known, rules), merchants, coming?.history.then(([every]) => purchasesByName(every), () => null));
+  };
 
   // every purchase of a card, for refund pickers (cached for this render; every write re-renders the page): of a part of them it could not be
   // said that there is none. null: they could not be loaded, or not be listed. The first is not cached, so the next look tries again, and
@@ -245,15 +271,30 @@ function page(ctx: FrameCtx, { cards, merchants, cycles }: Basis, rows: number, 
   const typeField = field("Type", type);
   typeField.append(feeNote);
 
-  // merchant combobox: history + mappings + reward rules; the category is resolved by the pipeline from the merchant text
-  const mOptions = entryOptions(merchants);
-  const catHint = h("small", { class: "hint" });
-  const showCategory = (picked: ComboOption | null, text: string) => { catHint.textContent = picked?.hint ?? (text.trim() ? NEW_MERCHANT : ""); };
+  // merchant combobox: history + mappings + reward rules. The category comes from the merchant's name alone, so what a purchase will get can be
+  // said here, as the server will decide it (merchantMap.ts), beside each merchant in the list too
+  const lookup = mapped && merchantLookup(mapped), preview = categoryPreview(merchants, mapped);
+  const mOptions = entryOptions(merchants).map((o, i) => ({ ...o,
+    meta: lookup?.(o.entry)?.category ?? (o.meta === RULE_ONLY ? RULE_ONLY : lookup ? OTHER : undefined),
+    entry: merchants[i]!.source === "MAPPING" ? o.value : o.entry })); // nobody has bought there yet, so there is no text to repeat, only the capitals it is kept in
+  /** What is sent for what is in the box. */
+  const merchantSent = () => entryText(mOptions, merchant.input.value.trim());
+  const catHint = h("small", { class: "hint", id: "txn-category" });
+  const catLine = h("div", { class: "row between", style: "min-height: 2.2rem; line-height: 1.3" }, catHint); // room for two lines and the button, so nothing moves when they come
+  const catButton = h("button", { type: "button", class: "btn sm outlined", style: "flex: none", onclick: () => {
+    const name = merchantSent(), before = merchants.find((m) => sameName(m.entry_text, name)); // what earlier ones there came with is a good guess
+    void setCategory(name, before?.category || OTHER).catch(toastError);
+  } }, "Set category…");
+  const showCategory = () => {
+    const name = merchantSent(), offer = type.value === "PURCHASE" && storedName(name) !== ""; // a refund has the merchant of its purchase
+    catHint.textContent = preview(name);
+    if (offer && !catButton.parentElement) catLine.append(catButton); else if (!offer) catButton.remove();
+  };
   const merchant = combobox("merchant", mOptions, {
     placeholder: mOptions.length ? "Search or type a merchant" : "e.g. Swiggy", maxLength: 200,
-    onChange: (v, p) => { showCategory(p, v); syncMcc(); syncRefund(false); },  // a pick fires no input event
+    onChange: () => { showCategory(); syncMcc(); syncRefund(false); },  // a pick fires no input event
   });
-  const merchantField = h("div", { class: "field" }, h("label", { class: "lbl", for: "txn-merchant" }, "Merchant"), merchant.el, catHint);
+  const merchantField = h("div", { class: "field" }, h("label", { class: "lbl", for: "txn-merchant" }, "Merchant"), merchant.el, catLine);
   merchant.input.id = "txn-merchant";
 
   const refSel = h("select", { name: "ref_txn_id" });
@@ -328,6 +369,7 @@ function page(ctx: FrameCtx, { cards, merchants, cycles }: Basis, rows: number, 
     mccField.hidden = t !== "PURCHASE";
     feeNote.hidden = t !== "FEE";
     catHint.hidden = t === "FEE"; // which has no category
+    showCategory();
     refField.hidden = t !== "REFUND";
     emiRow.hidden = t !== "PURCHASE";
     if (t !== "PURCHASE") emiInput.checked = false;
@@ -347,7 +389,7 @@ function page(ctx: FrameCtx, { cards, merchants, cycles }: Basis, rows: number, 
   const overrideNote = (id: string) => h("small", { class: "override-note", id, hidden: true });
   const amountNote = overrideNote("txn-amount-note"), merchantNote = overrideNote("txn-merchant-note"), descNote = overrideNote("txn-desc-note");
   amountIn.setAttribute("aria-describedby", "txn-amount-hint txn-amount-note txn-amount-error");
-  merchant.input.setAttribute("aria-describedby", "txn-merchant-note");
+  merchant.input.setAttribute("aria-describedby", "txn-category txn-merchant-note");
   descIn.setAttribute("aria-describedby", "txn-desc-limit txn-desc-note");
   const amountField = boxed("Amount ₹", amountIn, "txn-amount", amountIn, amountHint, amountNote, amountWarning.el);
   merchantField.append(merchantNote);
@@ -363,12 +405,11 @@ function page(ctx: FrameCtx, { cards, merchants, cycles }: Basis, rows: number, 
   descIn.addEventListener("input", syncDescLimit);  // typing, pasting, deleting
   descField.append(descLimit, descNote);
 
-  const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
   const readFields = (): RefundFields => ({ merchant: merchant.input.value, description: descIn.value, amount: amountIn.value });
   const writeFields = (v: RefundFields) => {
     merchant.input.value = v.merchant; descIn.value = v.description; amountIn.value = v.amount;
     syncDescLimit();
-    showCategory(mOptions.find((o) => norm(o.value) === norm(v.merchant) || norm(o.label) === norm(v.merchant)) ?? null, v.merchant);
+    showCategory();
     syncMcc();
   };
   const setNote = (el: HTMLElement, text: string | null) => { el.textContent = text ?? ""; el.hidden = !text; };
@@ -439,6 +480,12 @@ function page(ctx: FrameCtx, { cards, merchants, cycles }: Basis, rows: number, 
   });
   emiInput.addEventListener("change", () => { sync(); if (emiInput.checked) void loadTenures(); });
 
+  if (typed) {
+    f.dataset.typed = "yes"; // main.ts asks before this is thrown away, as it did on the page before
+    if (cards.some((c) => c.card_id === typed.card)) cardSel.value = typed.card;
+    type.value = typed.type; dateIn.value = typed.date; mcc.input.value = typed.mcc;
+    writeFields(typed.fields);
+  }
   f.append(
     field("Card", cardSel), typeField,
     refField,  // refund: the original purchase first, since the amount pre-fill and bound depend on it
@@ -452,6 +499,8 @@ function page(ctx: FrameCtx, { cards, merchants, cycles }: Basis, rows: number, 
   sync();
   syncPaid();
   setTenures(cards.find((c) => c.card_id === cardSel.value)?.emi.allowed_tenures_months ?? []);
+  if (typed?.emi && !emiInput.disabled) { emiInput.checked = true; tenure.value = typed.tenure; syncTenure(); }
+  if (typed?.type === "REFUND") void loadOriginals(typed.original);
 
   wire(f, async () => {
     const t = val(f, "txn_type") as TxnType;
@@ -506,9 +555,12 @@ function page(ctx: FrameCtx, { cards, merchants, cycles }: Basis, rows: number, 
   payCard.addEventListener("change", syncPayPaid);
   payDate.addEventListener("change", syncPayPaid);
   payDate.addEventListener("input", syncPayPaid);
+  if (typed && cards.some((c) => c.card_id === typed.payment.card)) payCard.value = typed.payment.card;
+  if (typed) payDate.value = typed.payment.date;
   const payDateField = boxed("Payment date", payDate, "pay-date", dateBox(payDate, "Payment date"), futureNote(payDate), payPaid);
   syncPayPaid();
   const payAmount = textInput("amount", "", { inputmode: "decimal", required: true, placeholder: AMOUNT_PLACEHOLDER });
+  payAmount.value = typed?.payment.amount ?? "";
   const payWarning = inputWarning(payAmount, "pay-amount-error");
   payAmount.setAttribute("aria-describedby", "pay-amount-error");
   payAmount.addEventListener("input", () => payWarning.show(amountTextError(payAmount.value)));
@@ -921,6 +973,7 @@ function page(ctx: FrameCtx, { cards, merchants, cycles }: Basis, rows: number, 
     const amount = signed(t), category = categoryOf(t), mcc = mccBadge<HTMLElement>(h, t as TxnRow);
     const menu: HTMLElement = kebab(`Actions for ${label(t)} on ${shortDate(t.txn_date)}`, [
       { label: "View Details", run: () => showDetails(t, menu.querySelector<HTMLElement>(".kebab-btn")) },
+      ...(category && storedName(t.merchant_raw ?? "") ? [{ label: "Set category…", run: () => setCategory(t.merchant_raw!, category) }] : []), // it goes by the name
       { label: "Delete…", danger: true, run: () => deleteTxn(t, menu.querySelector<HTMLElement>(".kebab-btn")) }]);
     return h("li", { class: `item txn-item tone-${txnTone(t)}` },
       h("div", { class: "item-main" },

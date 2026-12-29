@@ -62,7 +62,7 @@ const FRAMES: Record<string, (c: FrameCtx) => HTMLElement> = {
 };
 /** What each page asks for. When a link is pointed at, this is asked for ahead, so the page is often there with the click. */
 const NEEDS: Record<string, Plain[]> = {
-  overview: ["cards", "cycles", "emi"], transactions: ["cards", "merchants", "cycles", "history", "ledger"], rewards: ["cards", "caps", "cycles", "ledger"], budget: [], [SETUP]: ["cards", "rules", "merchants"], [HEALTH]: ["mcc"],
+  overview: ["cards", "cycles", "emi"], transactions: ["cards", "merchants", "cycles", "mappings", "rules", "history", "ledger"], rewards: ["cards", "caps", "cycles", "ledger"], budget: [], [SETUP]: ["cards", "rules", "mappings", "merchants"], [HEALTH]: ["mcc"],
 };
 
 const app = document.getElementById("app")!;
@@ -558,6 +558,7 @@ function workspace(user: User): (confirmed: User) => Promise<void> {
       menu?.click(); // the ⋮ that was open
     }
     dirty.reset(); // a freshly drawn page has no edits
+    if (page.querySelector("form[data-typed]")) dirty.note({ isTrusted: true }, true); // but what was typed on the one before can be on it (Transactions)
   }
 
   function whole(route: string, page: HTMLElement, reading: HealthReading): void {

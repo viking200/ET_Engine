@@ -207,16 +207,23 @@ def lint_config(cfg: UserConfig) -> list[ConfigIssue]:
             issues.append(ConfigIssue("WARN", "LABEL_SHARED_CAP", subject,
                                       "The name says it shares a cap, but no other active rule on this card shares it."))
 
-    categories = {match_key(m.category) for m in cfg.mappings if m.is_active}
-    merchants = {match_key(m.canonical_merchant) for m in cfg.mappings if m.is_active}
-    if cfg.mappings:
-        for r in active:
-            if r.match_type == "CATEGORY" and match_key(r.match_value) not in categories:
-                issues.append(ConfigIssue("WARN", "DEAD_RULE", f"rule {r.rule_id}",
-                                          f"None of your merchant mappings uses the category “{r.match_value}”."))
-            if r.match_type == "MERCHANT" and match_key(r.match_value) not in merchants:
-                issues.append(ConfigIssue("WARN", "DEAD_RULE", f"rule {r.rule_id}",
-                                          f"None of your merchant mappings uses the merchant “{r.match_value}”."))
+    # A purchase no mapping covers keeps its own name and its statement's category, or gets OTHER (silver._resolve_merchants),
+    # so a rule that no mapping mentions is not dead. One is when a mapping gives its merchant another name and none gives that
+    # name back. Which categories the statements have is not known here, so of a category rule it cannot be said.
+    from .silver import _HAS_PATTERN  # local: silver -> bronze -> control -> config_loader at import time
+
+    mappings = [m for m in cfg.mappings if m.is_active]
+    named = {match_key(m.canonical_merchant) for m in mappings}
+    for r in active:
+        name = match_key(r.match_value)
+        if r.match_type != "MERCHANT" or name in named:
+            continue
+        renamed = [m for m in mappings if _HAS_PATTERN[m.match_kind](name, match_key(m.merchant_pattern))]
+        if renamed:
+            now = min(renamed, key=lambda m: (m.priority, m.map_id)).canonical_merchant
+            issues.append(ConfigIssue("WARN", "DEAD_RULE", f"rule {r.rule_id}",
+                                      f"Purchases at “{r.match_value}” get the merchant name “{now}” (Merchants in Setup), "
+                                      "so this rule never sees them."))
 
     for card in cfg.cards:
         card_rules = [r for r in active if r.card_id == card.card_id]

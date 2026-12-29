@@ -10,6 +10,9 @@
 from __future__ import annotations
 
 import json
+import random
+import re
+from collections import Counter
 from datetime import date
 from itertools import product
 from unittest.mock import patch
@@ -19,14 +22,16 @@ from fastapi.testclient import TestClient
 from pydantic import TypeAdapter, ValidationError
 
 from cc_engine.api import create_app
+from cc_engine.bronze import ingest_file
 from cc_engine.config_loader import import_config, lint_config, read_config, register_user, save_config
+from cc_engine.control import start_run
 from cc_engine.dq import mcc_mismatches
-from cc_engine.gold import Rule, order_rules, select_rule
+from cc_engine.gold import Rule, build_gold, order_rules, select_rule
 from cc_engine.models import CardSpec, MatchKey, MerchantMappingSpec, RewardRuleSpec, RuleTarget, UserConfig
 from cc_engine.parsing import match_key, normalize_text
-from cc_engine.silver import _resolve_merchants
+from cc_engine.silver import _resolve_merchants, build_silver
 
-from conftest import ROOT, SQL_DIR, TEST_USER, build_all, fetch_dicts, ledger_by_ref, txn
+from conftest import ROOT, SQL_DIR, TEST_USER, build_all, fetch_dicts, ledger_by_ref, txn, write_csv
 
 NAMES = json.loads((ROOT / "web" / "src" / "contracts" / "names.json").read_text(encoding="utf-8"))
 KEY, TARGET = TypeAdapter(MatchKey).validate_python, TypeAdapter(RuleTarget).validate_python
@@ -155,8 +160,105 @@ def test_a_pattern_without_the_accent_matches_what_it_always_matched(one_card):
     assert [merchant for merchant, *_ in found.values()] == ["MAPPED", f"{COMPOSED} 1", "MAPPED", "MAPPED"]
 
 
+SAMPLES = json.loads(re.search(r"String\.raw`(\[.*?\n\])`", (ROOT / "web" / "src" / "merchantMap.test.ts").read_text(encoding="utf-8"), re.S)[1])
+
+
+@pytest.mark.parametrize("entries, text, decides", [pytest.param(*row, id=shows) for shows, *row in SAMPLES])
+def test_the_web_app_and_silver_agree_on_which_mapping_decides(one_card, entries, text, decides):
+    """The web app says beforehand which category a purchase will get (merchantMap.ts); merchantMap.test.ts runs the same rows."""
+    for map_id, kind, pattern, priority in entries:
+        old_mapping(one_card, map_id, pattern, kind=kind, priority=priority)
+    ((_, _, _, found),) = _resolve_merchants(one_card, TEST_USER, [normalize_text(text)]).values()
+    assert found == decides
+
 def test_without_a_mapping_a_merchant_is_its_own_name(one_card):
     assert _resolve_merchants(one_card, TEST_USER, ["", "A"]) == {"": ("UNKNOWN", "OTHER", None, None), "A": ("A", "OTHER", None, None)}
+
+
+# --- a rule that no purchase can reach -------------------------------------------------------------------------------------
+def reached(con, tmp_path, *purchases):
+    """The rules these purchases earned by, each given as its merchant or as (merchant, the category in its statement)."""
+    rows = [p if isinstance(p, tuple) else (p, "") for p in purchases]
+    run_id = start_run(con, TEST_USER)
+    header = ["card_id", "txn_date", "amount", "txn_type", "merchant", "category", "txn_ref"]
+    file = write_csv(tmp_path / "s.csv", [["C1", "2026-03-05", "100", "PURCHASE", m, c, f"T{i}"] for i, (m, c) in enumerate(rows)], header)
+    ingest_file(con, TEST_USER, file, run_id)  # the same purchases once more: they are there, and are only worked out anew
+    build_silver(con, TEST_USER, run_id, date.fromisoformat(AS_OF))
+    build_gold(con, TEST_USER, run_id)
+    ledger = ledger_by_ref(con)
+    return [ledger[f"T{i}"]["rule_id"] for i in range(len(rows))]
+
+
+def test_a_rule_needs_no_mapping_so_the_first_one_that_is_made_does_not_put_the_others_in_doubt(one_card, tmp_path):
+    """A purchase no mapping covers keeps its own name and its statement's category, or gets OTHER."""
+    old_rule(one_card, "SHOP", "MYNTRA")
+    old_rule(one_card, "FOOD", "GROCERIES", "CATEGORY")
+    old_rule(one_card, "REST", "OTHER", "CATEGORY")
+    purchases = ["Myntra", ("Corner Store", "Groceries"), "Somewhere"]
+    assert (reached(one_card, tmp_path, *purchases), dead_rules(one_card)) == (["SHOP", "FOOD", "REST"], [])
+    old_mapping(one_card, "M1", "SWIGGY", "SWIGGY", "DINING")
+    old_mapping(one_card, "M2", "GROCER", "KIRANA", "HOUSEHOLD")  # a merchant called like a category has nothing to do with it
+    assert (reached(one_card, tmp_path, *purchases), dead_rules(one_card)) == (["SHOP", "FOOD", "REST"], [])
+
+
+@pytest.mark.parametrize("kind, pattern", [("EXACT", "SWIGGY INSTAMART"), ("PREFIX", "SWIGGY"), ("CONTAINS", "INSTA"), ("CONTAINS", "GY  IN")])
+@pytest.mark.parametrize("name", ["SWIGGY INSTAMART", "SWIGGY  INSTAMART"])
+def test_a_rule_whose_merchant_a_mapping_calls_something_else_is_reported(one_card, tmp_path, name, kind, pattern):
+    old_rule(one_card, "R1", name)
+    assert (reached(one_card, tmp_path, "Swiggy Instamart"), dead_rules(one_card)) == (["R1"], [])
+    old_mapping(one_card, "M1", pattern, "FOODCO", kind=kind)
+    assert (reached(one_card, tmp_path, "Swiggy Instamart"), dead_rules(one_card)) == (["BASE"], ["rule R1"])
+    (why,) = [i.message for i in lint_config(read_config(one_card, TEST_USER)) if i.code == "DEAD_RULE"]
+    assert why == f"Purchases at “{name}” get the merchant name “FOODCO” (Merchants in Setup), so this rule never sees them."
+
+
+@pytest.mark.parametrize("why, mapping", [
+    ("it is switched off", {"pattern": "SWIGGY", "merchant": "FOODCO", "kind": "PREFIX", "active": False}),
+    ("it covers a longer name only", {"pattern": "SWIGGY INSTAMART", "merchant": "FOODCO", "kind": "PREFIX"}),
+    ("it covers a shorter name only", {"pattern": "SWIGG", "merchant": "FOODCO", "kind": "EXACT"}),
+    ("it leaves the name as it is", {"pattern": "SWIG", "merchant": "SWIGGY", "kind": "CONTAINS"}),
+    ("another one gives the name", {"pattern": "SWIGGY", "merchant": "FOODCO", "kind": "EXACT", "also": ("BUNDL TECH", "SWIGGY")}),
+], ids=lambda x: x if isinstance(x, str) else "")
+def test_a_rule_that_some_purchase_still_reaches_is_not_reported(one_card, tmp_path, why, mapping):
+    old_rule(one_card, "R1", "SWIGGY")
+    old_mapping(one_card, "M1", mapping["pattern"], mapping["merchant"], kind=mapping["kind"])
+    if "also" in mapping:
+        old_mapping(one_card, "M2", *mapping["also"], kind="EXACT")
+    if not mapping.get("active", True):
+        one_card.execute("UPDATE cfg_merchant_map SET is_active = FALSE")
+    assert "R1" in reached(one_card, tmp_path, "Swiggy", "Bundl Tech")
+    assert dead_rules(one_card) == []
+
+
+def test_an_exclusion_is_reported_too_and_a_rule_that_is_switched_off_is_not(one_card):
+    old_rule(one_card, "R1", "SWIGGY")
+    old_mapping(one_card, "M1", "SWIGGY", "FOODCO")
+    one_card.execute("UPDATE cfg_reward_rules SET is_excluded = TRUE, reward_rate_bps = 0 WHERE rule_id = 'R1'")
+    assert dead_rules(one_card) == ["rule R1"]
+    one_card.execute("UPDATE cfg_reward_rules SET is_active = FALSE WHERE rule_id = 'R1'")
+    assert dead_rules(one_card) == []
+
+
+def test_what_is_reported_is_what_the_engine_never_gives_a_purchase(one_card):
+    """On many small setups, held against what silver makes of every name in them: no false alarm, and none left out."""
+    pick, names = random.Random(20261228), ["A", "AB", "ABA", "BA", "B", "CAFE", COMPOSED, SPLIT, f"A {COMPOSED}", f"A  {SPLIT}"]
+    seen = Counter()
+    for _ in range(80):
+        one_card.execute("DELETE FROM cfg_merchant_map")
+        one_card.execute("DELETE FROM cfg_reward_rules")
+        for i in range(pick.randint(1, 4)):
+            old_mapping(one_card, f"M{i}", pick.choice(names), pick.choice(names), kind=pick.choice(["EXACT", "PREFIX", "CONTAINS"]), priority=pick.randint(0, 2))
+        rule_names = pick.sample(names, 3)
+        for i, name in enumerate(rule_names):
+            old_rule(one_card, f"R{i}", name)
+        given = {match_key(m) for (m,) in one_card.execute("SELECT canonical_merchant FROM cfg_merchant_map").fetchall()}
+        now = {match_key(found[0]) for found in _resolve_merchants(one_card, TEST_USER, [normalize_text(n) for n in names]).values()}
+        dead = dead_rules(one_card)
+        for i, name in enumerate(rule_names):
+            key = match_key(name)
+            seen[f"rule R{i}" in dead] += 1
+            assert (f"rule R{i}" in dead) == (key not in given and key not in now), (name, stored(one_card))
+    assert min(seen[True], seen[False]) > 20
 
 
 # --- two that match the same ---------------------------------------------------------------------------------------------
@@ -289,6 +391,27 @@ def test_a_name_typed_with_two_spaces_is_one_name_everywhere(client):
         plan = client.get(f"{U}/budget-plan", params={"category_overrides": json.dumps({"Corner  Cafe": "Snacks"})}).json()
         assert [(m["merchant"], m["category"], m["moved"]) for m in plan["merchants"]] == [("CORNER CAFE", "SNACKS", True)]
 
+
+def test_a_purchase_entered_by_hand_earns_by_its_category_once_a_mapping_gives_it_one(client):
+    """Also one from before the mapping. The rules it says nothing about are not called into question."""
+    rules = [merchant_rule("Dining", rule_id="DINE", rule_name="Dining 5%", match_type="CATEGORY"), merchant_rule("Amazon", rule_id="SHOP", rule_name="Amazon 5%"),
+             merchant_rule("Fuel", rule_id="FUEL", rule_name="Fuel 5%", match_type="CATEGORY"), merchant_rule(None, rule_id="BASE", rule_name="Base 1%", match_type="DEFAULT", reward_rate_bps=100)]
+    assert [client.post(f"{U}/reward-rules", json=r).status_code for r in rules] == [201] * 4
+    assert buy(client, "Swiggy", amount_paise=100_000)["category"] == "OTHER"
+
+    def earned():
+        return [(r["rule_id"], r["category"], r["capped_reward_paise"]) for r in client.get(f"{U}/gold/reward-ledger").json()["data"]]
+
+    def in_doubt():
+        return [(c["subject"], c["detail"]) for c in client.get(f"{U}/config-checks").json() if c["code"] == "DEAD_RULE"]
+
+    assert (earned(), in_doubt()) == ([("BASE", "OTHER", 1_000)], [])
+    swiggy = mapping(match_kind="EXACT", merchant_pattern="Swiggy", canonical_merchant="Swiggy", category="Dining")
+    assert client.post(f"{U}/merchant-map", json=swiggy).status_code == 201
+    assert (earned(), in_doubt()) == ([("DINE", "DINING", 5_000)], [])
+    # a mapping that takes a rule's purchases away is another matter: it is said, in words, by the name of the rule
+    assert client.post(f"{U}/merchant-map", json=mapping(map_id="M2", merchant_pattern="amazon", canonical_merchant="Big Store", category="Shopping")).status_code == 201
+    assert in_doubt() == [("Rule “Amazon 5%”", "Purchases at “AMAZON” get the merchant name “BIG STORE” (Merchants in Setup), so this rule never sees them.")]
 
 def test_a_mapping_stored_before_is_shown_and_saved_as_one_made_now(client):
     with client.db.session() as con:

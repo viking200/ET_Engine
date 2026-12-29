@@ -1,9 +1,10 @@
-// What Setup shows: a row per card and per reward rule, what is still missing (one line per kind, however many cards), and the
+// What Setup shows: a row per card, per reward rule and per merchant with a category, what is still missing (one line per kind, however many cards), and the
 // question before a delete. How the checks stand is a card every page has (healthCard.ts). Pure: elements are made through the `h` passed in, so all of this renders in
 // tests without a DOM. It counts settings that are there or not; no reward, cycle or money is worked out here.
 import { displayCase } from "./combo";
 import type { Tone } from "./cycleView";
 import type { MakeEl } from "./mccFix";
+import { DRAFT_NOTE, entryWords, FALLS_BACK, type MerchantEntry } from "./merchantMap";
 import { formatBps, formatPaise } from "./money";
 import { emiWords, windowLabel } from "./setupForm";
 import type { Card, ConfigCheck, Rule } from "./types";
@@ -74,6 +75,23 @@ export function ruleList<N>(h: MakeEl<N>, rules: readonly Rule[], cards: readonl
       ], menu(r)))));
 }
 
+export const MERCHANT_COLUMNS = ["Covers", "Category"];
+/** How wide those two are (style.css has the same for the other lists). */
+export const MERCHANT_FACTS = "--facts: minmax(0, 1.6fr) minmax(0, 1fr)";
+/** So many merchants are listed, and the rest folded under them, so that what comes after the list stays within reach. */
+export const MERCHANTS_SHOWN = 10;
+
+/** Every merchant with a category, A to Z. One that has several entries has a row for each. */
+export function merchantList<N>(h: MakeEl<N>, entries: readonly MerchantEntry[], menu: (e: MerchantEntry) => N): N {
+  const marked = entries.some((e) => e.is_active), sorted = [...entries].sort((a, b) => a.canonical_merchant.localeCompare(b.canonical_merchant) || a.merchant_pattern.localeCompare(b.merchant_pattern) || (a.map_id < b.map_id ? -1 : 1));
+  const list = (some: MerchantEntry[], label: string): N => h("ul", { class: "items", "aria-label": label }, some.map((e) => row(h, displayCase(e.canonical_merchant), e.is_active, marked, "spend", e.mcc_code ? `MCC ${e.mcc_code}` : "", [
+    fact(h, "Covers", entryWords(e)), fact(h, "Category", displayCase(e.category)),
+  ], menu(e))));
+  const first = sorted.length > MERCHANTS_SHOWN + 2 ? MERCHANTS_SHOWN : sorted.length, rest = sorted.slice(first); // two more are not worth a fold
+  return h("div", { class: "setup-list", style: MERCHANT_FACTS }, columns(h, "Merchant", MERCHANT_COLUMNS), list(sorted.slice(0, first), "Merchants"),
+    rest.length ? h("details", { class: "disclosure" }, h("summary", null, `Show ${rest.length} more merchants`), h("div", { class: "disclosure-body" }, list(rest, "More merchants"))) : null);
+}
+
 // --- what is still missing -----------------------------------------------------------------------------------------------
 export type NextStep = "rule" | "base" | "limit" | "transaction" | "card";
 export interface Suggestion { step: NextStep; text: string; label: string; /** The card its button starts with. */ card: Card | null }
@@ -131,7 +149,7 @@ export function coveragePanel<N>(h: MakeEl<N>, c: Coverage, on: (s: Suggestion) 
 }
 
 // --- the question before a delete ----------------------------------------------------------------------------------------
-export interface DeleteCopy { title: string; name: string; about: string; lines: string[] }
+export interface DeleteCopy { title: string; name: string; about: string; lines: string[]; /** What the button says. */ action?: string }
 
 export const deleteCardCopy = (c: Card, rules: readonly Rule[]): DeleteCopy => {
   const n = rules.filter((r) => r.card_id === c.card_id).length;
@@ -144,6 +162,11 @@ export const deleteRuleCopy = (r: Rule, cardName: string): DeleteCopy => ({
   title: "Delete this reward rule?", name: r.rule_name, about: [cardName, r.is_excluded ? "Excluded" : formatBps(r.reward_rate_bps)].join(" · "),
   lines: ["If it has already given rewards, it is only switched off. If not, it is gone for good. Your rewards are worked out again either way."],
 });
+/** "Remove", not "Delete": the purchases stay. */
+export const removeMerchantCopy = (e: MerchantEntry): DeleteCopy => ({
+  title: "Remove this category?", name: displayCase(e.canonical_merchant), about: `${displayCase(e.category)} · ${entryWords(e)}`, action: "Remove",
+  lines: [`No purchase is deleted. ${FALLS_BACK}`, `Past rewards and caps are recalculated. ${DRAFT_NOTE}`],
+});
 
 /** What goes, what that means, and two buttons. Cancel comes first, so it has the focus. */
 export function deleteView<N>(h: MakeEl<N>, c: DeleteCopy, onCancel: () => void, onDelete: () => void): N {
@@ -153,5 +176,5 @@ export function deleteView<N>(h: MakeEl<N>, c: DeleteCopy, onCancel: () => void,
     h("div", { id: "setup-delete-lines" }, c.lines.map((line) => h("p", { class: "del-line" }, line))),
     h("div", { class: "setup-buttons" },
       h("button", { type: "button", class: "btn", onclick: onCancel }, "Cancel"),
-      h("button", { type: "button", class: "btn del-btn", onclick: onDelete }, "Delete")));
+      h("button", { type: "button", class: "btn del-btn", onclick: onDelete }, c.action ?? "Delete")));
 }

@@ -11,12 +11,12 @@ import { createShape } from "./pageShape";
 import type { Ctx } from "./state";
 
 type Row = Record<string, unknown>;
-interface Db { status: string | null; cards: Row[]; cycles: Row[]; emi: Row[]; transactions: Row[]; ledger: Row[]; caps: Row[]; merchants: Row[] }
+interface Db { status: string | null; cards: Row[]; cycles: Row[]; emi: Row[]; transactions: Row[]; ledger: Row[]; caps: Row[]; merchants: Row[]; rules: Row[]; mappings: Row[] }
 
 const settle = (): Promise<void> => new Promise((go) => { setTimeout(go, 0); });
-let page: FakePage, db: Db, asked: string[], hold: ((path: string, answer: () => void) => boolean) | null, onRun: () => void;
+let page: FakePage, db: Db, asked: string[], sent: Row[], hold: ((path: string, answer: () => void) => boolean) | null, onRun: () => void;
 
-/** GET /users/u1/… and the one write a page makes here, POST /pipeline/run. */
+/** GET /users/u1/… and what a page writes here: POST /pipeline/run, and the merchants with a category. */
 async function answer(url: string, init?: RequestInit): Promise<Response> {
   const u = new URL(url), path = u.pathname.replace("/users/u1", ""), q = u.searchParams, method = init?.method ?? "GET";
   asked.push(`${method} ${path}${u.search}`);
@@ -27,8 +27,19 @@ async function answer(url: string, init?: RequestInit): Promise<Response> {
     return Response.json({ user_id: "u1", run, dq_failed: false, failing_checks: [], warnings: [], count: data.length, data });
   };
   if (method === "POST" && path === "/pipeline/run") { onRun(); return Response.json({ run_id: "r2", status: db.status }, { status: db.status === "FAILED" ? 500 : 200 }); }
+  if (method !== "GET" && path.startsWith("/merchant-map")) {
+    const id = path.split("/")[2], body = init?.body ? (JSON.parse(String(init.body)) as Row) : null, mapping = body && { ...body, user_id: "u1" };
+    sent.push({ [`${method} ${path}`]: body });
+    db.mappings = [...db.mappings.filter((m) => m.map_id !== (id ?? body!.map_id)), ...(mapping ? [mapping] : [])];
+    onRun();
+    const pipeline = db.status === "FAILED" ? { run_id: "r2", status: "FAILED", error: "RuntimeError: the reward step failed", as_of: null, rows: null, dq_results: [] } : null;
+    return Response.json(mapping ? { mapping, lint_warnings: [], pipeline } : { deleted: id, pipeline }, { status: method === "POST" ? 201 : 200 });
+  }
   switch (path) {
     case "/cards": return Response.json(db.cards);
+    case "/cards/one": return Response.json(db.cards[0]);
+    case "/reward-rules": return Response.json(db.rules);
+    case "/merchant-map": return Response.json(db.mappings);
     case "/merchants": return Response.json(db.merchants);
     case "/config-checks": case "/mcc-mismatches": return Response.json([]);
     case "/gold/cycle-summary": return list(db.cycles);
@@ -43,8 +54,8 @@ async function answer(url: string, init?: RequestInit): Promise<Response> {
 
 beforeEach(() => {
   page = fakePage();
-  db = { status: "SUCCESS", cards: [], cycles: [], emi: [], transactions: [], ledger: [], caps: [], merchants: [] };
-  asked = []; hold = null; onRun = () => undefined;
+  db = { status: "SUCCESS", cards: [], cycles: [], emi: [], transactions: [], ledger: [], caps: [], merchants: [], rules: [], mappings: [] };
+  asked = []; sent = []; told = []; hold = null; onRun = () => undefined;
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-28T10:00:00") });
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => undefined, removeItem: () => undefined });
   vi.stubGlobal("MutationObserver", class { observe(): void { /* a notice stays where it is put */ } });
@@ -55,14 +66,17 @@ afterEach(async () => { // what a page still has on its way comes while there is
   vi.useRealTimers(); vi.unstubAllGlobals();
 });
 
-type Route = "overview" | "transactions" | "rewards" | "health";
-/** The page of this route, whole, drawn from what the server says now. `refresh` draws it once more. */
-async function open(route: Route): Promise<FakeElement> {
-  const [o, t, r, d] = await Promise.all([import("./pages/overview"), import("./pages/transactions"), import("./pages/rewards"), import("./pages/dq")]);
-  const render = { overview: o.renderOverview, transactions: t.renderTransactions, rewards: r.renderRewards, health: d.renderDq }[route], parts: Promise<unknown>[] = [];
+type Route = "overview" | "transactions" | "rewards" | "health" | "setup";
+/** What was said of each save: the acknowledgement, how its update went, and any remark. */
+let told: unknown[] = [];
+/** The page of this route, whole, drawn from what the server says now. `refresh` draws it once more, and so does a save: with the same `desk`. */
+async function open(route: Route, desk = new Map<string, unknown>()): Promise<FakeElement> {
+  const [o, t, r, d, s] = await Promise.all([import("./pages/overview"), import("./pages/transactions"), import("./pages/rewards"), import("./pages/dq"), import("./pages/setup")]);
+  const render = { overview: o.renderOverview, transactions: t.renderTransactions, rewards: r.renderRewards, health: d.renderDq, setup: s.renderSetup }[route], parts: Promise<unknown>[] = [];
   const now = createReads("u1", READS).drawing(true, () => undefined), feed = createHealthFeed({ dqResults: () => now.read("update"), mccMismatches: () => now.read("mcc"), configChecks: () => now.read("checks") });
-  const ctx = { user: { user_id: "u1", display_name: "U" }, desk: new Map(), shape: createShape("u1", () => 1280, { getItem: () => null, setItem: () => undefined, removeItem: () => undefined }), read: now.read, confirmed: now.confirmed,
-    health: () => feed.read("u1"), later: (p: Promise<unknown>) => { parts.push(p); }, go: () => undefined, refresh: async () => { await open(route); }, afterWrite: async () => undefined } as unknown as Ctx;
+  const ctx = { user: { user_id: "u1", display_name: "U" }, desk, shape: createShape("u1", () => 1280, { getItem: () => null, setItem: () => undefined, removeItem: () => undefined }), read: now.read, confirmed: now.confirmed,
+    health: () => feed.read("u1"), later: (p: Promise<unknown>) => { parts.push(p); }, go: () => undefined, refresh: async () => { await open(route, desk); },
+    afterWrite: async (what: string, run: { status?: string } | null, note?: { lines: string[] } | null) => { told.push([what, run?.status ?? null, ...(note?.lines ?? [])]); await open(route, desk); } } as unknown as Ctx;
   const el = (await render(ctx)) as unknown as FakeElement;
   page.body.replaceChildren(el);
   if (!hold) await Promise.all(parts);
@@ -327,29 +341,213 @@ describe("a file with more rows than one import takes (Transactions)", () => {
   });
 });
 
+const merchant = (name: string, category: string, source: string): Row => ({ name, category, entry_text: name, uses: 1, last_used: null, source, mcc_codes: [] });
+/** A merchant with a category, as the server keeps it. */
+const mapping = (map_id: string, match_kind: string, merchant_pattern: string, category: string, o: Row = {}): Row => ({ user_id: "u1", map_id, match_kind, merchant_pattern, canonical_merchant: merchant_pattern, category, mcc_code: null, priority: 10, is_active: true, ...o });
+const type = (el: FakeElement, name: string, value: string): void => { const b = box(el, name); b.value = value; b.fire("input"); };
+/** The dialog on top, if there is one. */
+const dialog = (): FakeElement | undefined => page.body.querySelectorAll("dialog").at(-1);
+/** Presses Save and waits until the dialog has gone and the page is drawn anew. */
+const save = async (): Promise<FakeElement> => { dialog()!.querySelector("form")!.fire("submit"); await new Promise((go) => { setTimeout(go, 260); }); for (let i = 0; i < 6; i++) await settle(); return page.body.children[0]!; };
+const action = async (el: FakeElement, row: number, what: string): Promise<void> => { el.querySelectorAll(".kebab")[row]!.querySelectorAll(".menu-item").find((b) => b.textContent === what)!.click(); for (let i = 0; i < 4; i++) await settle(); };
+
 describe("the category a purchase will have (Transactions)", () => {
-  const merchant = (name: string, category: string, source: string): Row => ({ name, category, entry_text: name, uses: 1, last_used: null, source, mcc_codes: [] });
   const said = async (text: string): Promise<string> => {
     db.cards = [card("one", "Everyday")];
-    db.merchants = [merchant("Swiggy", "DINING", "HISTORY"), merchant("Corner Shop", "OTHER", "HISTORY"), merchant("Zomato", "DINING", "MAPPING"), merchant("Amazon", "", "RULE")];
-    const el = await open("transactions"), input = box(el, "merchant");
-    input.value = text; input.fire("input");
-    return input.closest(".field")!.querySelectorAll(".hint")[0]!.textContent;
+    db.merchants = [merchant("Swiggy", "DINING", "HISTORY"), merchant("Corner Shop", "OTHER", "HISTORY"), merchant("ZOMATO", "DINING", "MAPPING"), merchant("Amazon", "", "RULE")];
+    db.mappings = [mapping("z", "PREFIX", "ZOMATO", "DINING")];
+    const el = await open("transactions");
+    type(el, "merchant", text);
+    return box(el, "merchant").closest(".field")!.querySelectorAll(".hint")[0]!.textContent;
   };
 
-  it("is promised only where the server is sure to give it: a mapping sets it, a reward rule and an earlier import do not", async () => {
-    expect(await said("Somewhere New")).toBe("New merchant · category OTHER unless a merchant mapping sets one");
-    expect(await said("Swiggy")).toBe("Known merchant · DINING so far, but OTHER when entered here unless a merchant mapping sets one");
-    expect(await said("Corner Shop")).toBe("Known merchant · category OTHER");
-    expect(await said("Zomato")).toBe("Known merchant · category DINING");
-    expect(await said("Amazon")).toBe("In your reward rules · no transactions yet");
+  it("is promised only where the server is sure to give it: a merchant's own category does, a reward rule and an earlier import do not", async () => {
+    expect(await said("Somewhere New")).toBe("New merchant · category Other");
+    expect(await said("Swiggy")).toBe("Known merchant · category Other");
+    expect(await said("Zomato")).toBe("Known merchant · category Dining");
+    expect(await said("Zomato Gold")).toBe("Counts as Zomato · category Dining");
+    expect(await said("Amazon")).toBe("In your reward rules · category Other");
     expect(await said("  ")).toBe("");
   });
 
-  it("is not spoken of for a card fee, which has none", async () => {
+  it("stands beside each merchant in the list too, not what earlier purchases there came with", async () => {
+    await said("");
+    box(page.body, "merchant").focus();
+    expect(page.body.querySelectorAll(".combo-opt").map((o) => o.children.map((x) => x.textContent))).toEqual([["Swiggy", "OTHER"], ["Corner Shop", "OTHER"], ["Zomato", "DINING"], ["Amazon", "Reward rule"]]);
+  });
+
+  it("is not spoken of for a card fee, which has none; it can be set for a purchase, once there is a merchant", async () => {
     await said("Swiggy");
-    const el = page.body.children[0]!, hint = box(el, "merchant").closest(".field")!.querySelectorAll(".hint")[0]!, shown = (type: string): boolean => { set(el, "txn_type", type); return !hint.hidden; };
-    expect([shown("FEE"), shown("PURCHASE"), shown("REFUND")]).toEqual([false, true, true]);
+    const el = page.body.children[0]!, field = box(el, "merchant").closest(".field")!, hint = field.querySelectorAll(".hint")[0]!, shown = (kind: string): boolean[] => { set(el, "txn_type", kind); return [!hint.hidden, !!button(field, "Set category…")]; };
+    expect([shown("FEE"), shown("PURCHASE"), shown("REFUND")]).toEqual([[false, false], [true, true], [true, false]]);
+    set(el, "txn_type", "PURCHASE"); type(el, "merchant", " ");
+    expect(button(field, "Set category…")).toBeUndefined();
+  });
+
+  it("is not claimed when the merchants could not be read; they are asked for again when one is to be set", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => { if (url.includes("merchant-map")) throw new TypeError("Failed to fetch"); return answer(url, init); }));
+    expect(await said("Zomato")).toBe("Known merchant · its category could not be loaded");
+    box(page.body, "merchant").focus();
+    expect(page.body.querySelectorAll(".combo-opt").map((o) => o.children.slice(1).map((x) => x.textContent))).toEqual([[], [], [], ["Reward rule"]]);
+    vi.stubGlobal("fetch", vi.fn(answer));
+    button(page.body, "Set category…")!.click(); for (let i = 0; i < 4; i++) await settle();
+    expect([box(dialog()!, "category").value, box(dialog()!, "match_kind").value]).toEqual(["Dining", "PREFIX"]); // the entry there is, not a second one
+  });
+});
+
+describe("Set category… (Transactions)", () => {
+  beforeEach(() => {
+    db.cards = [card("one", "Everyday"), card("two", "Second")];
+    db.rules = [{ rule_id: "r1", card_id: "one", rule_name: "Dining 5%", match_type: "CATEGORY", match_value: "DINING", is_active: true, is_excluded: false }];
+    db.transactions = [purchase("one", 1, "Swiggy"), purchase("two", 2, "Swiggy Instamart"), purchase("one", 3, "Cola Shop"), { ...purchase("one", 4, "Swiggy"), txn_type: "REFUND" }];
+  });
+  const menus = (el: FakeElement): string[] => el.querySelectorAll(".kebab-list").map((m) => m.querySelectorAll(".menu-item").map((b) => b.textContent).join(" | "));
+
+  it("is offered for what has a category and a merchant to go by: not for a payment, a fee, or a purchase without a name", async () => {
+    db.transactions = [purchase("one", 1, "Swiggy"), { ...purchase("one", 2, "Swiggy"), txn_type: "REFUND" }, { ...purchase("one", 3, "Late fee"), txn_type: "FEE" }, { ...purchase("one", 4), merchant_raw: null, txn_type: "PAYMENT" }, { ...purchase("one", 5), merchant_raw: "  ", merchant_key: "UNKNOWN" }];
+    const all = "View Details | Set category… | Delete…", none = "View Details | Delete…";
+    expect(menus(await open("transactions"))).toEqual([all, all, none, none, none]);
+  });
+
+  it("says what a save does besides, and to which purchases, before anything is sent", async () => {
+    await action(await open("transactions"), 0, "Set category…");
+    const d = dialog()!, notice = d.querySelector(".banner")!;
+    expect(words(d.querySelector("h3")!)).toBe("Set the category of Swiggy");
+    expect([d.getAttribute("aria-labelledby"), d.getAttribute("aria-describedby"), notice.id]).toEqual(["setup-title", "setup-notice", "setup-notice"]); // read out as it opens: it cannot be tabbed to
+    expect(words(notice)).toBe("Saving recalculates past purchases, rewards and caps.1 past purchase gets this category, whatever the card: Swiggy.If you saved a Budget Plotter draft, it may ask you to confirm its priorities again.");
+    expect([d.querySelectorAll("option").map((o) => o.textContent), box(d, "match_text"), button(d, "Save category")!.disabled]).toEqual([["Exactly this name", "Names that start with", "Names that contain"], undefined, true]);
+    set(d, "match_kind", "CONTAINS"); d.querySelector("form")!.fire("input");
+    expect([box(d, "match_text").value, words(notice).includes("2 past purchases get this category, whatever the card: Swiggy and Swiggy Instamart.")]).toEqual(["Swiggy", true]);
+    type(d, "category", "Dining");
+    expect([button(d, "Save category")!.disabled, words(d).includes("“Dining 5%” is for this category."), sent]).toEqual([false, true, []]);
+  });
+
+  it("saves it, says so, and the row has it on the page that is drawn from that", async () => {
+    await action(await open("transactions"), 1, "Set category…");
+    onRun = () => { db.transactions[1]!.category = "GROCERIES"; };
+    type(dialog()!, "category", "groceries");
+    const el = await save();
+    expect(sent).toEqual([{ "POST /merchant-map": { map_id: "swiggy-instamart", match_kind: "EXACT", merchant_pattern: "SWIGGY INSTAMART", canonical_merchant: "SWIGGY INSTAMART", category: "GROCERIES", mcc_code: null, priority: 0, is_active: true } }]);
+    expect([told, dialog(), el.querySelectorAll(".txn-tags").map(words)]).toEqual([[["The category of “Swiggy Instamart” is saved successfully.", null]], undefined, ["OTHER", "GROCERIES", "OTHER", "OTHER"]]);
+  });
+
+  it("where an entry covers the purchase already, that one is changed, and an exception is one more", async () => {
+    db.mappings = [mapping("m1", "CONTAINS", "SWIGGY", "DINING", { mcc_code: "5814" })];
+    await action(await open("transactions"), 1, "Set category…");
+    expect(["category", "merchant_name", "match_kind", "match_text"].map((n) => box(dialog()!, n).value)).toEqual(["Dining", "Swiggy", "CONTAINS", "Swiggy"]);
+    type(dialog()!, "category", "Food");
+    await action(await save(), 1, "Set category…");
+    type(dialog()!, "category", "Groceries"); set(dialog()!, "match_kind", "EXACT"); dialog()!.querySelector("form")!.fire("input");
+    await save();
+    expect(sent.map((s) => Object.entries(s)[0]!).map(([to, b]) => [to, (b as Row).category, (b as Row).canonical_merchant, (b as Row).mcc_code])).toEqual([["PUT /merchant-map/m1", "FOOD", "SWIGGY", "5814"], ["POST /merchant-map", "GROCERIES", "SWIGGY", null]]);
+  });
+
+  it("from the form of a new purchase: what is typed there is there again, with its category, and so is a payment", async () => {
+    const desk = new Map<string, unknown>(), el = await open("transactions", desk);
+    set(el, "card_id", "two"); type(el, "txn_date", "2026-12-20"); type(el, "description", "Lunch"); type(el, "mcc_code", "5814"); type(el, "merchant", "Bakery"); el.querySelectorAll("input").find((x) => x.name === "amount")!.value = "250";
+    const pay = el.querySelectorAll("form")[1]!;
+    box(pay, "amount").value = "900"; box(pay, "payment_date").value = "2026-12-22";
+    box(el, "emi").checked = true; box(el, "emi").fire("change"); box(el, "tenure").value = "12";
+    button(el, "Set category…")!.click(); await settle(); await settle();
+    type(dialog()!, "category", "Dining");
+    const now = await save(), [entry, payment] = now.querySelectorAll("form");
+    expect(["card_id", "txn_type", "txn_date", "amount", "merchant", "description", "mcc_code", "tenure"].map((n) => box(entry!, n).value)).toEqual(["two", "PURCHASE", "2026-12-20", "250", "Bakery", "Lunch", "5814", "12"]);
+    expect([box(entry!, "emi").checked, box(payment!, "amount").value, box(payment!, "payment_date").value]).toEqual([true, "900", "2026-12-22"]);
+    expect([words(box(entry!, "merchant").closest(".field")!).includes("New merchant · category Dining"), entry!.dataset.typed]).toEqual([true, "yes"]); // main.ts goes by the mark
+    // the next page that is drawn has it no more (after something else was saved, say), and one on which nothing was typed is not marked
+    const fresh = await open("transactions", desk);
+    expect([box(fresh, "merchant").value, fresh.querySelector("form")!.dataset.typed]).toEqual(["", undefined]);
+    await action(fresh, 0, "Set category…"); type(dialog()!, "category", "Dining");
+    expect((await save()).querySelector("form")!.dataset.typed).toBeUndefined();
+  });
+
+  it("the first purchase at such a merchant goes in as it was typed, not in the capitals the server keeps the name in", async () => {
+    db.merchants = [merchant("CORNER BAKERY", "DINING", "MAPPING"), merchant("AMAZON PAY INDIA", "OTHER", "HISTORY")];
+    db.mappings = [mapping("b", "EXACT", "CORNER BAKERY", "DINING")];
+    const bought: unknown[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => { if (!url.endsWith("/transactions")) return answer(url, init); bought.push((JSON.parse(String(init!.body)) as Row).merchant); return Response.json({ run_id: "r2", status: "SUCCESS", transaction: {}, txn_ref: "x" }); }));
+    for (const name of ["Corner Bakery", "Amazon Pay India"]) {
+      const el = await open("transactions"), form = el.querySelector("form")!;
+      type(el, "merchant", name); type(el, "amount", "10");
+      form.fire("submit"); for (let i = 0; i < 6; i++) await settle();
+    }
+    expect(bought).toEqual(["Corner Bakery", "AMAZON PAY INDIA"]); // one that is there keeps the text of its statement
+  });
+
+  it("a refund that is being entered keeps the purchase it is of", async () => {
+    const el = await open("transactions");
+    set(el, "txn_type", "REFUND"); await settle(); await settle();
+    set(el, "ref_txn_id", "ref-one-3"); await settle();
+    el.querySelectorAll("input").find((x) => x.name === "amount")!.value = "50";
+    await action(el, 0, "Set category…"); type(dialog()!, "category", "Dining");
+    const now = await save();
+    expect(["txn_type", "ref_txn_id", "amount", "merchant"].map((n) => box(now, n).value)).toEqual(["REFUND", "ref-one-3", "50", "Cola Shop"]);
+  });
+
+  it("a file that is being imported cannot be kept: it is asked first", async () => {
+    const el = await open("transactions");
+    button(el, "Import CSV")!.click();
+    await action(el, 0, "Set category…");
+    expect(words(dialog()!.querySelector("h3")!)).toBe("Set the category of Swiggy"); // no file yet: nothing to lose
+    button(dialog()!, "Cancel")!.click(); await new Promise((go) => { setTimeout(go, 220); });
+    const file = el.querySelectorAll("input").find((x) => x.type === "file")! as FakeElement & { files: File[] };
+    file.files = [new File(["Date,Merchant,Debit\n05/01/2026,Shop,10.00"], "a.csv")]; file.fire("change"); for (let i = 0; i < 4; i++) await settle();
+    await action(el, 0, "Set category…");
+    expect(words(dialog()!)).toMatch(/^Leave the import\?Saving a category draws this page anew\./);
+    button(dialog()!, "Cancel")!.click(); await settle();
+    expect(dialog()).toBeUndefined();
+    button(el, "Close")!.click(); // the panel, for a look at the history: the file is still in it
+    await action(el, 0, "Set category…"); button(dialog()!, "Leave it")!.click(); await settle(); await settle();
+    expect(words(dialog()!.querySelector("h3")!)).toBe("Set the category of Swiggy");
+  });
+
+  it("one that is saved while the update after it fails is not called lost", async () => {
+    db.status = "FAILED";
+    await action(await open("transactions"), 0, "Set category…"); type(dialog()!, "category", "Dining");
+    await save();
+    expect(told).toEqual([["The category of “Swiggy” is saved successfully.", "FAILED", "It is saved, but your figures could not be updated with it yet."]]); // the notice itself says that the update failed
+  });
+});
+
+describe("Merchants (Setup)", () => {
+  const section = (el: FakeElement): FakeElement => el.querySelectorAll("section").find((s) => s.querySelector("h2")?.textContent === "Merchants")!;
+  beforeEach(() => { db.cards = [card("one", "Everyday")]; db.mappings = [mapping("m1", "CONTAINS", "SWIGGY", "DINING"), mapping("m2", "EXACT", "AMZN MKTP", "SHOPPING", { canonical_merchant: "AMAZON", is_active: false })]; });
+  const kebabOf = (el: FakeElement, name: string): number => el.querySelectorAll(".kebab").findIndex((k) => k.querySelector(".kebab-btn")!.getAttribute("aria-label") === `Actions for ${name}`);
+
+  it("lists each with what it covers and its category", async () => {
+    const s = section(await open("setup"));
+    expect([words(s.querySelector(".setup-heading")!), s.querySelectorAll("li").map((li) => [words(li.querySelector(".setup-name")!), ...li.querySelectorAll("dd").map(words)])]).toEqual(["Merchants1 active, 1 inactive", [["AmazonInactive", "Exactly “Amzn Mktp”", "Shopping"], ["Swiggy", "Contains “Swiggy”", "Dining"]]]);
+  });
+
+  it("one can be changed, all of it, and the same is said of the past", async () => {
+    const el = await open("setup");
+    await action(el, kebabOf(el, "Amazon"), "Edit");
+    const d = dialog()!;
+    expect([words(d.querySelector("h3")!), ["category", "merchant_name", "match_kind", "match_text"].map((n) => box(d, n).value), box(d, "is_active").checked]).toEqual(["Edit Amazon", ["Shopping", "Amazon", "EXACT", "Amzn Mktp"], false]);
+    expect(words(d.querySelector(".banner")!)).toMatch(/^Saving recalculates past purchases, rewards and caps\.Switched off, it covers nothing\./);
+    box(d, "is_active").checked = true; type(d, "match_text", "amzn"); set(d, "match_kind", "PREFIX"); type(d, "category", "Online shopping");
+    await save();
+    expect(sent).toEqual([{ "PUT /merchant-map/m2": { map_id: "m2", match_kind: "PREFIX", merchant_pattern: "AMZN", canonical_merchant: "AMAZON", category: "ONLINE SHOPPING", mcc_code: null, priority: 332, is_active: true } }]);
+  });
+
+  it("one can be removed, once that was confirmed", async () => {
+    const el = await open("setup");
+    await action(el, kebabOf(el, "Swiggy"), "Remove…");
+    expect(words(dialog()!)).toMatch(/^Remove this category\?SwiggyDining · Contains “Swiggy”No purchase is deleted\..*Past rewards and caps are recalculated\./);
+    button(dialog()!, "Cancel")!.click(); await new Promise((go) => { setTimeout(go, 220); });
+    expect(sent).toEqual([]);
+    await action(el, kebabOf(el, "Swiggy"), "Remove…"); button(dialog()!, "Remove")!.click();
+    await new Promise((go) => { setTimeout(go, 260); }); for (let i = 0; i < 6; i++) await settle();
+    expect([sent, told, words(section(page.body)).includes("Swiggy")]).toEqual([[{ "DELETE /merchant-map/m1": null }], [["The category of “Swiggy” is removed successfully.", null]], false]);
+  });
+
+  it("where there is none it says what that means and where to start; where they could not be read it does not say that there is none", async () => {
+    db.mappings = [];
+    expect(words(section(await open("setup")))).toBe("MerchantsNo merchant has a category yet, so every purchase you enter by hand is “Other”. On Transactions, pick “Set category…” in the ⋮ menu of a purchase.Go to Transactions");
+    db.cards = [];
+    expect(words(section(await open("setup")))).toBe("MerchantsCreate a card first. Merchants then get their category from their purchases, on Transactions.");
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => { if (url.includes("merchant-map")) throw new TypeError("Failed to fetch"); return answer(url, init); }));
+    expect(words(section(await open("setup")))).toBe("MerchantsYour merchants could not be loaded. Cannot reach CardLedger.Check your connection, then retry.Retry");
   });
 });
 

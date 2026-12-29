@@ -190,7 +190,7 @@ describe("what it is told about the page", () => {
 describe("the requests behind the names", () => {
   it("are the reads the pages made before, one for each", async () => {
     const urls: string[] = [];
-    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => { urls.push(`${init?.method ?? "GET"} ${url.replace(/^.*\/users/, "/users")}`); return Response.json({ data: [] }); }));
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => { urls.push(`${init?.method ?? "GET"} ${url.replace(/^.*\/users/, "/users")}`); return Response.json(url.endsWith("/merchant-map") ? [] : { data: [] }); })); // that one has a contract (contracts.ts)
     for (const [name, ask] of Object.entries(READS)) if (name !== "plan") await (ask as (uid: string) => Promise<unknown>)("u 1");
     await READS.plan("u 1", { months: 3, priority_overrides: {}, category_overrides: {}, exclude_months: [] }).catch(() => undefined); // an empty answer is no plan
     expect(urls.every((u) => u.startsWith("GET /users/u%201/"))).toBe(true); // of this profile, and nothing is written
