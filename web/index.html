@@ -1,5 +1,5 @@
 ﻿<!doctype html>
-<html lang="en">
+<html lang="en" data-theme="light" data-dark="slate">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
@@ -8,12 +8,16 @@
     <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
     <title>CardLedger</title>
     <script>
-      // apply the saved theme before first paint (no flash)
+      // apply the saved mode and dark level before first paint (no flash); the canvases are those of src/themes.ts
       try {
-        var t = localStorage.getItem("cc.theme");
-        if (!t) t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-        document.documentElement.dataset.theme = t;
-        document.getElementById("theme-color-meta").content = t === "dark" ? "#0b0f19" : "#f4f6f9";
+        var canvas = { soft: "#171d2a", slate: "#0b0f19", pitch: "#000000" }, before = { dim: "soft", black: "pitch" }; // names of an earlier version
+        var mode = localStorage.getItem("cc.theme"), level = localStorage.getItem("cc.darkLevel"), root = document.documentElement;
+        if (before.hasOwnProperty(mode)) { level = before[mode]; mode = "dark"; }
+        if (mode !== "light" && mode !== "dark") mode = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        if (!canvas.hasOwnProperty(level)) level = "slate";
+        root.dataset.theme = mode;
+        root.dataset.dark = level;
+        document.getElementById("theme-color-meta").content = mode === "dark" ? canvas[level] : "#f4f6f9";
       } catch (e) {}
     </script>
   </head>

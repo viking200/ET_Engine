@@ -6,6 +6,7 @@ import {
   type BudgetActions, BUDGET_LIST, budgetQuery, budgetView, type Draft, newDraft, reviewNote, withAnswer, withRaisedTarget, withSuggested,
   withTier,
 } from "./budgetView";
+import names from "./contracts/names.json";
 import type { KeyValueStore } from "./dismissals";
 import { all, type El, h, press, tags, text } from "./fakeEl";
 import type { BudgetCategory, BudgetPlan, BudgetState, BudgetTier } from "./types";
@@ -167,6 +168,15 @@ describe("the review reminder", () => {
     expect(visit.get("u1")!.tiers).toEqual({ DINING: "LOW", RENT: "HIGH" });
   });
 
+  it("a draft with a target above the limit is not kept as it is: it has to be saved again", () => {
+    const store = memoryStore(), toast = vi.fn(), key = budgetDraftKey("u1");
+    saved(with_({ DINING: "LOW" }), months("2026-12"), store);
+    const older = store.data.get(key)!.replace('"targetAmount":null', '"targetAmount":{"min_paise":10000000000001,"max_paise":null}');
+    store.data.set(key, older);
+    keepDraft(draftSession("u1", new Map(), store), months("2026-12", "2027-02"), { toast });
+    expect([store.data.get(key), toast.mock.calls]).toEqual([older, []]);
+  });
+
   it("when it cannot be stored, that is said and the reminder stays", () => {
     const store = memoryStore(), toast = vi.fn(), later = months("2026-12", "2027-02");
     saved(with_({ DINING: "LOW" }), months("2026-12"), store);
@@ -259,7 +269,8 @@ describe("a renamed category", () => {
     const buttons = (p: BudgetPlan) => tags(view(d, p), "button").map(text);
     expect(buttons(suggested)).toContain("Apply suggested tiers");
     expect(buttons({ ...suggested, categories: suggested.categories.slice(0, 1) })).not.toContain("Apply suggested tiers");
-    expect(text(row(view(d, suggested), "Restaurants"))).not.toContain("Suggested:");
+    const asked = tags(row(view(d, suggested), "Restaurants"), "option"); // the list still marks what is suggested; what is chosen is the open question
+    expect([asked.map(text), asked.filter((o) => o.attrs.selected).map(text)]).toEqual([["Low (not confirmed)", "High (Suggested)", "Medium", "Low", "No priority"], ["Low (not confirmed)"]]);
     const others = suggested.categories.filter((c) => !questions(d, suggested).has(c.category));
     expect(withSuggested(d, others).tiers).toEqual({ ...TIERS, FUEL: "MEDIUM" });
     expect(pageSrc).toContain("plan.categories.filter((c) => !asked.has(c.category))");
@@ -376,6 +387,40 @@ describe("a split category", () => {
   });
 });
 
+describe("the 3- and the 6-month view of the same data", () => {
+  // Dining's last rows are four months old, so only the longer view has them on screen; `recorded_categories` is the
+  // same in both (tests/test_budget_advisor.py), and so must be everything that is read off it
+  const views = (merchants: Record<string, string>): BudgetPlan[] => [["RESTAURANTS", "RENT", "FUEL"], ["RESTAURANTS", "RENT", "FUEL", "DINING"]]
+    .map((onScreen) => plan(merchants, undefined, { categories: onScreen.map((c) => cat(c)), recorded_categories: ["DINING", "FUEL", "RENT", "RESTAURANTS"] }));
+  const renamed = views({ CAFE: "RESTAURANTS", PIZZA: "RESTAURANTS", LANDLORD: "RENT", PUMP: "FUEL" });
+  const opened = () => saved(with_(TIERS), BEFORE);
+
+  it("asks the same, with the same badge: a priority to assign, none to confirm", () => {
+    for (const p of renamed) {
+      expect(asked(opened(), p)).toEqual({ RESTAURANTS: { from: ["DINING"], tier: null } });
+      expect(badges(row(view(opened(), p), "Restaurants"))).toEqual(["Assign tier"]);
+    }
+  });
+
+  it("asks nothing in either about a merchant that went into a category that was already there", () => {
+    for (const p of views({ CAFE: "FUEL", PIZZA: "FUEL", LANDLORD: "RENT", PUMP: "FUEL" })) expect(asked(opened(), p)).toEqual({});
+  });
+
+  it("an answer given in one leaves the other as it was: Dining keeps its priority, and nothing is asked again", () => {
+    for (const p of renamed) for (const other of renamed) {
+      const d = withAnswer(opened(), p, "RESTAURANTS", "MEDIUM");
+      expect(d.tiers).toEqual({ ...TIERS, RESTAURANTS: "MEDIUM" });
+      expect(asked(saved(d, p), other)).toEqual({});
+    }
+  });
+
+  it("a draft saved in either is based on the same data", () => {
+    const [short, long] = renamed.map((p) => saved(opened(), p).baseline);
+    expect(short).toEqual(long);
+    expect(short!.categories).toEqual(["DINING", "FUEL", "RENT"]); // not Restaurants, which is still asked about
+  });
+});
+
 describe("when there is nothing to go by", () => {
   it("a category without spending is not a renamed one: its priority waits in the draft", () => {
     const d = saved(with_(TIERS), BEFORE), quiet = plan({ LANDLORD: "RENT", PUMP: "FUEL", SHOE: "SHOPPING" });
@@ -456,17 +501,34 @@ describe("a name that is only written another way", () => {
     expect(withAnswer(d, after, "APP_ORDER", "LOW").tiers).toEqual({ RENT: "HIGH", APP_ORDER: "LOW" });
   });
 
-  it.each([["TAKEAWAY", "TAKE AWAY"], ["APP ORDERS", "APP-ORDERS"], ["APP_ORDERS", "APP ORDERS"], ["APP ORDERS", "APPORDERS"],
-    ["FOOD & DINING", "FOOD/DINING"], ["BILLS", "BILL"]])("%s -> %s is never called a rename, a merge or a split", (from, to) => {
-    const { q } = change(from, to), words = questionText(q);
-    expect(words).toBe(`Category formatting changed (${from} -> ${to}). Prior tier was Low - confirm if you want to keep it.`);
-    expect(words).not.toMatch(/renamed|merged|split|merchants/);
+  // The names are the rows of contracts/names.json: tests/test_contracts.py runs them on the server's side.
+  const bothWays = (a: string, b: string): [string, string][] => [[a, b], [b, a]];
+  /** As `change`, with one merchant left under the old name: only a name that is alike has a priority to suggest then. */
+  const part = (from: string, to: string) =>
+    questions(saved(with_({ [from]: "LOW" }), plan({ SWIGGY: from, ZOMATO: from })), plan({ SWIGGY: to, ZOMATO: from })).get(to)!;
+
+  it.each(names.alike)("%s -> %s is never called a rename, a merge or a split (%s)", (a, b) => {
+    for (const [from, to] of bothWays(a, b)) {
+      const { q } = change(from, to), words = questionText(q);
+      expect(words).toBe(`Category formatting changed (${from} -> ${to}). Prior tier was Low - confirm if you want to keep it.`);
+      expect(words).not.toMatch(/renamed|merged|split|merchants/);
+      expect(part(from, to)).toMatchObject({ reformatted: true, tier: "LOW" });
+    }
   });
 
-  it.each([["DINING", "RESTAURANTS"], ["GAS", "GA"], ["GLASS", "GLAS"], ["FOOD & DINING", "FOOD AND DINING"], ["GROCERIES", "GROCERY"]])(
-    "%s -> %s is another name, told by its merchants", (from, to) => {
+  it.each(names.different)("%s -> %s is another name, told by its merchants (%s)", (a, b) => {
+    for (const [from, to] of bothWays(a, b)) {
       expect(questionText(change(from, to).q)).toMatch(/^Looks renamed from .+, going by its merchants\./);
-    });
+      expect(part(from, to)).toMatchObject({ reformatted: false, tier: null });
+      expect(questionText(part(from, to))).toMatch(/^.+ looks split, and part of it is now here, .+ assign a tier for this part\.$/);
+    }
+  });
+
+  it.each(names.alike)("%s and %s are two categories all the same, each with the priority it was given (%s)", (a, b) => {
+    const d = saved(with_({ [a]: "LOW", [b]: "HIGH" }), plan({ SWIGGY: a, ZOMATO: b }));
+    expect(asked(d, plan({ SWIGGY: b, ZOMATO: b }))).toEqual({});
+    expect(budgetQuery(d).priority_overrides).toEqual({ [a]: "LOW", [b]: "HIGH" });
+  });
 
   it("with rows left under the old spelling, the new one is still only a confirmation, and the old keeps its priority", () => {
     const d = saved(with_({ "APP ORDERS": "LOW" }), plan({ SWIGGY: "APP ORDERS", ZOMATO: "APP ORDERS" }));
@@ -559,7 +621,7 @@ describe("on the page (source text: there is no DOM here)", () => {
 
   it("the reminder is about the saved draft, sits below the buttons, and is no browser notification", () => {
     expect(pageSrc).toContain('stored.status === "saved" ? draftReview(stored.saved, plan) : null');
-    expect(pageSrc).toContain("problem, targetNote, draftNote, review);");
+    expect(pageSrc).toContain('h("div", { class: "budget-plot" }, remove, save, plotButton),\n    targetNote, draftNote, review.el);');
     expect(pageSrc).not.toMatch(/Notification|alert\(|confirm\(/);
   });
 

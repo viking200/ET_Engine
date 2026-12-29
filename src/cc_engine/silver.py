@@ -4,7 +4,7 @@ What ``build_silver`` does, in order:
   1. Dedup bronze by ``row_hash`` (earliest landing wins) and type every column (shared parsers, int paise).
   2. Conform against the user's cfg_* rows only:
        * card must exist in cfg_cards                         -> else silver_rejects UNKNOWN_CARD
-       * merchant_key / category / mcc_code from cfg_merchant_map (lowest priority, then map_id, wins);
+       * merchant_key / category / mcc_code from cfg_merchant_map (lowest priority wins, see ``_resolve_merchants``);
          unmapped -> merchant_key = normalized raw text (or 'UNKNOWN' when blank), category = the file's own
          category when it has one, else 'OTHER', mcc NULL (a mapping always beats the file's category)
        * txn_mcc_code is the MCC given with the row itself (optional), kept apart from the mapping's mcc_code
@@ -41,6 +41,7 @@ import duckdb
 
 from .bronze import ALL_COLUMNS, RAW_COLUMNS, ParsedRow, parse_record
 from .control import insert_rows, require_run
+from .parsing import match_key, normalize_text
 from .settlement import CycleTotals, PaymentEvent, cycle_status, settle
 
 OTHER_CATEGORY = "OTHER"
@@ -295,7 +296,7 @@ def build_silver(con: duckdb.DuckDBPyConnection, user_id: str, run_id: str,
         kept.append(r)
     rows = kept
 
-    # 3. merchant resolution (SQL over cfg_merchant_map) --------------------------------------------
+    # 3. merchant resolution (cfg_merchant_map) ------------------------------------------------------
     merchants = _resolve_merchants(con, user_id, sorted({r.parsed.merchant_norm for r in rows}))
 
     # 4. EMI schedules (full plan; an installment posts once its cycle has started) ----------------
@@ -433,27 +434,32 @@ def write_emi_plans(con: duckdb.DuckDBPyConnection, user_id: str, run_id: str, a
     con.execute(_EMI_PLANS_SQL, {"user_id": user_id, "run_id": run_id, "as_of": as_of})
 
 
+# match_kind -> whether a merchant's text (first) has the pattern (second)
+_HAS_PATTERN = {"EXACT": str.__eq__, "PREFIX": str.startswith, "CONTAINS": str.__contains__}
+
+
 def _resolve_merchants(con: duckdb.DuckDBPyConnection, user_id: str,
                        names: list[str]) -> dict[str, tuple[str, str, str | None, str | None]]:
-    """normalized merchant text -> (merchant_key, category, mcc_code, map_id). Lowest priority, then map_id."""
-    if not names:
-        return {}
-    resolved = {
-        name: (mkey, cat, mcc, map_id)
-        for name, mkey, cat, mcc, map_id in con.execute(
-            """WITH src AS (SELECT unnest(?::VARCHAR[]) AS merchant_norm),
-                    hits AS (
-                      SELECT s.merchant_norm, m.canonical_merchant, m.category, m.mcc_code, m.map_id,
-                             row_number() OVER (PARTITION BY s.merchant_norm ORDER BY m.priority, m.map_id) AS rn
-                      FROM src s JOIN cfg_merchant_map m
-                        ON m.user_id = ? AND m.is_active AND (
-                             (m.match_kind = 'EXACT'    AND s.merchant_norm = m.merchant_pattern) OR
-                             (m.match_kind = 'PREFIX'   AND starts_with(s.merchant_norm, m.merchant_pattern)) OR
-                             (m.match_kind = 'CONTAINS' AND contains(s.merchant_norm, m.merchant_pattern))))
-               SELECT merchant_norm, canonical_merchant, category, mcc_code, map_id FROM hits WHERE rn = 1""",
-            [names, user_id]).fetchall()
-    }
-    return {n: resolved.get(n, (n or UNKNOWN_MERCHANT, OTHER_CATEGORY, None, None)) for n in names}
+    """normalized merchant text -> (merchant_key, category, mcc_code, map_id). Lowest priority; on a tie the mapping whose
+    pattern is stored just as the text has it, then map_id.
+
+    Mappings are read as ``models.MatchKey`` writes them now, so one stored before that needs no migration. A pattern
+    matches the text as it stands or, so that it does not matter how an accent was typed, by ``match_key``. Not by the
+    latter alone: a "CAFÉ" whose accent comes after its letter does begin with "CAFE"."""
+    mappings = [(_HAS_PATTERN[kind], stored, normalize_text(stored), match_key(stored), priority, map_id,
+                 (normalize_text(merchant), normalize_text(category), mcc, map_id))
+                for kind, stored, merchant, category, mcc, priority, map_id in con.execute(
+                    "SELECT match_kind, merchant_pattern, canonical_merchant, category, mcc_code, priority, map_id"
+                    " FROM cfg_merchant_map WHERE user_id = ? AND is_active", [user_id]).fetchall()]
+
+    def resolve(name: str) -> tuple[str, str, str | None, str | None]:
+        key = match_key(name)
+        hits = [(priority, not has(name, stored), map_id, found)  # map_id is unique: ``found`` is never compared
+                for has, stored, pattern, pattern_key, priority, map_id, found in mappings
+                if has(name, pattern) or has(key, pattern_key)]
+        return min(hits)[-1] if hits else (name or UNKNOWN_MERCHANT, OTHER_CATEGORY, None, None)
+
+    return {name: resolve(name) for name in names}
 
 
 # =============================================================================================

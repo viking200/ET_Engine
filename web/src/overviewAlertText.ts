@@ -9,7 +9,6 @@ export const MORE_ALERTS = "More alerts";
 /** Beside the main switch while it is off. Fits one line on a phone. */
 export const DUE_OFF = "Payment due dates.";
 export const OVERVIEW_WHEN = "Checked when you open Overview.";
-export const PAUSED = "Your figures could not be updated, so alerts are paused.";
 
 export const noStatement = (card: string): string => `${card}: no statement generated yet.`;
 export const nothingToPay = (card: string): string => `${card}: no statement balance left to pay.`;

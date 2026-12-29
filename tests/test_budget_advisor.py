@@ -12,12 +12,12 @@ from fastapi.testclient import TestClient
 import cc_engine.api as api_module
 from cc_engine.api import create_app
 from cc_engine.budget_advisor import (
-    RECOMMENDED_TIERS, TIERS, BudgetInputError, Instalment, SpendTxn, get_budget_plan, median_paise, parse_request,
-    percentile_paise, plan_budget, share_out,
+    MAX_TARGET_PAISE, RECOMMENDED_TIERS, TIERS, BudgetInputError, Instalment, SpendTxn, get_budget_plan, median_paise,
+    parse_request, percentile_paise, plan_budget, share_out,
 )
 from cc_engine.control import finish_run, start_run
 
-from conftest import SQL_DIR, TEST_USER, build_all, txn
+from conftest import ROOT, SQL_DIR, TEST_USER, build_all, txn
 
 AS_OF = date(2026, 12, 15)  # November 2026 is the latest complete month
 
@@ -423,10 +423,26 @@ def test_recorded_categories_are_the_stored_ones_whatever_this_request_sorts():
     assert p["recorded_categories"] == plan(BASKET, months=6)["recorded_categories"] == stored
 
 
-def test_recorded_categories_cover_the_months_on_screen_only():
-    txns = [spend(month_key(8), 1, "TRAVEL", "AIR"), *history(1, 1, 1), spend("2026-12", 1, "FUEL", "PUMP"),
-            spend("2026-12", 1, "HEALTH", "CLINIC", day=16)]  # after AS_OF
-    assert plan(txns)["recorded_categories"] == ["DINING", "FUEL"]  # TRAVEL is older than the window
+VIEWS = {
+    "3 months": {}, "6 months": {"months": 6}, "a month left out": {"exclude_months": [month_key(2)]},
+    "6 months, two left out": {"months": 6, "exclude_months": [month_key(1), month_key(4)]},
+    "only months older than six on screen": {"exclude_months": [month_key(back) for back in range(1, 7)]},
+    "a merchant sorted elsewhere": {"category_overrides": {"SHOP 5": "TRAVEL"}},
+    "a target and priorities": {"target_min": 100, "priority_overrides": {"C5": "LOW"}},
+}
+
+
+@pytest.mark.parametrize("asked", VIEWS.values(), ids=VIEWS.keys())
+def test_recorded_categories_are_the_same_in_every_view(asked):
+    """The web app reads off them whether a category is gone, i.e. renamed. While they followed the months on screen, the
+    same data read "Confirm" in the 3-month view and "Assign tier", or no question, in the 6-month one."""
+    one_a_month = [spend(month_key(back), 1, f"C{back}", f"SHOP {back}") for back in range(9)]  # 0 is the month in progress
+    assert plan(one_a_month, **asked)["recorded_categories"] == ["C0", "C1", "C2", "C3", "C4", "C5", "C6"]
+
+
+def test_recorded_categories_have_stored_spending_up_to_today():
+    later = spend("2026-12", 1, "HEALTH", "CLINIC", day=16)  # after AS_OF
+    assert plan([*history(1, 1, 1), later])["recorded_categories"] == ["DINING"]
     assert plan([EMI_BUY], EMI_PLAN)["recorded_categories"] == []  # instalments have no category
     assert plan([])["recorded_categories"] == []  # the names suggested to start with are not stored ones
 
@@ -475,6 +491,21 @@ def test_a_bad_request_is_refused_in_a_plain_sentence(bad):
     message = str(exc.value)
     assert message[0].isupper() and message.endswith(".")
     assert not re.search(r"_|query|JSON|paise|\bnull\b|\^|\[|\{", message, re.IGNORECASE), message
+
+
+@pytest.mark.parametrize("end", ["target_min", "target_max"])
+def test_the_most_a_target_can_be_here_and_in_the_web_app(end):
+    """The web app refuses more before it asks (``parseTarget`` in budgetView.ts). A target that only this side refused could
+    be saved there as a draft that never gets a plan."""
+    def ask(paise: int) -> int:
+        return parse_request(**{"target_min": "1", end: str(paise)})[end]
+
+    assert ask(MAX_TARGET_PAISE) == MAX_TARGET_PAISE == 10**13
+    with pytest.raises(BudgetInputError) as exc:
+        ask(MAX_TARGET_PAISE + 1)
+    limit, words = ((ROOT / "web" / "src" / name).read_text(encoding="utf-8") for name in ("budgetView.ts", "budgetText.ts"))
+    assert int(re.search(r"\bMAX_TARGET_PAISE = ([\d_]+);", limit)[1]) == MAX_TARGET_PAISE
+    assert f'TARGET_TOO_LARGE = "{exc.value}";' in words
 
 
 # --- the reader, on a real silver build -----------------------------------------------------------------------------------

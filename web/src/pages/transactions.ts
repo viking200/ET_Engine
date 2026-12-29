@@ -1,7 +1,7 @@
 import { done } from "../actionToast";
 import {
-  categoriesIn, cycleForDate, filterCount, filterHistory, type HistoryFilter, merchantName, NO_FILTER, paidCycleText, SORT_OPTIONS,
-  type SortKey, sortHistory, TYPE_NAMES,
+  categoriesIn, categoryOf, cycleForDate, filterCount, filterHistory, type HistoryFilter, merchantName, NO_FILTER, paidCycleText,
+  SORT_OPTIONS, type SortKey, sortHistory, txnTone, TYPE_NAMES,
 } from "../historyView";
 import { futureDateNote } from "../futureDate";
 import { ApiError, api, safeText } from "../api";
@@ -11,24 +11,37 @@ import {
   pickLink, pinnedColumns, type RecordedPurchases, recordedKey, refKey, ROLE_LABELS, SAMPLE_CSV, setSkip, setUnlinked,
   toEngineCsv, uploadedRows, validateAll, withRole,
 } from "../csvImport";
-import { loadError, loadInto, uploadProblems, uploadProblemsView } from "../errorView";
-import { entryOptions, RULE_ONLY } from "../combo";
+import { loadError, loadInto, placeIn, uploadProblems, uploadProblemsView } from "../errorView";
+import { displayCase, entryOptions, entryText, RULE_ONLY } from "../combo";
+import { dateBox } from "../datePicker";
+import { isFailedRun, NO_PURCHASES, NO_TRANSACTIONS, updateFailed } from "../failedUpdate";
+import { deleteDiscards } from "../homeGuard";
 import { mccHelp, mccSuggestions, txnMcc } from "../mcc";
+import { categoryPreview, type MerchantEntry, merchantLookup, ofPurchase, OTHER, purchasesByName, sameName, storedName } from "../merchantMap";
 import { formatPaise, ParseError, paiseToInput, parseRupeesToPaise, parseWholeNumber } from "../money";
+import { amountSaveError, amountTextError, limitMccLength, MCC_DIGITS_ONLY, MCC_LENGTH, mccSaveError, mccTextError } from "../numericInput";
 import {
   AMOUNT_PLACEHOLDER, amountPlaceholder, autofillRefund, dropPrefills, linkedFields, lockFields, NO_FIELDS, overrideNotes, type RefundFields, refundableHint, refundAmountError,
   refundLock, remainingRefundable,
 } from "../refund";
+import { readAll, READ_LIMIT } from "../pageReads";
 import { fileProblem, fileProblemView, QUARANTINE_ROUTE } from "../quarantineView";
-import type { Ctx } from "../state";
-import { type LedgerEntry, ledgerByTxn, mccBadge, slipFor, slipView, type TxnRow, wireReadMore } from "../txnDetail";
-import type { Card, CycleSummary, EmiRow, KnownMerchant, RunPayload, SilverTxn, TransactionBody, TxnType } from "../types";
+import { keepArrowStep } from "../selectKeys";
+import { BARS_AFTER_MS, skeleton } from "../skeleton";
+import type { Ctx, FrameCtx } from "../state";
+import { deleteView, dialogTone, type LedgerEntry, ledgerByTxn, mccBadge, slipFor, slipView, type TxnRow, wireReadMore } from "../txnDetail";
+import type { Card, CycleSummary, EmiRow, KnownMerchant, Rule, RunPayload, SilverTxn, TransactionBody, TxnType } from "../types";
 import {
-  badge, busy, checked, type ComboOption, combobox, confirmDialog, disclosure, empty, field, h, kebab, select, table, textInput,
-  todayIso, toast, toastRun, val,
+  badge, busy, checked, closeBeside, combobox, confirmDialog, disclosure, empty, field, h, kebab, select, slideRoom, table, textInput,
+  todayIso, toast, toastError, toastRun, val,
 } from "../ui";
+import { openMerchant } from "./setup";
 
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
+/** Rows the server takes in one file, unless it is set up otherwise (`DEFAULT_MAX_ROWS` in bronze.py), which the page cannot know. So this is
+ *  said before any work goes into a longer file, but refusing it is left to the server. */
+const MAX_IMPORT_ROWS = 1000;
+const grouped = (n: number): string => n.toLocaleString("en-IN");
 const DESC_MAX = 100, DESC_HINT = "100 characters max allowed", DESC_FULL = "Max character limit reached";
 const SLIP_MS = 180;  // keep in step with --slip-ms in style.css
 const TYPE_LABEL: Record<SilverTxn["txn_type"], string> = { PURCHASE: "Purchase", REFUND: "Refund", FEE: "Card fee", PAYMENT: "Repayment" };
@@ -41,6 +54,31 @@ function put(el: Element, ...kids: (Node | string | null | false | undefined)[])
 function cardOptions(cards: Card[]): [string, string][] {
   return cards.map((c) => [c.card_id, `${c.display_name}${c.is_active ? "" : " (inactive)"}`]);
 }
+
+/** A labelled box with things of its own under it (hints, a warning). */
+function boxed(label: string, input: HTMLElement, id: string, control: HTMLElement, ...below: (HTMLElement | null)[]): HTMLElement {
+  input.id = id;
+  return h("div", { class: "field" }, h("label", { class: "lbl", for: id }, label), control, below);
+}
+
+/** The warning under a box: slides in under it, is read out, and marks the box while it is up. */
+function inputWarning(input: HTMLInputElement, id: string): { el: HTMLElement; show(msg: string | null): void } {
+  const room = slideRoom({ id, role: "alert" });
+  let shown: string | null = null;
+  return {
+    el: room.el,
+    show(msg) {
+      if (msg) input.setAttribute("aria-invalid", "true"); else input.removeAttribute("aria-invalid");
+      if (msg === shown) return; // the same words are not read out again
+      shown = msg;
+      room.replaceChildren(...(msg ? [h("small", { class: "field-error" }, msg)] : []));
+    },
+  };
+}
+
+/** The head of an entry panel: a band in the panel's colour, with what it records and one line on it. */
+const bandHead = (title: string, tag: string, line: string): HTMLElement =>
+  h("div", { class: "band-head" }, h("div", { class: "row between wrap" }, h("h2", null, title), badge(tag, "tone-badge")), h("p", null, line));
 
 function shortDate(iso: string): string {
   const d = parseStatementDate(iso);
@@ -78,30 +116,66 @@ function wire(form: HTMLFormElement, fn: () => Promise<void>): void {
   });
 }
 
-/** A run that finished with status FAILED comes back as HTTP 500 with the normal run body. */
-function runFromError(e: unknown): RunPayload | null {
-  return e instanceof ApiError && e.status === 500 && e.body && typeof e.body === "object" ? (e.body as RunPayload) : null;
-}
-
-/** Saves, reports the automatic pipeline run, refreshes. FAILED runs are reported, then rethrown as errors. */
-async function save(ctx: Ctx, what: string, call: () => Promise<RunPayload>): Promise<RunPayload | null> {
+/** Saves, reports the automatic pipeline run, refreshes. FAILED runs are reported, then rethrown as errors. `hand` is called before the
+ *  page is drawn anew, to hand on what is still to be typed: with false after a run that failed, because the server then takes back
+ *  what was sent. */
+async function save(ctx: FrameCtx, what: string, call: () => Promise<RunPayload>, hand: (stored: boolean) => void): Promise<RunPayload | null> {
   try {
     const res = await call();
     toastRun(res, what);
     if (res.txn_ref !== undefined && !res.transaction)
       toast("warn", "Saved, but the entry was not accepted", ["It may point at a missing purchase or an EMI tenure the card does not offer. See System Health for details."], 10000);
+    hand(true);
     await ctx.refresh();
     return res;
   } catch (e) {
-    if (runFromError(e)) await ctx.refresh();
+    if (isFailedRun(e)) { hand(false); await ctx.refresh(); }
     throw e;
   }
 }
 
+/** What the page is drawn from. The history comes by itself. `mapped`: the merchants with a category; null when they could not be loaded. */
+interface Basis { cards: Card[]; merchants: KnownMerchant[]; cycles: CycleSummary[]; mapped: MerchantEntry[] | null; rules: Rule[] }
+/** What someone made of the history: found again when a save draws the page anew. */
+interface HistoryView { card: string; sort: SortKey; filter: HistoryFilter; open: boolean; shown: number }
+/** What is typed in the two forms. When something else is saved meanwhile, the page that is drawn anew has it again. */
+interface Typed {
+  card: string; type: TxnType; date: string; fields: RefundFields; mcc: string; emi: boolean; tenure: string; original: string;
+  payment: { card: string; date: string; amount: string };
+}
+/** Something that would have to be typed again. The card, the date and the type alone are no entry yet. */
+const isEntry = (t: Typed): boolean => t.emi || [...Object.values(t.fields), t.mcc, t.original, t.payment.amount].some((v) => v.trim() !== "");
+/** The card and the date the two forms are at. They stay for the next entry, until the page is left. A date of null is today's, whatever
+ *  day that is by then. */
+interface Stand { card: string; date: string | null; payCard: string; payDate: string | null }
+
 export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
+  const history = Promise.all([ctx.read("history"), ctx.read("ledger").catch(() => null)]); // asked for along with the rest, not after it
+  history.catch(() => undefined); // said further down, where it would stand
+  const [cards, merchants, cycles, mapped, rules] = await Promise.all([ctx.read("cards"), ctx.read("merchants").catch(() => [] as KnownMerchant[]),
+    ctx.read("cycles").then((e) => e.data).catch(() => [] as CycleSummary[]), ctx.read("mappings").catch(() => null), ctx.read("rules").catch(() => [] as Rule[])]);
+  return page(ctx, { cards, merchants, cycles, mapped, rules }, ctx.shape.count("history", 5, 10), { history, later: ctx.later, failed: () => ctx.health().then((r) => updateFailed(r.env?.run)) });
+}
+
+/** The page until its cards have come: the forms as they will be, with nothing in them to choose from, and out of reach. */
+export function transactionsFrame(ctx: FrameCtx): HTMLElement {
+  const { shape } = ctx, known = shape.count("cards", 1), card = { card_id: "", display_name: "\u00a0", is_active: true, emi: { allowed_tenures_months: [3] } } as unknown as Card;
+  const el = page(ctx, { cards: known ? [card] : [], merchants: [], cycles: [], mapped: [], rules: [] }, shape.count("history", 5, 10));
+  el.setAttribute("aria-busy", "true");
+  for (const block of el.children) (block as HTMLElement).inert = true;
+  if (!known) el.firstElementChild!.replaceChildren(); // what is said without a card is not known to be true yet
+  return el;
+}
+
+/** What comes after the page itself. `failed`: whether the last update did, which matters only where something is missing. */
+interface Coming { history: Promise<[SilverTxn[], LedgerEntry[] | null]>; later: Ctx["later"]; failed(): Promise<boolean> }
+
+/** `coming`: every transaction and what is known of its rewards, on their way; left out for the frame. `rows` of bars stand there until then. */
+function page(ctx: FrameCtx, { cards, merchants, cycles, mapped, rules }: Basis, rows: number, coming?: Coming): HTMLElement {
   const uid = ctx.user.user_id;
-  const [cards, merchants, cycles] = await Promise.all([api.listCards(uid), api.merchants(uid).catch(() => [] as KnownMerchant[]),
-    api.cycleSummary(uid).then((e) => e.data).catch(() => [] as CycleSummary[])]);
+  /** Nothing is listed at all, and the last update failed: it may have been stopped before the transactions were put back. So an empty
+   *  list says nothing here, neither of the history nor of a card's purchases. */
+  const unlisted: Promise<boolean> = coming ? coming.history.then(([every]) => !every.length && coming.failed()).catch(() => false) : Promise.resolve(false);
   /** A soft warning under a date field while it holds a date after today. Never blocks saving. */
   const futureNote = (input: HTMLInputElement) => {
     const el = h("small", { class: "soft-warn", role: "status", hidden: true });
@@ -122,7 +196,8 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
     el.textContent = t ? t.charAt(0).toUpperCase() + t.slice(1) : "";
     el.hidden = !t;
   };
-  const root = h("div", { class: "stack txn-page" });
+  const root = h("div", { class: "stack txn-page layered focus-cue" });
+  keepArrowStep(root);
   if (!cards.length) {
     root.append(h("section", { class: "panel" }, empty("Create a card before adding transactions.",
       h("button", { class: "btn primary", onclick: () => ctx.go("setup") }, "Go to Setup"))));
@@ -133,28 +208,66 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
   const cardName = (id: string) => cards.find((c) => c.card_id === id)?.display_name ?? id;
   const defaultCard = (cards.find((c) => c.is_active) ?? cards[0]!).card_id;
 
-  // purchases per card, for refund pickers (cached for this render; every write re-renders the page). null: they could
-  // not be loaded. That is not cached, so the next look tries again, and never read as "no purchases".
+  // Where the forms were on the page before this one: someone who enters the purchases of one card, or of one day, chooses it once
+  const today = todayIso(), stood = ctx.desk.get("stand") as Stand | undefined;
+  const cardOr = (id: string | undefined): string => (cards.some((c) => c.card_id === id) ? id! : defaultCard);
+  const startCard = cardOr(stood?.card), startPayCard = cardOr(stood?.payCard);
+  /** Kept as soon as one of them is changed, so that every new drawing of the page has it, whatever the reason for that is. */
+  const keepStand = (): void => {
+    const dated = (date: string): string | null => (date && date !== today ? date : null);
+    ctx.desk.set("stand", { card: cardSel.value, date: dated(dateIn.value), payCard: payCard.value, payDate: dated(payDate.value) } satisfies Stand);
+  };
+
+  // What is typed in the forms, for when something else is saved from this page: that draws it anew, and must not cost anyone their entry
+  const typed = ctx.desk.get("typed") as Typed | undefined;
+  ctx.desk.delete("typed");
+  const handOn = (t: Typed): void => { ctx.desk.set("typed", t); };
+  const readTyped = (): Typed => ({ card: cardSel.value, type: type.value as TxnType, date: dateIn.value, fields: readFields(), mcc: mcc.input.value, emi: emiInput.checked, tenure: emiInput.checked ? tenure.value : "",
+    original: type.value === "REFUND" ? refSel.value : "", payment: { card: payCard.value, date: payDate.value, amount: payAmount.value } });
+  const fileChosen = (): boolean => !!importPanel.querySelector(".import-body")?.firstChild;
+  /** The form for the category of a merchant (Setup has it too): the one of a purchase below, or of the one that is being entered. */
+  const setCategory = async (name: string, category: string): Promise<void> => {
+    // a file that was chosen, also when its panel is closed for the moment, cannot be handed on
+    if (fileChosen()
+      && !(await confirmDialog("Leave the import?", "Saving a category draws this page anew. The file under Import CSV then has to be chosen again, and what you corrected in it is gone.", "Leave it", true))) return;
+    const known = mapped ?? (await api.listMappings(uid)); // the page was drawn without them
+    openMerchant({ user: ctx.user, afterWrite: (...saved) => { handOn(readTyped()); return ctx.afterWrite(...saved); } }, ofPurchase(name, category, known, rules, merchants), merchants, coming?.history.then(([every]) => purchasesByName(every), () => null));
+  };
+
+  // every purchase of a card, for refund pickers (cached for this render; every write re-renders the page): of a part of them it could not be
+  // said that there is none. null: they could not be loaded, or not be listed. The first is not cached, so the next look tries again, and
+  // neither is ever read as "no purchases".
   const purchaseCache = new Map<string, Promise<SilverTxn[] | null>>();
   const purchasesFor = (card: string): Promise<SilverTxn[] | null> => {
     if (!purchaseCache.has(card))
-      purchaseCache.set(card, api.transactions(uid, { card_id: card, txn_type: "PURCHASE", limit: 50 })
-        .then((env) => env.data.filter((t) => t.source_txn_ref)).catch(() => { purchaseCache.delete(card); return null; }));
+      purchaseCache.set(card, readAll((offset) => api.transactions(uid, { card_id: card, txn_type: "PURCHASE", limit: READ_LIMIT, offset }))
+        .then(async (rows) => (rows.length || !(await unlisted) ? rows.filter((t) => t.source_txn_ref) : null)).catch(() => { purchaseCache.delete(card); return null; }));
     return purchaseCache.get(card)!;
   };
-  const NOT_LOADED = "Purchases could not be loaded. Change the date or card to try again.";
-  /** Fills a <select> with the card's recent purchases made on or before the refund date (a refund can only
-   *  reverse an earlier purchase); value = the purchase's reference. Fully refunded purchases are shown, disabled.
-   *  Returns the purchases offered. */
-  const fillPurchases = async (sel: HTMLSelectElement, card: string, refundDate: string, keep = sel.value): Promise<SilverTxn[]> => {
-    sel.replaceChildren(h("option", { value: "" }, "Loading…"));
+  const NOT_LOADED = "Purchases could not be loaded. Change the date or card to try again.", CHOOSE = "Choose the original purchase";
+  const whyNone = async (): Promise<string> => ((await unlisted) ? NO_PURCHASES : NOT_LOADED);
+  /** Empties a picker while its purchases are on their way. It says so only when that takes a moment. */
+  const awaitPurchases = (sel: HTMLSelectElement): (() => void) => {
+    const first = h("option", { value: "" }, CHOOSE);
+    sel.replaceChildren(first);
     sel.disabled = true;
-    const loaded = await purchasesFor(card);
-    if (!loaded) { put(sel, h("option", { value: "" }, NOT_LOADED)); return []; }
+    const late = setTimeout(() => { first.textContent = "Loading purchases…"; }, BARS_AFTER_MS);
+    return () => clearTimeout(late);
+  };
+  /** Fills a <select> with the card's purchases made on or before the refund date (a refund can only reverse an
+   *  earlier purchase), the newest first; value = the purchase's reference. Fully refunded purchases are shown, disabled.
+   *  Returns the purchases offered; null when it was `overtaken` by another card or date: the many of one card may come
+   *  after the few of the next. */
+  const fillPurchases = async (sel: HTMLSelectElement, card: string, refundDate: string, overtaken: () => boolean, keep = sel.value): Promise<SilverTxn[] | null> => {
+    const here = awaitPurchases(sel);
+    const loaded = await purchasesFor(card), none = loaded ? "" : await whyNone();
+    here();
+    if (overtaken()) return null;
+    if (!loaded) { put(sel, h("option", { value: "" }, none)); return []; }
     const all = loaded;
     const list = refundDate ? all.filter((t) => t.txn_date <= refundDate) : all;
     const open = list.filter((t) => remainingRefundable(t) > 0);
-    put(sel, h("option", { value: "" }, open.length ? "Choose the original purchase"
+    put(sel, h("option", { value: "" }, open.length ? CHOOSE
       : list.length ? "Every purchase up to this date is fully refunded"
         : all.length ? "No purchases on or before this date" : "No purchases on this card yet"),
       ...list.map((t) => h("option", { value: t.source_txn_ref!, disabled: remainingRefundable(t) === 0 }, purchaseLabel(t))));
@@ -168,24 +281,37 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
   // Add a transaction
   // ---------------------------------------------------------------------------------------------
   const f = h("form", { class: "form grid2", autocomplete: "off" });
-  const cardSel = select("card_id", cardOptions(cards), defaultCard);
+  const cardSel = select("card_id", cardOptions(cards), startCard);
   const type = select("txn_type", [["PURCHASE", "Purchase"], ["REFUND", "Refund"], ["FEE", "Card fee"]], "PURCHASE");
   const feeNote = h("small", { class: "note" }, "For card charges such as annual, late-payment or processing fees. Card fees earn 0% rewards / cashback.");
   const typeField = field("Type", type);
   typeField.append(feeNote);
 
-  // merchant combobox: history + mappings + reward rules; the category is resolved by the pipeline from the merchant text
-  const mOptions = entryOptions(merchants);
-  const catHint = h("small", { class: "hint" });
-  const showCategory = (picked: ComboOption | null, text: string) => {
-    catHint.textContent = picked ? (picked.meta === RULE_ONLY ? "In your reward rules · no transactions yet" : `Known merchant · category ${picked.meta}`)
-      : text.trim() ? "New merchant · category comes from your merchant rules (otherwise OTHER)" : "";
+  // merchant combobox: history + mappings + reward rules. The category comes from the merchant's name alone, so what a purchase will get can be
+  // said here, as the server will decide it (merchantMap.ts), beside each merchant in the list too
+  const lookup = mapped && merchantLookup(mapped), preview = categoryPreview(merchants, mapped);
+  const mOptions = entryOptions(merchants).map((o, i) => ({ ...o,
+    meta: lookup?.(o.entry)?.category ?? (o.meta === RULE_ONLY ? RULE_ONLY : lookup ? OTHER : undefined),
+    entry: merchants[i]!.source === "MAPPING" ? o.value : o.entry })); // nobody has bought there yet, so there is no text to repeat, only the capitals it is kept in
+  /** What is sent for what is in the box. */
+  const merchantSent = () => entryText(mOptions, merchant.input.value.trim());
+  const catHint = h("small", { class: "hint", id: "txn-category" });
+  const catLine = h("div", { class: "row between", style: "min-height: 2.2rem; line-height: 1.3" }, catHint); // room for two lines and the button, so nothing moves when they come
+  const catButton = h("button", { type: "button", class: "btn sm outlined", style: "flex: none", onclick: () => {
+    const name = merchantSent(), before = merchants.find((m) => sameName(m.entry_text, name)); // what earlier ones there came with is a good guess
+    void setCategory(name, before?.category || OTHER).catch(toastError);
+  } }, "Set category…");
+  const showCategory = () => {
+    const name = merchantSent(), offer = type.value === "PURCHASE" && storedName(name) !== ""; // a refund has the category of its purchase, whatever its merchant is called
+    const orig = pickedOriginal();
+    catHint.textContent = type.value === "REFUND" ? (orig ? `Category ${displayCase(orig.category)}, as its purchase` : "") : preview(name);
+    if (offer && !catButton.parentElement) catLine.append(catButton); else if (!offer) catButton.remove();
   };
   const merchant = combobox("merchant", mOptions, {
     placeholder: mOptions.length ? "Search or type a merchant" : "e.g. Swiggy", maxLength: 200,
-    onChange: (v, p) => { showCategory(p, v); syncMcc(); syncRefund(false); },  // a pick fires no input event
+    onChange: () => { showCategory(); syncMcc(); syncRefund(false); },  // a pick fires no input event
   });
-  const merchantField = h("div", { class: "field" }, h("label", { class: "lbl", for: "txn-merchant" }, "Merchant"), merchant.el, catHint);
+  const merchantField = h("div", { class: "field" }, h("label", { class: "lbl", for: "txn-merchant" }, "Merchant"), merchant.el, catLine);
   merchant.input.id = "txn-merchant";
 
   const refSel = h("select", { name: "ref_txn_id" });
@@ -196,8 +322,24 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
   const emiBox = h("label", { class: "check" }, emiInput, h("span", null, "Convert to EMI"));
   const tenure = select("tenure", [], "");
   const tenureField = field("Tenure (months)", tenure);
-  const emiHint = h("small", { class: "hint" });
-  const emiRow = h("div", { class: "span2 emi-row" }, h("div", { class: "row wrap" }, emiBox, tenureField), emiHint);
+  const tenureRoom = slideRoom(), emiWhy = slideRoom({ id: "txn-emi-why", role: "status" });
+  emiInput.setAttribute("aria-describedby", "txn-emi-why");
+  const emiRow = h("div", { class: "emi-row" }, emiBox, tenureRoom.el, emiWhy.el);
+  /** The tenure is asked for only while the box is ticked. */
+  let tenureShown = false;
+  const syncTenure = () => {
+    const show = emiInput.checked;
+    tenure.disabled = !show;
+    if (show === tenureShown) return; // putting it in again would take the focus off it
+    tenureShown = show;
+    tenureRoom.replaceChildren(...(show ? [tenureField] : []));
+  };
+  let whyShown = "";
+  const showEmiWhy = (why: string) => {
+    if (why === whyShown) return;
+    whyShown = why;
+    emiWhy.replaceChildren(...(why ? [h("p", { class: "emi-why" }, h("strong", null, "Not available for this card. "), why)] : []));
+  };
 
   let tenureLoad = 0;
   const setTenures = (ts: number[]) => {
@@ -206,9 +348,9 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
     if (ts.map(String).includes(keep)) tenure.value = keep;
     emiInput.disabled = ts.length === 0;
     if (ts.length === 0) emiInput.checked = false;
-    emiHint.textContent = ts.length ? "" : "This card has no EMI tenures. Add them to the card in Setup.";
-    tenureField.hidden = !emiInput.checked;
-    tenure.disabled = !emiInput.checked;
+    emiBox.classList.toggle("unavailable", ts.length === 0);
+    showEmiWhy(ts.length ? "" : `${cardName(cardSel.value)} has no EMI tenures, so there is no number of months to choose. Add them to the card in Setup.`);
+    syncTenure();
   };
   /** Loads the selected card's configured tenures fresh from Setup (never a stale list). */
   const loadTenures = async () => {
@@ -223,12 +365,15 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
     } catch { /* keep the list from page load */ }
   };
 
-  // MCC: free 4-digit text (or blank); clicking it lists the codes known for the entered merchant. No maxLength: a
-  // too-long code is refused on save, never cut short.
-  const mcc = combobox("mcc_code", [], { placeholder: "e.g. 5411", inputMode: "numeric" });
-  mcc.input.id = "txn-mcc";
-  const mccHint = h("small", { class: "hint" });
-  const mccField = h("div", { class: "field" }, h("label", { class: "lbl", for: mcc.input.id }, "MCC (optional)"), mcc.el, mccHint);
+  // MCC: a 4-digit code (or blank); clicking it lists the codes known for the entered merchant. A code that is too long
+  // is refused as it is typed or pasted, never cut short to another one.
+  const mcc = combobox("mcc_code", [], { placeholder: "e.g. 5411", inputMode: "numeric", maxLength: MCC_LENGTH, onChange: () => mccWarning.show(mccTextError(mcc.input.value)) });
+  const mccWarning = inputWarning(mcc.input, "txn-mcc-error");
+  const mccHint = h("small", { class: "hint", id: "txn-mcc-hint" });
+  const mccField = boxed("MCC (optional)", mcc.input, "txn-mcc", mcc.el, mccHint, mccWarning.el);
+  mcc.input.setAttribute("aria-describedby", "txn-mcc-hint txn-mcc-error");
+  mcc.input.addEventListener("blur", () => mccWarning.show(mccSaveError(mcc.input.value)));
+  limitMccLength(mcc.input, () => mccWarning.show(MCC_DIGITS_ONLY), () => mccWarning.show(mccTextError(mcc.input.value)));
   function syncMcc(): void {
     const codes = mccSuggestions(merchants, merchant.input.value);
     mcc.setOptions(codes.map((c) => ({ value: c, label: c })));
@@ -240,13 +385,14 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
     const t = type.value as TxnType;
     mccField.hidden = t !== "PURCHASE";
     feeNote.hidden = t !== "FEE";
+    catHint.hidden = t === "FEE"; // which has no category
+    showCategory();
     refField.hidden = t !== "REFUND";
     emiRow.hidden = t !== "PURCHASE";
     if (t !== "PURCHASE") emiInput.checked = false;
-    tenureField.hidden = !emiInput.checked;
-    tenure.disabled = !emiInput.checked;
+    syncTenure();
   };
-  const dateIn = textInput("txn_date", todayIso(), { type: "date", required: true });
+  const dateIn = textInput("txn_date", stood?.date ?? today, { type: "date", required: true });
   const descIn = textInput("description", "", { maxLength: 100 });
   const submitBtn = h("button", { type: "submit", class: "btn primary" }, "Add transaction");
 
@@ -256,14 +402,13 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
   const MERCHANT_PH = merchant.input.placeholder;
   const amountIn = textInput("amount", "", { inputmode: "decimal", required: true, placeholder: AMOUNT_PLACEHOLDER });
   const amountHint = h("small", { class: "hint", id: "txn-amount-hint" });
-  const amountErr = h("small", { class: "field-error", id: "txn-amount-error", role: "alert", hidden: true });
+  const amountWarning = inputWarning(amountIn, "txn-amount-error");
   const overrideNote = (id: string) => h("small", { class: "override-note", id, hidden: true });
   const amountNote = overrideNote("txn-amount-note"), merchantNote = overrideNote("txn-merchant-note"), descNote = overrideNote("txn-desc-note");
   amountIn.setAttribute("aria-describedby", "txn-amount-hint txn-amount-note txn-amount-error");
-  merchant.input.setAttribute("aria-describedby", "txn-merchant-note");
+  merchant.input.setAttribute("aria-describedby", "txn-category txn-merchant-note");
   descIn.setAttribute("aria-describedby", "txn-desc-limit txn-desc-note");
-  const amountField = field("Amount ₹", amountIn);
-  amountField.append(amountHint, amountNote, amountErr);
+  const amountField = boxed("Amount ₹", amountIn, "txn-amount", amountIn, amountHint, amountNote, amountWarning.el);
   merchantField.append(merchantNote);
   const descField = field("Description (optional)", descIn);
   // Live limit hint directly under the box: muted until the 100th character, then in the error colour.
@@ -277,12 +422,11 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
   descIn.addEventListener("input", syncDescLimit);  // typing, pasting, deleting
   descField.append(descLimit, descNote);
 
-  const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
   const readFields = (): RefundFields => ({ merchant: merchant.input.value, description: descIn.value, amount: amountIn.value });
   const writeFields = (v: RefundFields) => {
     merchant.input.value = v.merchant; descIn.value = v.description; amountIn.value = v.amount;
     syncDescLimit();
-    showCategory(mOptions.find((o) => norm(o.value) === norm(v.merchant) || norm(o.label) === norm(v.merchant)) ?? null, v.merchant);
+    showCategory();
     syncMcc();
   };
   const setNote = (el: HTMLElement, text: string | null) => { el.textContent = text ?? ""; el.hidden = !text; };
@@ -292,11 +436,7 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
   /** Refundable purchases on/before the refund date and on the whole card; null while not in refund mode. */
   let refAvail: { onDate: number; onCard: number } | null = null;
   let loadSeq = 0;
-  const showAmountError = (msg: string | null) => {
-    amountErr.textContent = msg ?? "";
-    amountErr.hidden = !msg;
-    if (msg) amountIn.setAttribute("aria-invalid", "true"); else amountIn.removeAttribute("aria-invalid");
-  };
+  const showAmountError = amountWarning.show;
   /** No refundable purchase: disable the dependent fields + submit and empty them (no stale amount or placeholder). */
   const applyLock = () => {
     const lock = type.value === "REFUND" && refAvail ? refundLock(refAvail.onDate, refAvail.onCard) : { locked: false, dateLocked: false };
@@ -319,13 +459,13 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
     setNote(merchantNote, notes?.merchant ?? null);
     setNote(descNote, notes?.description ?? null);
     setNote(amountNote, notes?.amount ?? null);
-    showAmountError(orig && amountIn.value.trim() ? refundAmountError(amountIn.value, remainingRefundable(orig)) : null);
+    showAmountError(amountTextError(amountIn.value) ?? (orig && amountIn.value.trim() ? refundAmountError(amountIn.value, remainingRefundable(orig)) : null));
   };
   const loadOriginals = async (keep?: string) => {
-    const seq = ++loadSeq, card = cardSel.value;
-    const list = await fillPurchases(refSel, card, dateIn.value, keep);
+    const seq = ++loadSeq, card = cardSel.value, overtaken = () => seq !== loadSeq;
+    const list = await fillPurchases(refSel, card, dateIn.value, overtaken, keep);
     const all = await purchasesFor(card);
-    if (seq !== loadSeq || type.value !== "REFUND") return;  // superseded, or no longer a refund
+    if (!list || overtaken() || type.value !== "REFUND") return;  // superseded, or no longer a refund
     refOffered = list;
     if (!all) { refAvail = null; applyLock(); return; }  // not loaded: the picker says so; nothing is locked as "none"
     const open = (t: SilverTxn) => remainingRefundable(t) > 0;
@@ -357,10 +497,16 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
   });
   emiInput.addEventListener("change", () => { sync(); if (emiInput.checked) void loadTenures(); });
 
+  if (typed) {
+    if (isEntry(typed)) f.dataset.typed = "yes"; // main.ts asks before this is thrown away, as it did on the page before
+    if (cards.some((c) => c.card_id === typed.card)) cardSel.value = typed.card;
+    type.value = typed.type; dateIn.value = typed.date; mcc.input.value = typed.mcc;
+    writeFields(typed.fields);
+  }
   f.append(
     field("Card", cardSel), typeField,
     refField,  // refund: the original purchase first, since the amount pre-fill and bound depend on it
-    (() => { const d = field("Date", dateIn); d.append(futureNote(dateIn), datePaid); return d; })(),
+    boxed("Date", dateIn, "txn-date", dateBox(dateIn, "Date"), futureNote(dateIn), datePaid),
     amountField,
     merchantField,
     descField,
@@ -370,6 +516,8 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
   sync();
   syncPaid();
   setTenures(cards.find((c) => c.card_id === cardSel.value)?.emi.allowed_tenures_months ?? []);
+  if (typed?.emi && !emiInput.disabled) { emiInput.checked = true; tenure.value = typed.tenure; syncTenure(); }
+  if (typed?.type === "REFUND") void loadOriginals(typed.original);
 
   wire(f, async () => {
     const t = val(f, "txn_type") as TxnType;
@@ -382,11 +530,16 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
       const err = orig ? refundAmountError(amountIn.value, remainingRefundable(orig)) : null;
       if (err) { showAmountError(err); amountIn.focus(); return; }  // inline, nothing sent
     }
+    // said under the box it is about, nothing sent
+    const amountProblem = amountSaveError(amountIn.value), mccProblem = t === "PURCHASE" ? mccSaveError(mcc.input.value) : null;
+    showAmountError(amountProblem);
+    if (t === "PURCHASE") mccWarning.show(mccProblem);
+    if (amountProblem || mccProblem) { (amountProblem ? amountIn : mcc.input).focus(); return; }
     if (emi && !tenure.value) throw new ParseError("Choose an EMI tenure");
     const body: TransactionBody = {
       card_id: cardSel.value,
       txn_date: val(f, "txn_date"),
-      merchant: merchant.input.value.trim(),
+      merchant: entryText(mOptions, merchant.input.value.trim()),
       description: val(f, "description").trim(),
       amount_paise: parseRupeesToPaise(val(f, "amount")),
       txn_type: t,
@@ -397,7 +550,8 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
     };
     if (body.amount_paise === 0) throw new ParseError("Amount must be greater than ₹0");
     try {
-      await save(ctx, done(`The ${TYPE_LABEL[t].toLowerCase()} of ${formatPaise(body.amount_paise)}`, t === "REFUND" ? "recorded" : "added"), () => api.addTransaction(uid, body));
+      await save(ctx, done(`The ${TYPE_LABEL[t].toLowerCase()} of ${formatPaise(body.amount_paise)}`, t === "REFUND" ? "recorded" : "added"), () => api.addTransaction(uid, body),
+        (stored) => handOn(stored ? { ...readTyped(), type: "PURCHASE", fields: NO_FIELDS, mcc: "", emi: false, tenure: "", original: "" } : readTyped()));
     } catch (e) {
       // the API's refund bound / original-purchase checks: shown next to the amount, like the local check
       if (t === "REFUND" && e instanceof ApiError && e.status === 422 && typeof e.detail === "string") {
@@ -412,25 +566,39 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
   // ---------------------------------------------------------------------------------------------
   // Record a card payment
   // ---------------------------------------------------------------------------------------------
-  const payCard = select("card_id", cardOptions(cards), defaultCard);
-  const payDate = textInput("payment_date", todayIso(), { type: "date", required: true });
+  const payCard = select("card_id", cardOptions(cards), startPayCard);
+  const payDate = textInput("payment_date", stood?.payDate ?? today, { type: "date", required: true });
   const payPaid = paidNote();
   const syncPayPaid = () => showPaid(payPaid, payCard.value, payDate.value);
   payCard.addEventListener("change", syncPayPaid);
   payDate.addEventListener("change", syncPayPaid);
   payDate.addEventListener("input", syncPayPaid);
-  const payDateField = field("Payment date", payDate);
-  payDateField.append(futureNote(payDate), payPaid);
+  if (typed && cards.some((c) => c.card_id === typed.payment.card)) payCard.value = typed.payment.card;
+  if (typed) payDate.value = typed.payment.date;
+  for (const el of [cardSel, dateIn, payCard, payDate]) {
+    el.dataset.stays = "yes"; // main.ts does not ask about it: it is not lost while the page is there, and nothing was typed yet
+    for (const type of ["input", "change"]) el.addEventListener(type, keepStand);
+  }
+  const payDateField = boxed("Payment date", payDate, "pay-date", dateBox(payDate, "Payment date"), futureNote(payDate), payPaid);
   syncPayPaid();
+  const payAmount = textInput("amount", "", { inputmode: "decimal", required: true, placeholder: AMOUNT_PLACEHOLDER });
+  payAmount.value = typed?.payment.amount ?? "";
+  const payWarning = inputWarning(payAmount, "pay-amount-error");
+  payAmount.setAttribute("aria-describedby", "pay-amount-error");
+  payAmount.addEventListener("input", () => payWarning.show(amountTextError(payAmount.value)));
   const pf = h("form", { class: "form grid2", autocomplete: "off" },
     field("Card", payCard),
-    field("Amount ₹", textInput("amount", "", { inputmode: "decimal", required: true })),
+    boxed("Amount ₹", payAmount, "pay-amount", payAmount, payWarning.el),
     payDateField,
     h("div", { class: "row end span2" }, h("button", { type: "submit", class: "btn primary" }, "Record payment")));
   wire(pf, async () => {
+    const problem = amountSaveError(payAmount.value);
+    payWarning.show(problem);
+    if (problem) { payAmount.focus(); return; }
     const paise = parseRupeesToPaise(val(pf, "amount"));
     if (paise === 0) throw new ParseError("Amount must be greater than ₹0");
-    await save(ctx, done(`The payment of ${formatPaise(paise)}`, "recorded"), () => api.recordPayment(uid, val(pf, "card_id"), paise, val(pf, "payment_date") || undefined));
+    await save(ctx, done(`The payment of ${formatPaise(paise)}`, "recorded"), () => api.recordPayment(uid, val(pf, "card_id"), paise, val(pf, "payment_date") || undefined),
+      (stored) => { const now = readTyped(); handOn(stored ? { ...now, payment: { ...now.payment, amount: "" } } : now); });
   });
 
   // ---------------------------------------------------------------------------------------------
@@ -502,11 +670,15 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
       void Promise.all([chosen.text(), loadRecorded()]).then(([text]) => {
         const grid = parseCsv(text);
         if (grid.length < 2) { toast("warn", "Nothing to import", ["The file has no data rows."]); return; }
-        const mapping = detectMapping(grid);
+        const mapping = detectMapping(grid), rows = grid.length - mapping.headerRow - 1;
         state = { name: chosen.name, original: chosen, grid, overrides: {}, mapping, rows: [], edited: false, pinned: pinnedColumns(mapping) };
         colFields = new Map();
         colGrid.replaceChildren();
-        host.replaceChildren(colBox, matchedLine, body);
+        // first of all, so that nobody matches columns and corrects rows of a file that is then refused
+        const tooLong = rows > MAX_IMPORT_ROWS ? [h("div", { class: "banner warn", role: "status" },
+          h("strong", null, `This file has ${grouped(rows)} rows. One import takes at most ${grouped(MAX_IMPORT_ROWS)}.`),
+          h("div", null, "Split it into smaller files before you correct anything below."))] : [];
+        host.replaceChildren(...tooLong, colBox, matchedLine, body);
         analyse();
       }, () => toast("error", "Could not read the file", ["Save it as UTF-8 CSV and try again."]));
     });
@@ -549,9 +721,9 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
 
     /** A refund row's original-purchase picker: purchases of this file dated on or before it, then recorded ones. */
     const fillImportPicker = async (sel: HTMLSelectElement, r: ImportRow): Promise<void> => {
-      sel.replaceChildren(h("option", { value: "" }, "Loading…"));
-      sel.disabled = true;
-      const loaded = await purchasesFor(r.card_id);
+      const here = awaitPurchases(sel);
+      const loaded = await purchasesFor(r.card_id), none = loaded ? "" : await whyNone();
+      here();
       if (!state || !sel.isConnected) return;
       const onCard = loaded ?? [];
       const batch = batchOf(state.rows, recorded);
@@ -562,8 +734,8 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
       const open = listed.filter((t) => left(t) > 0).length + inFile.filter((p) => p.refundable > 0).length;
       const anyOnCard = onCard.length > 0 || state.rows.some((p) => p.txn_type === "PURCHASE" && !p.skip && p.card_id === r.card_id);
       const current = linkValue(r, batch);
-      put(sel, h("option", { value: "" }, open ? "Choose the original purchase"
-        : !loaded && !inFile.length ? NOT_LOADED
+      put(sel, h("option", { value: "" }, open ? CHOOSE
+        : !loaded && !inFile.length ? none
         : listed.length || inFile.length ? "Every purchase up to this date is fully refunded"
           : anyOnCard ? "No purchases on or before this date" : "No purchases on this card yet"),
         inFile.length ? h("optgroup", { label: "In this file" },
@@ -624,7 +796,7 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
               : cur.unlinked ? badge("UNLINKED REFUND", "ok") : badge("READY", "ok")),
           cur.issues.length ? h("ul", { class: "issues" }, cur.issues.map((x) => h("li", null, x))) : null,
           cur.skip ? null : h("div", { class: "form grid2 flag-fields" },
-            (() => { const d = field("Date", date); d.append(futureNote(date)); return d; })(), field("Amount ₹", amt), field("Type", typeSel),
+            boxed("Date", date, `import-date-${cur.line}`, dateBox(date, `Date, line ${cur.line}`), futureNote(date)), field("Amount ₹", amt), field("Type", typeSel),
             hasMcc ? field("MCC (optional)", mcc) : null,
             cur.txn_type === "REFUND" ? field("Original purchase", refPick) : null),
           h("div", { class: "row wrap flag-actions" },
@@ -645,10 +817,11 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
       const ready = state.rows.filter((r) => !r.skip && !r.issues.length).length;
       const flagged = state.rows.filter((r) => !r.skip && r.issues.length).length;
       const skipped = state.rows.filter((r) => r.skip).length;
-      put(summary,         h("strong", null, `${ready} ready`),
-        flagged ? h("span", { class: "warn-text" }, ` · ${flagged} need attention (left out unless fixed)`) : null,
-        skipped ? h("span", { class: "muted" }, ` · ${skipped} skipped`) : null);
-      importNow.textContent = `Import ${ready} row${ready === 1 ? "" : "s"}`;
+      put(summary, h("strong", null, `${grouped(ready)} ready`),
+        ready > MAX_IMPORT_ROWS ? h("span", { class: "warn-text" }, ` · more than the ${grouped(MAX_IMPORT_ROWS)} that one import takes`) : null,
+        flagged ? h("span", { class: "warn-text" }, ` · ${grouped(flagged)} need attention (left out unless fixed)`) : null,
+        skipped ? h("span", { class: "muted" }, ` · ${grouped(skipped)} skipped`) : null);
+      importNow.textContent = `Import ${grouped(ready)} row${ready === 1 ? "" : "s"}`;
       importNow.disabled = ready === 0;
     };
 
@@ -664,7 +837,7 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
         const name = state.name;
         refused.replaceChildren();
         const sent = upload === state.original ? state.rows : uploadedRows(state.rows);  // the server's "row N" is sent[N - 1]
-        try { await save(ctx, done(`“${name}”`, "imported"), () => api.uploadCsv(uid, upload, undefined, true)); } catch (e) {
+        try { await save(ctx, done(`“${name}”`, "imported"), () => api.uploadCsv(uid, upload, undefined, true), () => handOn(readTyped())); } catch (e) {
           const why = fileProblem(e, upload.name);
           const problems = why === null ? uploadProblems(e, (n) => sent[n - 1]?.line) : null;
           if (why !== null) refused.replaceChildren(fileProblemView<HTMLElement>(h, name, why, () => ctx.go(QUARANTINE_ROUTE)));
@@ -687,7 +860,7 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
         m.missing.length ? null : h("div", { class: "stack tight" },
           summary,
           flaggedIdx.length ? h("div", { class: "flag-list" }, flaggedIdx.map((i) => rowEditor(i))) : null,
-          ready.length ? disclosure(`Show ${ready.length} ready row${ready.length === 1 ? "" : "s"}`, table([
+          ready.length ? disclosure(`Show ${grouped(ready.length)} ready row${ready.length === 1 ? "" : "s"}`, table([
             { head: "Date", cell: (r: ImportRow) => shortDate(r.txn_date) },
             { head: "Merchant", cell: (r) => r.merchant || "—" },
             ...(hasCategory ? [{ head: "Category", cell: (r: ImportRow) => r.category || "—" }] : []),
@@ -706,7 +879,7 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
       h("p", { class: "muted" }, "Bulk-add transactions from a card statement. Rows that read cleanly go straight in; only unclear rows are shown for a quick fix."),
       h("div", { class: "form grid2" },
         field("Statement for card", impCard, "Used for rows without a card column"),
-        field("CSV file", file, "Max 5 MB")),
+        field("CSV file", file, `Max 5 MB and ${grouped(MAX_IMPORT_ROWS)} rows. Split a longer statement into several files.`)),
       reference, host);
   }
 
@@ -716,7 +889,7 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
   const PAGE = 25;
   const historyList = h("ul", { class: "items txn-list", "aria-label": "Transactions, newest first" });
   const historyFoot = h("div", { class: "row end" });
-  const historyHost = h("div", { class: "history" }, h("p", { class: "muted" }, "Loading…"));
+  const historyHost = h("div", { class: "history" }, skeleton<HTMLElement>(h, rows)), historyPlace = placeIn<HTMLElement>(h, historyHost);
   const filterSel = select("history_card", [["", "All cards"], ...cardOptions(cards)], "");
   filterSel.classList.add("filter-select");
   filterSel.setAttribute("aria-label", "Show transactions of");
@@ -724,34 +897,28 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
   const label = (t: SilverTxn) => (t.txn_type === "PAYMENT" ? "Card payment" : t.merchant_raw || t.merchant_key);
   const signed = (t: SilverTxn) => (t.txn_type === "PURCHASE" || t.txn_type === "FEE" ? t.amount_paise : -t.amount_paise);
 
-  async function deleteTxn(t: SilverTxn): Promise<void> {
+  async function deleteTxn(t: SilverTxn, opener: HTMLElement | null): Promise<void> {
     if (t.refund_count > 0) {
       toast("warn", "Delete the refund first", [`${t.refund_count} refund${t.refund_count === 1 ? " points" : "s point"} at this purchase. Delete ${t.refund_count === 1 ? "it" : "them"}, then the purchase.`], 8000);
       return;
     }
-    const what = `${TYPE_LABEL[t.txn_type].toLowerCase()} of ${formatPaise(t.amount_paise)}`;
-    const effects = [
-      `Removes the ${what}${t.txn_type === "PAYMENT" ? "" : ` at ${label(t)}`} on ${shortDate(t.txn_date)}.`,
-      t.is_emi_converted ? `Its EMI plan and all ${t.emi_tenure_months} instalments (posted and upcoming) go with it.` : "",
-      t.txn_type === "PURCHASE" ? "Its rewards are removed, and any reward cap room it used is freed for other spend." : "",
-      t.txn_type === "REFUND" ? "The rewards it reversed are restored." : "",
-      "Statements, balances and rewards are recalculated. This cannot be undone.",
-    ].filter(Boolean).join(" ");
-    if (!(await confirmDialog(`Delete this ${TYPE_LABEL[t.txn_type].toLowerCase()}?`, effects, "Delete", true))) return;
+    if (!(await askDelete(t, opener))) return;
+    // the forms, or a file under Import CSV with what was corrected in it
+    if ((isEntry(readTyped()) || fileChosen()) && !(await confirmDialog(deleteDiscards.title, deleteDiscards.body, deleteDiscards.confirm, true))) return;
     try {
       const res = await api.deleteTransaction(uid, t.txn_id);
       toastRun(res, done(`The ${TYPE_LABEL[t.txn_type].toLowerCase()} of ${formatPaise(t.amount_paise)}`, "deleted"));
       await ctx.refresh();
     } catch (e) {
-      if (runFromError(e)) await ctx.refresh();
+      if (isFailedRun(e)) await ctx.refresh();
       throw e;
     }
   }
 
   /** EMI schedule of one purchase, loaded when the user asks for it. */
-  function emiDetail(t: SilverTxn, host: HTMLElement): Promise<void> {
-    // a failure is said here, with Retry, rather than in a toast
-    return loadInto<HTMLElement, EmiRow[]>(h, (n) => host.replaceChildren(n), "The schedule",
+  function emiDetail(t: SilverTxn, show: (n: HTMLElement) => void): Promise<void> {
+    // a failure is said here, with Retry, rather than in a toast; the bars are as many as the instalments, so it opens once, to its height
+    return loadInto<HTMLElement, EmiRow[]>(h, { wait: () => show(skeleton<HTMLElement>(h, t.emi_tenure_months ?? 3)), show }, "The schedule",
       async () => (await api.emiSchedules(uid, { txn_id: t.txn_id })).data, (rows) => {
       const posted = rows.filter((r) => r.is_posted);
       const next = rows.find((r) => !r.is_posted);
@@ -771,155 +938,193 @@ export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
     });
   }
 
-  // Reward-ledger entries per transaction, read once with the history (display only; a failure just leaves them out).
+  // Reward-ledger entries per transaction, read once with the history (display only; a failure just leaves them out). Not
+  // loaded is also a ledger that a failed update left empty: it does not say that a purchase earned nothing.
   let ledger = new Map<string, LedgerEntry[]>();
   let ledgerLoaded = false;
 
-  /** The receipt slip: a native modal dialog that fades and settles in, and plays that back before it is removed.
-   *  Esc, a click on the backdrop and the header × all go through one close(), which runs once. Focus returns to the
-   *  row's ⋮ button. */
-  function showDetails(t: SilverTxn, opener: HTMLElement | null): void {
-    const slip = slipFor(t as TxnRow, { title: label(t), date: shortDate(t.txn_date), cardName: cardName(t.card_id) }, ledger.get(t.txn_id), ledgerLoaded);
-    const dlg = h("dialog", { class: "slip", "aria-labelledby": "slip-title" });
+  /** A small modal about one row: it fades and settles in, and plays that back before it is removed. Esc, a click on the
+   *  backdrop and the buttons inside all go through one close(), which runs once and then calls `closed`. */
+  function slipDialog(t: SilverTxn, attrs: Record<string, string>, build: (close: () => void) => HTMLElement, closed: () => void): HTMLDialogElement {
+    const dlg = h("dialog", { class: `slip txn-page tone-${dialogTone(t)}`, ...attrs });
     let closing = false;
     const close = () => {
       if (closing) return;
       closing = true;
       dlg.classList.remove("open");
-      const finish = () => { dlg.close(); dlg.remove(); opener?.focus(); };
+      const finish = () => { dlg.close(); dlg.remove(); closed(); };
       if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) { finish(); return; }
       let ended = false;
       const end = () => { if (!ended) { ended = true; finish(); } };
       dlg.addEventListener("transitionend", (e) => { if (e.target === dlg) end(); }, { once: false });
       setTimeout(end, SLIP_MS + 60);
     };
-    dlg.append(slipView<HTMLElement>(h, slip, close));
+    dlg.append(build(close));
     dlg.addEventListener("cancel", (e) => { e.preventDefault(); close(); });  // Esc
-    dlg.addEventListener("click", (e) => { if (e.target === dlg) close(); });  // the backdrop is the dialog itself
+    closeBeside(dlg, close);
     document.body.append(dlg);
     dlg.showModal();
-    const desc = dlg.querySelector<HTMLElement>(".slip-desc"), more = dlg.querySelector<HTMLButtonElement>(".slip-more");
-    if (desc && more) wireReadMore(desc, more);  // measured on screen: the button appears only for text cut at 2 lines
     requestAnimationFrame(() => requestAnimationFrame(() => { if (!closing) dlg.classList.add("open"); }));
+    return dlg;
   }
 
+  /** What is known of one transaction. Focus returns to the row's ⋮ button. */
+  function showDetails(t: SilverTxn, opener: HTMLElement | null): void {
+    const slip = slipFor(t as TxnRow, { title: label(t), date: shortDate(t.txn_date), cardName: cardName(t.card_id) }, ledger.get(t.txn_id), ledgerLoaded);
+    const dlg = slipDialog(t, { "aria-labelledby": "slip-title" }, (close) => slipView<HTMLElement>(h, slip, close), () => opener?.focus());
+    const desc = dlg.querySelector<HTMLElement>(".slip-desc"), more = dlg.querySelector<HTMLButtonElement>(".slip-more");
+    if (desc && more) wireReadMore(desc, more);  // measured on screen: the button appears only for text cut at 2 lines
+  }
+
+  /** Whether to go through with a delete. Cancel is first, so it has the focus. */
+  const askDelete = (t: SilverTxn, opener: HTMLElement | null): Promise<boolean> => new Promise((resolve) => {
+    let agreed = false;
+    const row = { type: TYPE_LABEL[t.txn_type], name: label(t), amount: formatPaise(t.amount_paise), date: shortDate(t.txn_date), emiMonths: t.is_emi_converted ? t.emi_tenure_months : null };
+    slipDialog(t, { class: "slip txn-page tone-late", role: "alertdialog", "aria-labelledby": "delete-title", "aria-describedby": "delete-line" },
+      (close) => deleteView<HTMLElement>(h, row, close, () => { agreed = true; close(); }), () => { opener?.focus(); resolve(agreed); });
+  });
+
   function txnItem(t: SilverTxn): HTMLElement {
-    const detail = h("div", { class: "emi-detail", hidden: true, id: `emi-${t.txn_id}` });
-    let detailLoaded = false;
-    const toggle = t.is_emi_converted
-      ? h("button", { type: "button", class: "btn sm ghost emi-toggle", "aria-expanded": "false", "aria-controls": detail.id }, "Schedule ▸")
-      : null;
+    const detailId = `emi-${t.txn_id}`, room = t.is_emi_converted ? slideRoom({ id: detailId }) : null;
+    let open = false, content: HTMLElement | null = null; // what was loaded last: a second look asks for nothing
+    const showDetail = () => room?.replaceChildren(...(open && content ? [content] : []));
+    const toggle = room ? h("button", { type: "button", class: "btn sm ghost fold emi-toggle", "aria-expanded": "false", "aria-controls": detailId }, "Schedule") : null;
     toggle?.addEventListener("click", () => {
-      const open = detail.hidden;
-      detail.hidden = !open;
+      open = !open;
       toggle.setAttribute("aria-expanded", String(open));
-      toggle.textContent = open ? "Schedule ▾" : "Schedule ▸";
-      if (open && !detailLoaded) { detailLoaded = true; void emiDetail(t, detail).catch(() => { detailLoaded = false; }); }
+      if (content) showDetail();
+      else if (open) void emiDetail(t, (n) => { content = h("div", { class: "emi-detail" }, n); showDetail(); }).catch(() => { content = null; });
     });
-    const amount = signed(t);
+    const amount = signed(t), category = categoryOf(t), mcc = mccBadge<HTMLElement>(h, t as TxnRow);
+    const named = () => (t.ref_txn_id ? all.find((p) => p.txn_id === t.ref_txn_id) : null) ?? t; // a linked refund has the category of its purchase, so that is the one to set
     const menu: HTMLElement = kebab(`Actions for ${label(t)} on ${shortDate(t.txn_date)}`, [
       { label: "View Details", run: () => showDetails(t, menu.querySelector<HTMLElement>(".kebab-btn")) },
-      { label: "Delete…", danger: true, run: () => deleteTxn(t) }]);
-    return h("li", { class: "item txn-item" },
+      ...(category && storedName(named().merchant_raw ?? "") ? [{ label: "Set category…", run: () => setCategory(named().merchant_raw!, category) }] : []), // it goes by the name
+      { label: "Delete…", danger: true, run: () => deleteTxn(t, menu.querySelector<HTMLElement>(".kebab-btn")) }]);
+    return h("li", { class: `item txn-item tone-${txnTone(t)}` },
       h("div", { class: "item-main" },
         h("div", { class: "item-title" },
           h("span", { class: "txn-name" }, label(t)),
-          t.txn_type !== "PURCHASE" ? badge(t.is_unlinked_refund ? "Refund · unlinked" : TYPE_LABEL[t.txn_type], t.txn_type === "PAYMENT" || t.txn_type === "REFUND" ? "ok" : "warn") : null),
+          t.txn_type !== "PURCHASE" ? badge(t.is_unlinked_refund ? "Refund · unlinked" : TYPE_LABEL[t.txn_type], "tone-badge") : null),
         h("div", { class: "txn-meta muted" }, `${shortDate(t.txn_date)} · ${cardName(t.card_id)}`),
-        h("div", { class: "txn-tags" }, mccBadge<HTMLElement>(h, t as TxnRow)),
-        toggle),
-      h("div", { class: `txn-amt num${amount < 0 ? " credit" : ""}` }, formatPaise(amount)),
+        category || mcc || toggle ? h("div", { class: "txn-tags" }, category ? badge(category, "category") : null, mcc, toggle) : null),
+      h("div", { class: "txn-amt num" }, formatPaise(amount)),
       menu,
-      detail);
+      room?.el);
   }
 
   // Fix 3A: the card's (or every card's) history is loaded once, then filtered and sorted here; "Show more" pages
   // the sorted result, so order never depends on which server page a row came from.
-  let all: SilverTxn[] = [];
-  let shown = PAGE;
-  let filter: HistoryFilter = { ...NO_FILTER };
-  const sortSel = select("history_sort", SORT_OPTIONS, "date_desc");
+  const was = ctx.desk.get("history") as HistoryView | undefined;
+  let all: SilverTxn[] = [], gone = false;
+  let shown = was?.shown ?? PAGE;
+  let filter: HistoryFilter = { ...(was?.filter ?? NO_FILTER) };
+  if (was && cards.some((c) => c.card_id === was.card)) filterSel.value = was.card;
+  const sortSel = select("history_sort", SORT_OPTIONS, was?.sort ?? "date_desc");
   sortSel.classList.add("filter-select");
   sortSel.setAttribute("aria-label", "Sort transactions");
-  const fType = select("f_type", [["", "All types"], ...(Object.entries(TYPE_NAMES) as [string, string][])], "");
+  const fType = select("f_type", [["", "All types"], ...(Object.entries(TYPE_NAMES) as [string, string][])], filter.type);
   const fCat = select("f_category", [["", "All categories"]], "");
   const fMerchantBox = combobox("f_merchant", [], { placeholder: "Choose or search a merchant", onChange: () => onFilter() });
   const fMerchant = fMerchantBox.input;
   fMerchant.id = "history-merchant";
+  fMerchant.value = filter.merchant;
   const fMerchantField = h("div", { class: "field" }, h("label", { class: "lbl", for: fMerchant.id }, "Merchant"), fMerchantBox.el);
-  const fFrom = textInput("f_from", "", { type: "date" });
-  const fTo = textInput("f_to", "", { type: "date" });
+  const fFrom = textInput("f_from", filter.from, { type: "date" });
+  const fTo = textInput("f_to", filter.to, { type: "date" });
   const clearBtn = h("button", { type: "button", class: "btn ghost sm" }, "Clear filters");
-  const filterBox = h("details", { class: "disclosure history-filters" },
-    h("summary", null, "Filter"),
-    h("div", { class: "disclosure-body form grid2" },
-      field("Type", fType), field("Category", fCat), fMerchantField,
-      h("div", { class: "row wrap date-range" }, field("From", fFrom), field("To", fTo)),
-      h("div", { class: "row end span2" }, clearBtn)));
+  const filterForm = h("div", { class: "form grid2 history-filters" },
+    field("Type", fType), field("Category", fCat), fMerchantField,
+    h("div", { class: "row wrap date-range" }, boxed("From", fFrom, "history-from", dateBox(fFrom, "From")), boxed("To", fTo, "history-to", dateBox(fTo, "To"))),
+    h("div", { class: "row end span2" }, clearBtn));
+  const filterRoom = slideRoom({ id: "history-filters" });
+  const filterBtn = h("button", { type: "button", class: "btn sm ghost fold", "aria-expanded": "false", "aria-controls": "history-filters" }, "Filter");
+  const showFilter = (open: boolean): void => {
+    filterBtn.setAttribute("aria-expanded", String(open));
+    filterRoom.replaceChildren(...(open ? [filterForm] : [])); // the choices are kept, and still apply, while it is closed
+  };
+  filterBtn.addEventListener("click", () => { showFilter(filterBtn.getAttribute("aria-expanded") !== "true"); keepView(); });
+  if (was?.open) showFilter(true);
+  const keepView = (): void => {
+    ctx.desk.set("history", { card: filterSel.value, sort: sortSel.value as SortKey, filter, open: filterBtn.getAttribute("aria-expanded") === "true", shown } satisfies HistoryView);
+  };
   const readFilter = (): HistoryFilter => ({ type: fType.value as HistoryFilter["type"], category: fCat.value, merchant: fMerchant.value, from: fFrom.value, to: fTo.value });
 
   const renderHistory = () => {
+    keepView();
     const rows = sortHistory(filterHistory(all, filter), sortSel.value as SortKey);
     const n = filterCount(filter);
-    (filterBox.querySelector("summary") as HTMLElement).textContent = n ? `Filter (${n})` : "Filter";
+    filterBtn.textContent = n ? `Filter (${n})` : "Filter";
+    filterBtn.classList.toggle("on", n > 0);
     historyList.setAttribute("aria-label", `Transactions, ${SORT_OPTIONS.find(([k]) => k === sortSel.value)![1].toLowerCase()}`);
-    if (!all.length) { put(historyHost, empty(filterSel.value ? "No transactions on this card yet." : "No transactions yet. Add one above or import a statement.")); return; }
+    if (!all.length) { put(historyHost, empty(gone ? NO_TRANSACTIONS : filterSel.value ? "No transactions on this card yet." : "No transactions yet. Add one above or import a statement.")); return; }
     if (!rows.length) { put(historyHost, empty("No transactions match these filters.", h("button", { type: "button", class: "btn sm", onclick: () => clearBtn.click() }, "Clear filters"))); return; }
+    const count = h("p", { class: "muted list-count" });
+    const foot = (): void => {
+      put(historyFoot, rows.length > shown ? h("button", { type: "button", class: "btn sm", onclick: () => {
+        const next = shown;
+        shown += PAGE;
+        historyList.append(...rows.slice(next, shown).map(txnItem)); // the rows that are there stay, with what is folded open in them
+        foot();
+        keepView();
+        historyList.children[next]?.querySelector<HTMLElement>(".kebab-btn")?.focus({ preventScroll: true }); // the button has gone: go on from the first new row
+      } }, "Show more") : null);
+      count.textContent = `Showing ${Math.min(shown, rows.length)} of ${rows.length}${n ? ` (of ${all.length} in total)` : ""}`;
+    };
     historyList.replaceChildren(...rows.slice(0, shown).map(txnItem));
-    const more = rows.length > shown;
-    put(historyFoot, more ? h("button", { type: "button", class: "btn sm", onclick: () => { shown += PAGE; renderHistory(); } }, "Show more") : null);
-    put(historyHost, historyList, historyFoot,
-      h("p", { class: "muted list-count" }, `Showing ${Math.min(shown, rows.length)} of ${rows.length}${n ? ` (of ${all.length} in total)` : ""}`));
+    foot();
+    put(historyHost, historyList, historyFoot, count);
   };
-  const loadHistory = async () => {
-    const out: SilverTxn[] = [];
-    for (let off = 0; ; off += 1000) {  // the read caps one page at 1000 rows
-      const env = await api.transactions(uid, { card_id: filterSel.value || undefined, limit: 1000, offset: off });
-      out.push(...env.data);
-      if (env.data.length < 1000) break;
-    }
-    all = out;
-    try {  // display only: no toast when the reward ledger cannot be read
-      const entries: LedgerEntry[] = [];
-      for (let off = 0; ; off += 1000) {
-        const env = await api.rewardLedger(uid, { card_id: filterSel.value || undefined, offset: off });
-        entries.push(...env.data);
-        if (env.data.length < 1000) break;
-      }
-      ledger = ledgerByTxn(entries);
-      ledgerLoaded = true;
-    } catch { ledger = new Map(); ledgerLoaded = false; }
-    const keep = fCat.value;
+  /** The history of one card, or of all, with what is known of its rewards (display only: nothing is said when that cannot be read). */
+  const readHistory = (card_id: string): Promise<[SilverTxn[], LedgerEntry[] | null]> => Promise.all([
+    readAll((offset) => api.transactions(uid, { card_id: card_id || undefined, limit: READ_LIMIT, offset })),
+    readAll((offset) => api.rewardLedger(uid, { card_id: card_id || undefined, offset })).catch(() => null)]);
+  let turn = 0, first = filterSel.value ? undefined : coming?.history;
+  /** `anew`: of another card, so from its first page on. */
+  const loadHistory = async (anew: boolean): Promise<void> => {
+    const mine = ++turn, known = first;
+    first = undefined; // Retry, and a card chosen later, ask anew
+    const [transactions, entries] = await (known ?? readHistory(filterSel.value));
+    const missing = !transactions.length && (await unlisted);
+    if (mine !== turn) return; // another card was chosen meanwhile
+    all = transactions; gone = missing;
+    ledger = entries ? ledgerByTxn(entries) : new Map();
+    ledgerLoaded = entries !== null;
+    if (!entries?.length) void coming?.failed().then((failed) => { if (failed && mine === turn) ledgerLoaded = false; }); // the rows do not wait for it
+    const keep = fCat.value || filter.category;
     fCat.replaceChildren(...[["", "All categories"], ...categoriesIn(all).map((c) => [c, c])].map(([v, l]) => h("option", { value: v }, l)));
     fCat.value = categoriesIn(all).includes(keep) ? keep : "";
-    fMerchantBox.setOptions([...new Set(all.map(merchantName))].sort((a, b) => a.localeCompare(b)).map((v) => ({ value: v, label: v })));
+    fMerchantBox.setOptions([...new Set(all.map((t) => displayCase(merchantName(t))))].sort((a, b) => a.localeCompare(b)).map((v) => ({ value: v, label: v })));
     filter = readFilter();
-    shown = PAGE;
+    if (anew) shown = PAGE;
+    historyHost.removeAttribute("aria-busy");
     renderHistory();
   };
   const onFilter = () => { filter = readFilter(); shown = PAGE; renderHistory(); };
   for (const el of [fType, fCat, fFrom, fTo]) el.addEventListener("change", onFilter);
   sortSel.addEventListener("change", () => { shown = PAGE; renderHistory(); });
   clearBtn.addEventListener("click", () => { for (const el of [fType, fCat, fMerchant, fFrom, fTo]) el.value = ""; onFilter(); });
-  // a failed load replaces the list (never the previous card's rows under the new choice), with the reason and Retry
-  const reloadHistory = (): void => {
-    put(historyHost, h("p", { class: "muted" }, "Loading…"));
-    void loadHistory().catch((e: unknown) => put(historyHost, loadError<HTMLElement>(h, "Transactions", e, reloadHistory)));
+  // what is there stays, faded, until the rows of the new choice have come; a failed load takes its place, with the reason and Retry
+  const reloadHistory = async (anew: boolean): Promise<void> => {
+    const mine = turn + 1;
+    historyPlace.wait();
+    try { await loadHistory(anew); } catch (e) { if (mine === turn) historyPlace.show(loadError<HTMLElement>(h, "Transactions", e, () => void reloadHistory(anew))); }
   };
-  filterSel.addEventListener("change", reloadHistory);
-  reloadHistory();
+  filterSel.addEventListener("change", () => void reloadHistory(true));
+  coming?.later(reloadHistory(false));
   root.append(
     h("div", { class: "row between wrap page-head" },
       h("h1", null, "Transactions"),
       importBtn),
     importPanel,
-    h("section", { class: "panel" }, h("h2", null, "Add a transaction"), f),
-    h("section", { class: "panel" }, h("h2", null, "Record a card payment"), pf,
-      h("p", { class: "muted" }, "To settle a whole statement in one go, use “Mark cleared” on a billed cycle in Overview.")),
+    h("div", { class: "txn-entry" },
+      h("section", { class: "panel band tone-spend" }, bandHead("Add a transaction", "New entry", "A purchase, a refund or a card fee."), f),
+      h("section", { class: "panel band tone-clear" }, bandHead("Record a card payment", TYPE_LABEL.PAYMENT, "Money you paid to the card."), pf,
+        h("p", { class: "muted" }, "To settle a whole statement in one go, use “Mark cleared” on a billed cycle in Overview."))),
     h("section", { class: "panel" },
       h("div", { class: "row between wrap history-head" }, h("h2", null, "Transaction history"),
-        h("div", { class: "row wrap history-controls" }, cards.length > 1 ? filterSel : null, sortSel)),
-      filterBox,
+        h("div", { class: "row wrap history-controls" }, cards.length > 1 ? filterSel : null, sortSel, filterBtn)),
+      filterRoom.el,
       historyHost));
   return root;
 }

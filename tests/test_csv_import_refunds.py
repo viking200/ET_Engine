@@ -223,6 +223,65 @@ def test_api_upload_links_same_file_refund_and_adds_unlinked_refund(tmp_path):
         assert r2.status_code == 422 and "600.00 still refundable" in r2.text
 
 
+def test_linked_refund_shows_the_category_of_its_purchase_and_an_unlinked_one_its_own(tmp_path):
+    """A refund entered by hand has no category of its own, and its merchant may be typed another way: wherever it is
+    read it is in the category of the purchase it reverses. What is shown changes no reward."""
+    with TestClient(create_app(":memory:", sql_dir=SQL_DIR, inbox_dir=tmp_path / "inbox")) as c:
+        assert c.post("/users", json={"user_id": "alice", "display_name": "Alice"}).status_code == 201
+        assert c.post("/users/alice/cards", json={
+            "card_id": "C1", "display_name": "My Card", "issuer": "Bank", "cycle_start_day": 1,
+            "due_days_after_cycle_end": 15, "reward_unit": "CASHBACK", "unit_value_paise_num": 1,
+            "unit_value_paise_den": 1}).status_code == 201
+        for rule in ({"rule_id": "U", "rule_name": "Bills", "match_type": "CATEGORY", "match_value": "UTILITIES",
+                      "reward_rate_bps": 500, "is_capped": True, "cap_amount_paise": 100_000,
+                      "cap_window_type": "CYCLE", "cap_group": "BILLS"},
+                     {"rule_id": "R", "rule_name": "Base", "match_type": "DEFAULT", "reward_rate_bps": 100}):
+            r = c.post("/users/alice/reward-rules", json={"card_id": "C1", **rule})
+            assert r.status_code == 201, r.text
+        statement = "\n".join([
+            ",".join(HEADER + ["mcc_code"]),
+            "C1,2026-07-01,,Phone Company,,799,PURCHASE,csv-p,,,,Utilities,,4814",
+            "C1,2026-07-02,,Phone Company,,50,REFUND,csv-u,,,,,true,",
+            "C1,2026-07-03,,Phone Company,,40,REFUND,csv-s,csv-p,,,Shopping,,",  # its own line says something else
+        ]) + "\n"
+        r = c.post("/users/alice/ingest/csv", files={"file": ("s.csv", statement.encode(), "text/csv")},
+                   data={"as_of": "2026-07-31"})
+        assert r.status_code == 200, r.text
+        r = c.post("/users/alice/transactions", json={
+            "card_id": "C1", "txn_date": "2026-07-05", "merchant": "Phone Co Reversal", "amount_paise": 10_000,
+            "txn_type": "REFUND", "ref_txn_id": "csv-p", "as_of": "2026-07-31"})
+        assert r.status_code == 200, r.text
+        manual = r.json()["txn_ref"]
+        assert r.json()["transaction"]["category"] == "UTILITIES"  # as the answer to the save has it too
+
+        def look() -> tuple[dict[str, str], dict[str, str]]:
+            """The category of each row in the history, and of each in the rewards ledger, by reference."""
+            rows = c.get("/users/alice/silver/transactions").json()["data"]
+            ref = {t["txn_id"]: t["source_txn_ref"] for t in rows}
+            return ({t["source_txn_ref"]: t["category"] for t in rows},
+                    {ref[e["txn_id"]]: e["category"] for e in c.get("/users/alice/gold/reward-ledger").json()["data"]})
+
+        want = {"csv-p": "UTILITIES", manual: "UTILITIES", "csv-s": "UTILITIES", "csv-u": "OTHER"}
+        assert look() == (want, want)
+        only = c.get("/users/alice/silver/transactions", params={"card_id": "C1", "txn_type": "REFUND"}).json()["data"]
+        assert {t["source_txn_ref"]: t["category"] for t in only} == {k: v for k, v in want.items() if k != "csv-p"}
+        assert {t["merchant_raw"] for t in only} == {"Phone Company", "Phone Co Reversal"}  # the name stays its own
+        led = {e["txn_id"]: e for e in c.get("/users/alice/gold/reward-ledger").json()["data"]}
+        txns = {t["source_txn_ref"]: t for t in c.get("/users/alice/silver/transactions").json()["data"]}
+        # 5% of 799 is 39.95, and 5% of the 40 and the 100 goes back; the unlinked one takes 1% of its own 50
+        assert {k: (led[txns[k]["txn_id"]]["rule_id"], led[txns[k]["txn_id"]]["signed_reward_paise"]) for k in want} == {
+            "csv-p": ("U", 3_995), "csv-s": ("U", -200), manual: ("U", -500), "csv-u": ("R", -50)}
+        (cap,) = c.get("/users/alice/gold/cap-usage").json()["data"]
+        assert (cap["categories"], cap["merchants"]) == (["UTILITIES"], ["PHONE COMPANY"])  # nothing was bought in OTHER
+
+        # a mapping of the purchase's merchant takes its refunds along, whatever they are called
+        assert c.post("/users/alice/merchant-map", json={
+            "map_id": "M1", "match_kind": "EXACT", "merchant_pattern": "phone company", "priority": 10,
+            "canonical_merchant": "Phone Company", "category": "Telecom"}).status_code == 201
+        assert c.post("/users/alice/pipeline/run", json={"as_of": "2026-07-31"}).status_code == 200
+        assert look() == (dict.fromkeys(want, "TELECOM"),) * 2
+
+
 # --- schema upgrade of an older database file ------------------------------------------------------------------------
 _OLD = {
     "02_": [("    category_raw         VARCHAR,                       -- statement's own category (optional; fallback when unmapped)\n", ""),

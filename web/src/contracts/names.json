@@ -1,0 +1,51 @@
+{
+ "stored": [
+  ["  food   &  dining ", "FOOD & DINING", "case and spaces"],
+  ["Food\u00a0&\tDining", "FOOD & DINING", "a no-break space and a tab are spaces"],
+  ["food/dining", "FOOD/DINING", "punctuation stays"],
+  ["App_Orders", "APP_ORDERS", "an underscore stays"],
+  ["&", "&", "punctuation alone: and"],
+  ["/", "/", "punctuation alone: slash"],
+  ["stra\u00dfe", "STRASSE", "one letter can be two in upper case"],
+  ["caf\u00e9", "CAF\u00c9", "an accent typed with its letter"],
+  ["cafe\u0301", "CAFE\u0301", "an accent typed after its letter"],
+  ["दाल", "दाल", "vowel signs stay: lentils"],
+  ["दिल", "दिल", "vowel signs stay: heart"],
+  ["  चाय   नाश्ता ", "चाय नाश्ता", "spaces between Devanagari words"],
+  ["\u2615\ufe0f Coffee", "\u2615\ufe0f COFFEE", "an emoji stays, with the mark that makes it one"]
+ ],
+ "alike": [
+  ["TAKEAWAY", "TAKE AWAY", "a space"],
+  ["APP ORDERS", "APP-ORDERS", "a hyphen"],
+  ["APP_ORDERS", "APP ORDERS", "an underscore"],
+  ["APP ORDERS", "APPORDERS", "no space"],
+  ["FOOD & DINING", "FOOD/DINING", "& and / between words"],
+  ["BILLS", "BILL", "a final s"],
+  ["CABS", "CAB", "a final s after three letters"],
+  ["CAF\u00c9", "CAFE\u0301", "an accent with its letter, or after it"],
+  ["CAF\u00c9", "CAFE \u0301", "an accent set apart, as in text from a PDF"],
+  ["चाय नाश्ता", "चाय-नाश्ता", "a hyphen between Devanagari words"],
+  ["\u092a\u093f\u095b\u094d\u095b\u093e", "\u092a\u093f\u091c\u093c\u094d\u091c\u093c\u093e", "a nukta with its letter, or after it"],
+  ["\u0930\u0915\u094d\u0937\u093e", "\u0930\u0915\u094d\u200d\u0937\u093e", "an invisible joiner"],
+  ["\u2615 COFFEE", "\u2615\ufe0f COFFEE", "an emoji with or without its invisible mark"],
+  ["\u2764\ufe0f HEALTH", "HEALTH", "an emoji or none"],
+  ["1\ufe0f\u20e3 NEEDS", "1 NEEDS", "a digit in a box"]
+ ],
+ "different": [
+  ["DINING", "RESTAURANTS", "other words"],
+  ["TRIP 1", "TRIP 2", "a number"],
+  ["GAS", "GA", "a short name keeps its s"],
+  ["GLASS", "GLAS", "only one s goes"],
+  ["FOOD & DINING", "FOOD AND DINING", "& is not read as a word"],
+  ["GROCERIES", "GROCERY", "ies"],
+  ["दाल", "दिल", "vowel signs: lentils, heart"],
+  ["दाल", "दल", "a vowel sign or none: lentils, team"],
+  ["फल", "फूल", "a vowel sign or none: fruit, flowers"],
+  ["पान", "पानी", "a last vowel sign: betel, water"],
+  ["பால்", "பல்", "Tamil vowel signs: milk, tooth"],
+  ["CAFE\u0301", "CAFE", "an accent after its letter, or none"],
+  ["CAF\u00c9", "CAFE", "an accent with its letter, or none"],
+  ["&", "/", "nothing but punctuation"],
+  ["\u2764\ufe0f", "\u2600\ufe0f", "nothing but an emoji"]
+ ]
+}

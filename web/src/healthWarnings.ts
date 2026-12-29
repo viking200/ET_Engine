@@ -74,10 +74,3 @@ export function runBadge(status: string, activeWarnings: number): { label: strin
   }
   return { label: RUN_STATUS_LABEL[status] ?? "Unknown", kind: status.toLowerCase().replace(/_/g, "-") };
 }
-
-/** The footer's count: the latest update's warnings not dismissed. `mismatches` is read only for the MCC check. */
-export async function activeWarningCount(userId: string, warnings: readonly DqResult[], mismatches: () => Promise<MccMismatch[]>): Promise<number> {
-  if (!warnings.length) return 0;
-  const found = warnings.some((w) => w.check_name === MCC_CHECK) ? await mismatches().catch(() => [] as MccMismatch[]) : [];
-  return latestUpdate.active(userId, dqWarnings(warnings, found)).length;
-}

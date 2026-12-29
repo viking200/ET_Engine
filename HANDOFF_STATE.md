@@ -3,9 +3,424 @@
 ## Status
 **Phase 1, Phase 2, Stage 3A and Stage 3B complete and passing (2026-12-16).**
 **DE hardening in progress: PR B to PR G are merged to `main` (`311e385`, 2026-12-21). Next: not chosen yet.**
-Baseline on `main`: **515 pytest** (509 + 6 from PR G), **595/595 vitest**, `npm --prefix web run build` green.
-Sections below headed "uncommitted" were written before their commit; all of that work is now on `main`, except the
-Overview section and the five Budget Plotter sections directly below.
+**V3 hardening (V3-1 to V3-7) and the MatchKey pass after it are complete, committed and pushed on
+`feat/budget-draft-persistence` (`defc179`, 2026-12-26), not merged to `main` yet.**
+Baseline on the branch: **756 pytest**, **1364/1364 vitest**, typecheck and web build green. On `main` (`efb53ad`, PR #16, up to
+`4cc3a79`): 620 pytest, 941 vitest.
+Older sections still headed "uncommitted" (Overview Phase 3.2 and below), or with a "Next" that says to commit, were written
+before their commit; all of that work is on `main`.
+
+**Next:** manual QA, then a pull request to `main`.
+
+## Open items after V3 (none blocks the pull request)
+- **Cut merchant list (V3-5):** `dataset.merchant_categories` has the 1,000 merchants used last and does not say when it was
+  cut, so a category change of one that was left out can go unnoticed. An indicator needs a new `dataset` field.
+  - How many left-out merchants a saved draft keeps is parked at 0: they are dropped on save.
+  - One exception: a category whose merchants are all left out keeps its last list (`rebased` in `budgetBaseline.ts`).
+- **Two rules that differ only in spaces:** one card may hold both as active rules (`models.RuleTarget` keeps typed spaces,
+  `models.MatchKey` does not). Among rules of one rank, the one written as the purchase has it applies. DQ warns only when their
+  MCC lists differ. Refusing the second on save would change `test_mcc.py` and needs a decision on pairs already stored.
+- **One mapping (V3-4):** `GET /merchant-map/{map_id}` stays endpoint-only: a contract, and on purpose no call in `api.ts`.
+- **Alerts without the lock (V3-3):** without Web Locks, or after the 2 s wait, tabs do not take turns at `localStorage`. The
+  same alert sent twice shows once (same tag); of two different ones sent at the same moment, one record can be lost, so
+  that alert may go out again.
+- **Commit title:** `01dbf6b` (V3-6) keeps its original remote subject, `<commit-message>`. Deferred to PR/merge cleanup.
+
+## Two reports after Pass C (2026-12-29, uncommitted)
+**2135/2135 vitest** (2133 + 2, 64 files), typecheck and web build green. Frontend only; pytest was not run.
+- **"Next payment" with the wrong month:** not reproduced, and its code is unchanged. Month, amount and date are read from one row (`oldestUnpaid`); the reported data now has two regression tests.
+- **"Set category…" lists:** they take their own place on every width (about two and a half rows) and move the notice and the buttons down. Nothing lies under them any more.
+
+## Pass C: many cards, every day (C1 to C4, 2026-12-29, committed `a4f9e54`)
+From the same audit (F5, F7, F8). **2133/2133 vitest** (2087 + 46, 64 files), typecheck and web build green; **239/239 pytest** in the four files that were asked for (no change; the
+full suite was not run). Frontend only: no SQL, config, contract, alert or service worker change. C5 (service worker) is not done and not approved.
+- **Overview goes by urgency** (`byUrgency` in `cycleView.ts`): longest overdue, then by due date, then the rest; strips and statements in the same order. With several cards a line on top names
+  the next statement to pay and counts the cards that owe. **No sum over cards**, there or anywhere: a credit on one does not pay another. Cards without statements are listed by name.
+  At most three unpaid statements are on view (the newest); the fold over the rest says that it holds unpaid ones. Folds and "Mark cleared" name their card, because cards change places.
+- **Entry forms:** the card and the date of both are kept in `ctx.desk` ("stand") until the page is left; a date nobody chose stays "today". What is typed in one form survives a save in the other,
+  and an entry the server took back (failed run) is there again.
+- **Leaving with something half typed** goes through `createLeaveGuard` (`homeGuard.ts`): links, buttons, Back and Forward. It goes back first and asks then. For that every history entry carries a
+  number (`history.state.place`): **keep it when calling `replaceState`.** Back out of the app, a reload and closing the tab are asked about by the browser (`beforeunload`).
+- **A new day:** `dayCatchUp.ts` runs the catch-up again when the tab is seen on another day, and draws the page anew by the way that waits for whoever is typing.
+- **Setup:** coverage and System Health come right after the cards. Rules stand under their card, folded once there are more than 10 in all (`RULES_OPEN`).
+
+## "Set category…" patch (2026-12-29, uncommitted, on top of the section below)
+**805/805 pytest** (no change), **2087/2087 vitest** (2076 + 11, 62 files), typecheck and web build green (74 modules). Frontend only.
+- **"DiningBookmyshow"** came from typing on after a pick, and on one column from a click on "Merchant name" that hit the Category list lying over it. The boxes never shared state.
+  `careful: true` in `combobox` (it replaces `onFocus: false`): a pick, or the first click into the box, selects its text, so typing replaces it. The list stays until a click elsewhere is over.
+- **No list lies over a box or a button.** "Applies to" is three radio buttons (`setup-choice`), not a dropdown. The two lists belong to the part that scrolls (`.setup-merchant .combo-list`) and take
+  their own place there (at first in one column only; see "Two reports after Pass C").
+- **An unknown category cannot be saved until "Create “…” as a new category" is ticked** (`make` in `MerchantValues`, for that name only; the box stands above the buttons). One that is a known category with a
+  merchant's name on its end, nothing between them, is refused (`runTogether`) and left out of the list. The dialog for a reward rule still takes any category as typed.
+- `fakeDom.ts` now has a capture phase, as a browser has.
+
+## Fixes after testing Passes A and B (2026-12-29, uncommitted)
+**805/805 pytest** (804 + 1), **2076/2076 vitest** (2066 + 10, 62 files), typecheck and web build green (74 modules). No SQL, config, contract, silver or gold change.
+- **A linked refund is shown in the category of its purchase** (`_TXN_COLUMNS` in `api.py`): in `GET /silver/transactions` and in the answer to a save, as the rewards ledger and the
+  Budget Plotter had it already. `silver_transactions.category` of the refund stays its own (OTHER when entered by hand): **read it through the API, not from the table.** Linked clawbacks no
+  longer add a category or merchant to a cap's list. An unlinked refund keeps its own category, and rewards are worked out as before.
+- **"Set category…"**: the text under "Starts with" / "Contains" may be for another merchant than the purchase it was opened from. That is remarked on, not refused. Remarks and
+  the notice follow the text after a pause in typing. The two boxes with a list are in the last row, and their lists (`careful` in `combobox`) open for a click, a key or a letter only.
+
+## Pass B: merchants with a category (2026-12-28, committed `e066867`)
+From the same audit (F1). **804/804 pytest** (770 + 34), **2066/2066 vitest** (1999 + 67, 62 files), typecheck and web build green (74 modules). No SQL, contract,
+API or `style.css` change. Checked in headless Edge and Chrome on scratch data; Overview, Rewards, Budget Plotter, System Health and Quarantine are the same as before, word for word and box for box.
+- **Was:** a purchase entered by hand was always OTHER, and no screen could change that. The mapping API had been without one since Stage 3A.
+- **"Set category…"** in the ⋮ menu of a purchase or refund, and beside the preview in the entry form. **Merchants** in Setup lists the mappings, to change or remove them.
+  Both open one form: `openMerchant` in `pages/setup.ts`. A change saves through the four mapping calls of `api.ts`. The form always says that past purchases, rewards and caps
+  are recalculated, and that a saved budget draft may ask again.
+- **`merchantMap.ts`** says beforehand which mapping decides about a name: a copy of `silver._resolve_merchants`, for the preview only. The rows of `SAMPLES` in
+  `merchantMap.test.ts` also run in `tests/test_match_key.py`, on the real one. **Change the rule in silver only together with it, and add a row.**
+- **Priorities are not asked for.** The form gives them (`rank`): an exact name 0, else the longer text first, so an exception holds whatever is set for the rest. Beside a mapping with a
+  number of its own (a file, the API) that says less, it takes the number before that one.
+- **A mapping always sets the merchant's name too.** "Starts with" and "contains" put all their purchases under one name, and merchant rules go by it. The form says which rule that brings or takes.
+- **What is typed in the two entry forms is kept** when a category is saved (`ctx.desk`, `data-typed`). A chosen import file cannot be: it is asked first.
+- **Dead rules** (`config_loader.lint_config`): only a merchant rule whose merchant a mapping calls something else is reported, with that name. A rule no mapping mentions is not dead, and of a category
+  rule it cannot be said, because the check does not see which categories the statements have.
+- **Next:** a decision on Pass C (Overview by urgency, the entry form, a tab left open, Setup grouped by card).
+
+## Pass A: the pages say only what is true (2026-12-28, committed `07bf50a`)
+From the site audit of the same day (`.claude_reports/full_website_audit_report.md`, not in git). **1999/1999 vitest** (1929 + 70, 61 files), typecheck and web
+build green (73 modules). No Python, SQL, contract or API change. Checked in headless Edge and Chrome on scratch data; outside Transactions and Rewards every word
+of the pages is the same as before, for eight profiles.
+- **Reads** (`readWhole` in `pageReads.ts`): every list but Quarantine (paged by itself) is read to its end, now also statements, EMI instalments and the purchases
+  a refund can name. It keeps the first answer's envelope. Every answer names its run: when that changes on the way, the list is begun again; after four tries the
+  page says "CardLedger is busy" instead of a mix. The server sorts by card and never says that there are more rows, so a new list belongs in `READS`, through this.
+- **After an update that failed** (`failedUpdate.ts` has all the words and "Try again"): `silver.py` clears the statements and rewards before it works them out, so
+  they may be whole, old or gone. A run still marked `RUNNING` was cut off and counts as failed (`createHealthFeed`), as in the Budget Plotter and the alerts. An
+  empty page says so instead of "nothing yet" or ₹0.00. "Try again" (`POST /pipeline/run`) is in the callout, and on System Health, which has none. It draws the
+  page anew, so it asks first when something is typed there. Reloading does not repair it: the catch-up at the start only compares dates.
+- **Caps** (`endedCaps` in `rewardsView.ts`): a window exists from its first purchase on, so the newest one of a cap can be long over. Such a one is grey,
+  "unused" instead of "left", and never the fullest. Only dates are compared; a billing cycle's end comes from its statement row. A running window is never put
+  under "older periods", not even by one a purchase is dated ahead in.
+- **Import:** the 1,000-row limit is beside the file box and said before any work. It is a copy of `DEFAULT_MAX_ROWS` (a test compares them), and the server's can be
+  changed by `CARDLEDGER_MAX_UPLOAD_ROWS`, which the page cannot see: so it warns and does not refuse.
+- **Categories:** the hint under Merchant no longer says that a reward rule sets one. By hand it is OTHER unless a merchant mapping sets one (a screen for those came
+  with Pass B, above).
+- **Tests:** `pageTruth.test.ts` draws whole pages from a stand-in server with awkward data. 25 of its 30 tests fail on the code before this pass.
+
+## App shell: panel, looks, avatars, warnings, and pages that open without a flash (2026-12-28, uncommitted)
+Four passes; this describes how it is now. **1925/1925 vitest** (1613 + 312, 59 files), typecheck and web build green (72 modules). No Python, SQL, contract or API
+change. Checked in headless Edge and Chrome; every word, figure, box and control of the seven pages is the same as before the fourth pass, for eight profiles.
+
+**How a page comes up** (no page ever starts blank or says "Loading…"):
+- `pageReads.ts` keeps the last answer to each read in this tab's memory. A page that was open before is drawn from that at once; the server is asked again
+  meanwhile, and only if it says something else is the page drawn anew. **Every save empties it**, and an answer older than 10 minutes is not shown. Pages read
+  through `ctx.read(name)`, not through `api`; a new read goes into `READS`, and into `NEEDS` in `main.ts` (asked ahead when a link is pointed at; a test compares).
+- `FRAMES` in `main.ts` has the frame of every route: the page's own headings and panels, with bars after 150 ms (`--bars-after` = `BARS_AFTER_MS`, also under
+  reduced motion). A new route needs one (`pageFrames.test.ts`). `pageShape.ts` remembers list lengths and block heights, numbers only (`cc.shape.<user_id>`),
+  so a frame is as large as its page and nothing moves.
+- `pageStage.ts` decides what goes up when: a visit shows the frame at the next paint only if something is awaited; a save leaves the page until the new one is
+  whole; a change made elsewhere waits while someone types or has something open. On a reload the workspace stands before the profile is confirmed.
+- **Alerts are sent only after `ctx.confirmed()`**, never about kept figures. A part that comes later goes through `ctx.later()`.
+- `pageKeep.ts` finds the focused control and the open folds again on a page that is drawn anew; `ctx.desk` keeps what a page wants back (the history's filters).
+
+**The shell**
+- **One element** (`.rail`) holds the links to six pages, System Health the last of them, and the profile at its foot. From 1240px it is docked under the bar,
+  with labels or as icons only (`cc.rail`). Below that it is a drawer over a scrim. 1240px because the pages lay themselves out by the *window's* width
+  and their widest layout starts at 1000px. `DOCK_QUERY` and the media query in `style.css` must stay equal (a test compares them).
+- With icons only, `.rail-tip` gives the name of what is pointed at or reached with the keyboard. The browser's `title` is only on the chip of a wide panel.
+- **Quarantine** (`#/quarantine`) is not in the panel. System Health leads there and a link above its heading leads back; `PARENT` in `main.ts` keeps System
+  Health marked meanwhile (`aria-current="true"`, not `"page"`).
+- **While the drawer is open** the page is `inert` and does not scroll (`html.nav-open`). `endShell()` gives it back before another view is drawn. Escape closes
+  the profile menu or a dialog first, then the drawer. The scrollbar is always there (`html:has(.shell)`), so nothing moves sideways between pages.
+- **Top bar:** sticky, 3.5rem (`--bar`), as high as the entry screen's strip. `scroll-padding-top` keeps what is scrolled to from ending up under it.
+- **Pop-ups:** `closeBeside` in `ui.ts` is the one rule for a click next to a dialog (a form with something typed stays). The ⋮ menu has arrow keys, Home and End,
+  and closes on Escape, Tab and a click elsewhere. `busy()` gives the focus back to its button. The profile menu is placed by CSS alone (`menuPosition.ts` is gone).
+
+**Looks**
+- **Light and Dark** (`data-theme`, `cc.theme`), and **how dark**: Soft, Slate, Pitch (`data-dark`, `cc.darkLevel`). The button in the top bar is the only thing
+  that changes the mode. The profile menu picks the level, in Dark only; in Light it says nothing about it, and the level is kept. Slate is
+  `:root[data-theme="dark"]` itself; Soft and Pitch are whole blocks of tokens over it. `themes.test.ts` holds the order, the contrast, the edges, and the copies of
+  the canvases in `index.html` and `themes.ts`. What an earlier version kept (`dim`, `black`) is read as Soft and Pitch in `index.html` only. A colour test runs over
+  all four looks with `it.each(THEME_RULES)`. **Write `[data-theme="light"]` for a rule of Light only, never "not dark".** Pitch has no washes and no visible shadows.
+- Light is stronger in the workspace than on the entry screen, by one block for all pages and their dialogs (`:is(.layered, .slip)`, `STRONG_PAGES` in the tests).
+- **While a look changes** (520 ms circle) the browser gives clicks to the bare page. `handOn` in `state.ts` ends the animation and passes the click on, also one
+  that began during it and is let go after it; `themeReveal.ts` ends the newest animation, not the one the handler belongs to.
+- **Profile badge** (`avatars.ts`): the initials, a crisp accent edge and, on the profile that is on, one still halo (`--halo`, set per look; it stays inside the
+  free room around the badge). There is nothing to pick: four sets of avatars were tried and turned down. A pick from then (`cc.avatar.<user_id>`) is never read;
+  it is removed when the app opens and when the profile is deleted.
+
+**The checks on the data**
+- **One reading** (`ctx.health()`) per drawing of a page. From it come
+  - the **callout** above the page (`.callout-host`): coral when the update failed or found errors, amber for warnings and setup checks not dismissed. Not on
+    System Health; Setup leaves out the missing base rule, which it says itself. × hides it for the visit while it says the same (`cc.calloutHidden`); a failed
+    update cannot be hidden. On a phone a warning is its title only. It took the place of the red banner (`dqBanner.ts` is gone);
+  - the **count** on the panel's link, and the **card** last on every page but System Health (Setup has it among its own panels).
+
+**Tests:** `fakeDom.ts` is a small stand-in for a document (no layout), for tests that draw a page or press keys for real; `fakeEl.ts` stays for the pure views.
+- **What this changes in the sections below:** no page has a light look, a `::before` canvas or an entrance animation of its own any more; Setup's health panel is
+  `healthCard.ts`; there is no footer; the pages do not call `api` for what they show at first.
+
+## Setup: tables, form checks, dialogs, coverage (2026-12-28, committed `3da1387`)
+Three passes; this describes how it is now. **1613/1613 vitest** (1539 + 74), typecheck and web build green; new `tests/test_setup_limits.py` 14 passed. No Python source, SQL, contract or
+API change. Checked in headless Edge and Chrome against the build before it: the same entries in both store the same cards and rules.
+- **Files:** `setupForm.ts` (what is wrong with a box, when it is said, what is sent), `setupView.ts` (rows, coverage, health, delete
+  question), `pages/setup.ts` (wiring). The first two are pure and tested without a DOM.
+- **Checks under each box:** a value is refused exactly when it was before (the parsers of `money.ts` and `mcc.ts` decide); a test runs the old
+  form's rules beside the new ones. What typing on cannot make right is said at once, the rest when the box is left. Each box keeps one
+  line of its own, so Save never moves. Remarks (amber, blue) stop nothing.
+- **Limits** (names 120, day 31, due 60, tenure 120) are copies of those in `models.py`; `tests/test_setup_limits.py` fails when one side changes.
+- **Save** is off (dashed) while something is missing or wrong, and the line beside it says what and goes there. An edit without changes can
+  still be saved, because System Health tells people to do that to recalculate. While a new one is typed in, the line reads "Typing…" until the
+  box is left, a name is picked or 700 ms pass (`createTyping`); Save works meanwhile, since a button that is off would swallow the click.
+- **A new form asks for nothing until someone begins** (types, picks, leaves a box or presses Enter); until then the line reads "Boxes marked
+  optional can stay empty." One object per opening (`createAttempt`) knows that and which boxes were left; closing the dialog ends it.
+- **An empty box that is asked for** shows no example (`exampleFor`), so none passes for a name. The boxes are read again when the focus moves and
+  before the buttons are reached, because a browser can fill one in without an event.
+- **Changed on purpose:** a new rule starts without a rate (it was 0); a second active rule for the same name on one card is refused in the
+  form (the server refuses it anyway); a name longer than 120 characters is marked, not cut.
+- **Names** in capitals are shown in normal casing (`displayCase`); the kept name is what is sent.
+- **Dialogs** are `dialog.slip` through `openSlip`, which takes `beside: false` for a form: a click next to it does not close it. The notice of
+  a save waits until the dialog has closed.
+- **Setup coverage** counts active cards that have rules, a base rule, a limit and EMI terms, with at most one line per kind however many
+  cards. A base rule dismissed in System Health is not suggested again. A rule that is switched off reads "inactive", never "no rule".
+- **"Inactive" is said once:** by the heading ("1 inactive", "All 3 inactive") when it is true of every row, else by a badge on the rows it is true of.
+- **System Health** has a panel here, so the link at the foot of the page is hidden on Setup only (`.content:has(> .setup-page) ~ .foot`).
+- **Light mode** has the values Rewards has, in a third copy of them (`.rewards-page`, `.budget-page`, `.setup-page`); tests keep them equal.
+- **Left as it was:** Escape and Cancel drop what was typed without asking.
+
+## Budget Plotter: guards, callout, months, draft buttons (2026-12-26, committed `380606f`)
+Five passes; this describes how it is now. **1539/1539 vitest** (1494 + 45), typecheck and web build green;
+`tests/test_budget_advisor.py` 114 passed (it reads two of the changed files). No Python, SQL, contract, API or budget calculation
+change. Checked in headless Edge and Chrome against the build before it.
+- **Target boxes** (`targetProblem` in `budgetView.ts`): each box has its own line. Letters, too many decimals and too large an
+  amount are named while typing; zero and a range upside down once the box is left. It only words things: `parseTarget` still
+  decides. The example and hint for "to" follow "from". The place under a box keeps two lines (three
+  below 360px), so no button moves under a click.
+- **Draft:** a pill (`draftBadge`) says none, unsaved, saved, not ready or needs attention. "Unsaved changes" shows exactly while
+  Save draft can be pressed; then the button is filled teal. Delete draft has a coral surface and edge while there is a draft to
+  delete, and the amber `removed` toast. Either one is dashed and grey when off. What is stored, and when, is as before.
+- **Months over target** (`OVER_BANDS`, `overBand`): four colours by the count itself, 0 / 1 / 2 / 3 and more, not by the share of the
+  window. Three or more is crimson and filled (`--severe*`, used on this page only). The word under the figure names the band. Every tile
+  has three lines, so they are equally high and their lines stand level.
+- **Caps and priorities:** while no category is Low there is no cap, and the callout says so (`savingsText`, `uncoveredText`). The
+  suggested priority is marked in the dropdown ("High (Suggested)"), always: also while it is the one picked.
+- **The list of a priority** opens under its box, or above it when all of it fits among the rows, so never over "Priority order"
+  (`@position-try --budget-above` in `style.css`). With room on neither side the page scrolls by what is missing (`keepListWhole` in
+  `selectKeys.ts`). The other dropdowns still open to the side with more room, which is the browser's own rule.
+- **Toasts of this page take turns** (`toastInTurn` in `ui.ts`, `banner.ts`): one that is up leaves in 180 ms before the next comes;
+  of several in a row only the last is shown. With reduced motion they swap at once. Every other page swaps at once, as before.
+- **Details of a category** is a `dialog.slip` like the one of a transaction, through `openSlip` in `ui.ts`. It leaves out the typical
+  month, which is on the row. Its backdrop is darker than the shared one and blurred, because it opens over rows as wide as the
+  page (`.budget-page.slip::backdrop`). The first blur after a browser start takes about 0.2 s to prepare, whatever its
+  size; later ones cost nothing. Transactions still has a copy of its own (`slipDialog`); the two could become one when that page is next worked on.
+- **Native menus in a capture:** a stale load, not this page. `web/public/sw.js` answers `/` from its cache and refreshes it
+  behind, so the first load after a production build is the build before it. Open: whether to ask the network first.
+- **"Apply suggested tiers"** changes the plan on screen at once and stores nothing; a line beside it says so.
+- **Months:** a badge only for "Left out" and "Not over yet" (the current month); the count is in a pill. When one is left out the server takes the next
+  older one in, so the count in the plan can stay the same.
+- **Merchant names** go through `displayCase`; the stored name is still what is sent.
+- **"How this is worked out"** is the last panel, in three groups, and stays open when the plan is redrawn.
+- **Light mode** has the values Rewards has, in a rule of its own (`:root:not([data-theme="dark"]) .budget-page`). A test keeps
+  the two equal: change both.
+
+## Rewards: strip, cap meters, ledger (2026-12-26, committed `606d7f6`)
+Rebuilt, revamped and polished the same day; this describes how it is now. **1494/1494 vitest** (1462 + 32), typecheck and web build
+green. pytest not run: no Python, SQL, contract or API change. Checked in headless Edge against the build before it.
+- **Cap meter** (`capMeter` in `rewardsView.ts`): three zones that part at 75% and 90%. In words: Near cap, Almost used up, Cap
+  reached (only when nothing is left). The bar is solid boxes on purpose: drawn with gradients, 17 of them stalled the page.
+- **Periods** (`splitPeriods`): the newest window of each cap (card + cap group + window type) is shown, the others are behind "Show
+  older periods". Window keys of every type sort by time as text, so no type is special-cased. No window is merged or dropped.
+- **Strip:** the violet figure is marked "All time", with whose rewards and since which month. It is the whole ledger, not the
+  filters below it. Earned, zero, reversed and unsettled are counted by what an entry gave, so they match the lists and tags.
+- **Ledger:** newest first, 25 at a time. A dot and a word for accrual or reversal; tags only for capped, partly capped and
+  unsettled. Entries that gave nothing are in a closed fold (`splitEntries`), paged on their own. "Clawback" reads "Reversal" on
+  this page; the API value is unchanged.
+- **Left for a detail view:** the rate and eligible spend of an entry are no longer on the page (the API still sends them).
+- **Light mode** has values of its own here (`:root:not([data-theme="dark"]) .rewards-page`): canvas, hairlines, small print,
+  shadows, tints, and dark marks on the meter. Dark mode uses those of `:root`.
+- **Filters:** a chip per set dropdown takes it back; "Clear all" from two on.
+- **Open, for the backend session:** fixes to how several cards are queried and added up. Nothing was changed for it here.
+- **Reads:** ledger and caps are read past the server's 1,000 rows per answer (a rolling 90-day cap has a window per purchase day).
+- **Shared look:** dropdown and pill rules moved from `.txn-page` to `.layered`. Transactions renders as before.
+
+## Transactions: merchant casing, removal toasts (2026-12-26)
+**1462/1462 vitest** (1458 + 4), web build green. pytest not run: no Python, SQL, contract or API change.
+- **Merchant list** (`combo.ts`): options read as they are then entered; names all in capitals are shown in normal casing
+  (`displayCase`). `entryText` still sends the merchant's own text, so what is stored does not change.
+- **Toast kind `removed`** (`actionToast.ts`): amber, for "deleted" / "removed from" acknowledgements on every page.
+
+## Transactions final polish: focus cue, delete, toast (2026-12-26)
+**1458/1458 vitest** (1455 + 3), web build green. pytest not run: no Python, SQL, contract or API change.
+- **Focus cue:** underline, glow and tinted label on every box in use but the amounts. To take it out: delete the block between
+  the `FOCUS CUE` comments in `style.css`, the class `focus-cue` in `pages/transactions.ts` and its tests in
+  `transactionsView.test.ts`.
+- **Delete question:** coral whatever is deleted; Delete filled, Cancel outlined and focused first.
+- **Toast:** teal, amber, coral or blue rail and title. It is one component, so every page shows it so.
+
+## Transactions polish: dropdowns, calendar, details, delete (2026-12-26, committed `86da210`)
+**1455/1455 vitest** (1432 + 23), typecheck and web build green. pytest not run: no Python, SQL, contract or API change. Checked in
+headless Edge, old build against new.
+- **Dropdowns** are still real `<select>` elements, drawn by CSS (`appearance: base-select`, under `.layered` since the Rewards rebuild). A browser
+  without it shows its own list. Drawn so, an arrow key on a closed one would open it; `selectKeys.ts` keeps it stepping.
+- **Calendar** (`datePicker.ts`, arithmetic in `calendar.ts`): the boxes stay `<input type="date">`, so display, typing and ISO
+  value are the browser's. Only its popup is replaced, and only where it can be switched off (Chromium, Safari).
+- **View Details** (`slipView`): rail and type pill in the row's tone, amount, a grid of six, then rule, reward, EMI and refunds.
+- **Delete** (`deleteView`): the target, one line, Cancel and Delete. An EMI plan that goes with a purchase is still named.
+- **Limit:** a value picked in the calendar, or stepped with an arrow key, reaches the page as a scripted event. The CardLedger
+  mark's "unsaved edits" question (`createDirtyTracker`) counts only trusted ones, so such a pick alone does not raise it.
+
+## Transactions rebuild: tones, input warnings, motion (2026-12-26, committed `86da210`)
+**1432/1432 vitest** (1386 + 46), typecheck and web build green. pytest not run: no Python, SQL, contract or API change. Checked
+in headless Edge, old build against new.
+- **Layout** (`pages/transactions.ts`): Add a transaction (blue band) and Record a card payment (teal band), side by side from
+  1000 px; history rows with a rail, type badge, category and MCC pills and a coloured amount (`txnTone` in `historyView.ts`).
+- **Warnings** (`numericInput.ts`): letters in an amount or the MCC are pointed out under the box while typing; saving then
+  sends nothing and goes to the box. `money.ts` and `mcc.ts` still decide what is sent.
+- **Two earlier decisions changed on request:** rows show the category again, and the Add-a-transaction MCC box has
+  `maxlength="4"`. A paste or fifth digit that would not fit is refused whole with a warning (`limitMccLength`), so 54112 never
+  turns into 5411. The rule modal's MCC box is as it was.
+- **EMI:** with no tenures on the card, the switched-off box says why. Filter, tenure, warnings and EMI schedules open through
+  `slideRoom` (`ui.ts`), which clips only while it moves, so a merchant list can drop out of it.
+- **Shared look:** tones, washes, slides and disclosures are now styled under `.layered`, the root class of Overview and
+  Transactions. Overview renders as before.
+
+## Overview rebuild: layers, tones, motion (2026-12-26, committed `8fb2052`)
+**1386/1386 vitest** (1364 + 22 in `overviewView.test.ts`, no existing test changed), typecheck and web build green. pytest not
+run: no Python, SQL, contract or API change. Checked in headless Edge, old build against new.
+- **Layers** (`pages/overview.ts`): one hero panel per card (Amount due, Available credit, Cashback; Current Cycle and EMI
+  principal in a quiet line), the alert bar, one Statements panel per card, EMI instalments in a panel of its own.
+- **Rows** lead with one figure (`rowFacts` in `cycleView.ts`): left to pay, else spent so far, closing, billed. Billed and
+  Closing are left out where they only repeat it. Past the due date a row says "Overdue since".
+- **Older statements** (`splitStatements`): past the newest three only paid ones go behind "Show N older paid statements"; one
+  with anything left to pay is always listed.
+- **Tones** (`cycleTone`, `amountDueTone`; tokens on `:root`): late coral, due amber, clear teal, reward violet. Every rule is
+  under `.overview`; the other pages render as before. A test holds the contrast (4.5:1 words, 3:1 rails) in both themes.
+- **Motion:** `--motion-fast/base/slow` (150/180/220 ms ease-out). Disclosures animate `::details-content`; a browser without
+  it opens them at once. The alert callout opens, closes and resizes through `slide.ts`. `*` in the reduced-motion rule does
+  not reach `::details-content`, so it has a line of its own there.
+- **Theme switch:** where the browser has View Transitions the app-wide circle still plays; elsewhere tiles, panels and the
+  two backdrop washes cross-fade.
+
+## After V3: names in mappings and reward rules (2026-12-26, committed `defc179`)
+**756/756 pytest** (694 + 62, no existing test changed), **1364/1364 vitest** (no web file changed). No SQL, `row_hash`,
+contract or API schema change.
+- **Was** (reproduced through the API): a name typed with two spaces, a tab or a no-break space inside kept them
+  (`models.MatchKey`). A mapping pattern or reward rule written so never matched, and a priority given to such a category
+  landed on another name. An accent typed after its letter did not match one typed with it. A name that only upper case
+  makes too long was a 500; it is a 422 now.
+- **Stored:** a mapping's pattern, merchant and category are what `normalize_text` makes of them. A reward rule keeps the
+  spaces typed inside its name (`models.RuleTarget`): `test_mcc.py` has two active rules on one card that differ only in
+  those. Made equal, the second would be refused, and a config that already has such a pair could not be read any more.
+- **Matched** by `parsing.match_key`, `normalize_text` + NFC, on both sides, in silver, gold, DQ and the dead-rule check.
+  It is only compared, never stored, shown or hashed: `normalize_text` is still the only rule of which names are one.
+- **Order** as before (mapping priority, rule rank). On a tie the one written just as the statement has it, then the ID.
+- **Rows stored before** are not migrated or rewritten, but read as if they were saved now. At the next rebuild, a mapping
+  or rule (an exclusion too) that never worked because of how it was typed starts to work.
+- No two names in the live and demo databases, `config/` or the fixture files collide; both databases rebuild identically.
+
+## V3-7: the web app has the server's limit on a target (2026-12-26, committed `888ccfb`)
+**694/694 pytest** (692 + 2), **1364/1364 vitest** (1335 + 29), typecheck and web build green. No Python source, SQL, contract
+or answer change. Checked in headless Edge, old build against new.
+- **Was** (reproduced in the browser): a target above 10^13 paise could be saved. The server refuses the whole plan for it, so
+  every later visit showed an error in place of the plan and the saved priorities.
+- **Fix:** `MAX_TARGET_PAISE` in `budgetView.ts`, the same number and sentence as in `budget_advisor.py`; a test in
+  `test_budget_advisor.py` fails when only one side changes. Exactly 10^13 paise is allowed, at either end of a range. More is
+  an error under the boxes with Save and Plot off, `writeSavedDraft` refuses it, and "Raise target" is not offered above it.
+- **An older draft above it** has a status of its own, `targetTooLarge` (`StoredDraft` in `budgetDraft.ts`): its priorities are
+  restored and sent; its target only shows in the boxes, with the "too large" message, and is neither sent nor written
+  again. Until it is saved again or deleted there is no review reminder, and Notify me is off (the choice made there is kept).
+- `schemaVersion` stays 1: the stored payload has not changed.
+- **Limit:** until that target is changed or cleared, Save stays off and the 3/6 month choice waits, as for any amount the boxes
+  cannot read.
+
+## V3-6: name matching, with samples both sides run (2026-12-26, committed `01dbf6b`)
+**692/692 pytest** (648 + 44), **1335/1335 vitest** (1287 + 48), typecheck and web build green. No SQL, API or answer
+change: the only production file is `web/src/budgetBaseline.ts`. Checked in headless Edge, old build against new.
+- **Was** (reproduced in the browser): `plain()` dropped vowel signs, so "दाल" -> "दिल" read "Category formatting changed", and so
+  did "&" -> "/". With only some merchants moved, the old priority was offered for what is another category.
+- **Fix:** vowel signs and accents stay, in one form however they were typed (NFC), and an empty result is like no other
+  name. Invisible characters go. One of them, the mark that makes a sign an emoji, is of the same Unicode class as some vowel
+  signs: with it kept, "❤️" and "☀️" would still be one name, and "☕ COFFEE" two (with the mark and without it).
+- `normalize_text` is as it was and stays the only rule of which names are one; `plain()` only shapes what is asked and
+  suggested. Two names that are alike are still two categories, each with its own priority.
+- **Shared samples:** `web/src/contracts/names.json`, written by hand. `tests/test_contracts.py` runs every row on the server's
+  side (also through the real API), `budgetBaseline.test.ts` and `mcc.test.ts` on the web app's. For a new case add a row;
+  `python tests/test_contracts.py` does not write this file. Any other new file there still fails a test.
+- **Limit:** the final "s" is the only plural it knows, so कपड़ा -> कपड़े now reads "Looks renamed" (it was "formatting changed").
+  The old priority is still suggested when the whole category moved.
+- A merchant mapping's names did not go through `normalize_text` yet; they do since `defc179` (After V3, above).
+
+## V3-5: a renamed category gets one question in every view (2026-12-26, committed `ccd8b59`)
+**648/648 pytest** (641 + 7), **1287/1287 vitest** (1276 + 11), typecheck and web build green. No SQL, request or field
+change. The fix is in the API alone: the built web app is byte for byte that of `2cf6e25`. Checked in headless Edge.
+- **Was** (reproduced through the API and in the browser): the same data asked "Confirm" in the 3-month view and "Assign
+  tier", or nothing, in the 6-month one. Leaving a month out changed it too. An answer given in the 3-month view also
+  dropped the old name's own priority, which the 6-month view still used.
+- **Fix:** `recorded_categories` (`budget_advisor.plan_budget`) is the stored categories with spending in the latest six
+  complete months or the month in progress, whatever is asked. Before, it was those in the months on screen.
+- So an old name is in use until it has had no spending for six complete months. Until then the new name reads "Assign
+  tier", or is not asked about if it was there before; after that, "Confirm".
+- No new field, so `contracts.py` and `contracts.ts` are as they were. `budget-plan.json` has two more real answers, one
+  renamed category in both windows (`renamed_3_months`, `renamed_6_months`); the other five did not change.
+- **Limit:** with months left out, a view can reach back further than six complete months and still show the old name's
+  row while the question calls it renamed.
+- **Not done:** the other half of V3-5 in the V3 plan, the merchant cap: parked, see Open items.
+
+## V3-4: response contracts (2026-12-26, committed `2cf6e25`)
+**641/641 pytest** (620 + 21), **1276/1276 vitest** (1223 + 53), typecheck and web build green. No SQL, request or answer
+change: 20 raw answers are byte for byte what they were. Not checked in a browser.
+- Server: `src/cc_engine/contracts.py`, set as `response_model` on `/budget-plan` and the five `/merchant-map` routes. An
+  answer that does not fit is a 500, never sent.
+- Web: `web/src/contracts.ts`, tied to `types.ts` by the compiler, used in `api.ts` by `budgetPlan` and the four mapping
+  calls. An answer that does not fit is a `ContractError`: nothing is drawn or alerted on. Fields it does not know are
+  ignored; `dataset` and `recorded_categories` stay optional (older API). There is no call for one mapping, on purpose.
+- Both sides are tested against `web/src/contracts/*.json`, real answers written by `python tests/test_contracts.py`
+  (use the `.venv` python). pytest fails on any difference and never writes them.
+- **To change an answer:** `contracts.py`, then `types.ts` and `contracts.ts` (a new field as optional), then write the files again.
+
+## V3-3: one tab at a time, and no shared tags (2026-12-26, committed `62f30ef`)
+**1223/1223 vitest** (1007 + 216; `noWebLocks.test.ts` runs the alert tests a second time without Web Locks). No Python, SQL
+or API change.
+- **Turns:** `deliver` in `web/src/notify.ts` is async and the only way a page sends alerts. It waits for a Web Lock named after
+  the scope's record (`cc.notified.v2.<scope>`), then asks for switch and figures again, and reads, decides and writes in
+  that turn. While alerts are off it asks for no lock.
+- **Write hold:** a turn that wrote keeps the lock 100 ms more (`LOCK_HOLD_MS`), because browsers copy `localStorage` between
+  tabs in their own time. A turn that wrote nothing frees it at once.
+- **Fallback:** without Web Locks, when they refuse, or after waiting 2 s (`LOCK_WAIT_MS`), it goes on without the lock. See Open
+  items for what that can cost.
+- **First drawing:** a page waits at most 50 ms (`FIRST_DRAW_MS`) for the outcome, then draws what is known without it.
+- **Tags:** a notification is tagged with the newest statement it is news of and how often that has been news. So an older
+  statement turning up, or a repeat, no longer replaces one still showing without a sound.
+
+## V3-2: alert records v2 (2026-12-26, committed `184f9f5`)
+**1007/1007 vitest** (963 + 44), typecheck and web build green. No Python, SQL or API change, so pytest not run. The
+screens were not checked in a browser; the write guard was, in headless Edge with its storage full.
+- `cc.notified.v2.<scope>` holds `{run, alerts: [{key, against?, live, again?, day?, upTo?}]}`. No amounts in keys: the
+  budget target and credit limit sit in `against`, so changing either is still a new alert.
+- **Keys** are made only by `joinKey` (`web/src/notify.ts`), which escapes `%` and `:` inside each part, so no ID can run
+  into the next part; ordinary IDs look as before. v2 keys are compared, never split. Each screen's `fromV1` reads a v1
+  key once, from the end, so a card ID with a `:` would upgrade in silence too (the API allows none today).
+- **Repeat cap**, per record: at most 1 first send + `MAX_AGAIN` (2) repeats = 3 sends, with at most one repeat a day (a
+  second one waits for a later day). A repeat needs the alert seen cleared on a healthy run no older than the last used.
+  - One record is: a statement, for due soon and for overdue; a statement and month, for carry; a month, kind and target,
+    for budget; a card, cycle, level and limit, for utilization, which never re-arms within a cycle and so sends once.
+  - A card's overdue or carried statements share one alert. It goes out when any of them may send, and counts as a repeat
+    for each of them that had cleared.
+- **Retention:** at most `MAX_SENT` (100) records per scope. Over that, history goes first, then cleared records, each
+  oldest first. History is what no check can bring up again (`Check.watched`): its month, cycle or due date is over, or
+  its statement is gone. Active records stay however many: live and not history, or true right now. A cleared record
+  that was dropped starts its cap over.
+- **Write guard:** a write the storage refuses is tried once more without history; active and cleared records are never
+  given up for it. Refused again, nothing is written, the old record stays, and the alert shows on the page only.
+- v1 keys are taken over in silence at the first check and left in place; profile deletion removes both.
+- One read, decide and write (`send` in `web/src/notify.ts`), called only by `deliver`, which is async since V3-3 and gives it
+  one tab at a time.
+- **Two audit findings left as they are**, in neither V3-2's rules nor its preserve list. They come from the read-only
+  audit of `4cc3a79`, whose report is not in the repo. Both were reproduced on this code on 2026-12-26 with a scratch
+  test; the suite covers only the credit limit half of the first.
+  1. Settings edits: changing a card's credit limit (utilization) or its due-date offset, `due_days_after_cycle_end`
+     (due soon, overdue), sends a new alert for the same condition. Carry-forward does not: its key has no due date.
+  2. Improvement: going from over the limit down to high use sends "High utilization", once, if it was not sent before
+     in that cycle.
+
+## V3-1: "Notify me" held back by the latest run (2026-12-26, committed `30c7670`)
+**963/963 vitest** (941 + 22), typecheck and web build green. No Python, SQL or API change, so pytest not run. Not
+checked in a browser.
+- `pauseFor(run, dq_failed)` in `web/src/notify.ts`, used by both screens: sends for SUCCESS, WARN or no run.
+  DQ_FAILED keeps the lines and adds a data-quality note; FAILED, RUNNING or an unknown status shows the pause note only.
+  While held, nothing is sent and no key is recorded, so the alert goes out after the next good run.
 
 ## Overview Phase 3.2: "Notify me" (2026-12-26, uncommitted, `feat/budget-draft-persistence` on `84ca3c1`)
 **941/941 vitest** (892 + 49), typecheck and web build green, `tests/test_budget_advisor.py` 105/105. Full pytest not
@@ -20,7 +435,7 @@ re-run: no Python, SQL, API or pipeline change. Layout checked in headless Edge 
 - `notify.ts` now also holds `deliver` (fallback status) and `readFlag` / `writeFlag` / `setFlag`, used by both screens.
   Overview's sent keys are in their own scope, `cc.notified.v1.overview.<userId>`; choices in
   `cc.overviewNotify.v1.<kind>.<userId>`; profile deletion drops both.
-- Nothing is sent while the latest run is FAILED. Checked only when Overview loads.
+- Which runs hold alerts back: see V3-1 above. Checked only when Overview loads.
 - **Next:** manual QA of 3.1 and 3.2, then commit.
 
 ## Budget Plotter Phase 3.1: "Notify me" (2026-12-25, uncommitted, `feat/budget-draft-persistence` on `84ca3c1`)
@@ -40,8 +455,9 @@ Python source changed), typecheck and web build green. No API, SQL or pipeline c
 **619/619 pytest** (617 + 2), **844/844 vitest** (822 + 22), typecheck and web build green. No SQL, pipeline, reward or
 date-cutoff change.
 - Fixed: a merchant sorted into an unused category, then Save or Keep, noted that category as existing, and a later real
-  move into it was not asked about. The plan now has `recorded_categories` (stored categories with spending in the months
-  on screen, whatever the request's `category_overrides`), and `budgetBaseline.inUse` uses it instead of the rows on screen.
+  move into it was not asked about. The plan now has `recorded_categories` (stored categories with spending in the latest six
+  complete months or the current one since V3-5, whatever the request's `category_overrides`), and `budgetBaseline.inUse`
+  uses it instead of the rows on screen.
 - Spelling changes: names alike once case, spaces, punctuation and a final "s" are ignored (`budgetBaseline.plain`; short
   names keep the "s") are one category: "Category formatting changed (A -> B). Prior tier was X - confirm if you want to
   keep it.", stored names as they are, the tier suggested and not applied, also while rows are left under the old spelling.

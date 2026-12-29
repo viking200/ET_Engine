@@ -24,6 +24,14 @@ describe("plain action acknowledgements", () => {
     expect(t).toEqual({ kind: "ok", title: what, lines: [] });
   });
 
+  it("a removal is marked as one, and nothing else is, whatever a name says", () => {
+    const kind = (subject: string, verb: string, status = "SUCCESS") => runToast({ status } as never, done(subject, verb)).kind;
+    expect([kind("The purchase of ₹1.00", "deleted"), kind("MCC 5411", "removed from the rule")]).toEqual(["removed", "removed"]);
+    for (const verb of ["added", "recorded", "imported", "saved", "created", "deactivated"]) expect(kind("Card “Travel”", verb), verb).toBe("ok");
+    expect(kind("Rule “X is deleted”", "saved")).toBe("ok");
+    expect(kind("The purchase of ₹1.00", "deleted", "FAILED")).toBe("error");
+  });
+
   it("FAILED is plain too", () => {
     const t = runToast({ status: "FAILED" } as never, "x");
     expect(t.kind).toBe("error");

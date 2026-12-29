@@ -3,7 +3,7 @@ import {
   ApiError, api, describeError, MAX_ERROR_LINES, READ_TIMEOUT_MS, TimeoutError, WRITE_TIMEOUT_MS,
 } from "./api";
 import { buildRows, detectMapping, parseCsv, toEngineCsv, uploadedRows } from "./csvImport";
-import { loadError, loadInto, PROBLEMS_SHOWN, uploadProblems, uploadProblemsView } from "./errorView";
+import { loadError, loadInto, placeIn, PROBLEMS_SHOWN, uploadProblems, uploadProblemsView } from "./errorView";
 import { type El, h, press, tags, text } from "./fakeEl";
 import { fileProblem } from "./quarantineView";
 
@@ -91,17 +91,29 @@ describe("a part of a page that could not load", () => {
     expect(retry).toHaveBeenCalledTimes(1);
   });
 
-  it("goes Loading…, then the reason with Retry, then the content once Retry works: never stuck on Loading…", async () => {
-    const seen: El[] = [];
+  it("waits, then says the reason with Retry, then has the content once Retry works: it never stays waiting", async () => {
+    const seen: (El | "waits")[] = [], said = (n: El | "waits"): string => (n === "waits" ? n : text(n));
     const load = vi.fn<() => Promise<string[]>>()
       .mockRejectedValueOnce(new ApiError(500, "Internal Server Error", "Internal Server Error"))
       .mockResolvedValueOnce(["a", "b"]);
-    await loadInto<El, string[]>(h, (n) => seen.push(n), "Transactions", load, (rows) => h("ul", null, rows.map((r) => h("li", null, r))));
-    expect(seen.map(text)).toEqual(["Loading…", expect.stringContaining("Transactions could not be loaded. Something went wrong on our side.")]);
-    press(seen[1]!, "Retry");
+    await loadInto<El, string[]>(h, { wait: () => { seen.push("waits"); }, show: (n) => { seen.push(n); } }, "Transactions", load, (rows) => h("ul", null, rows.map((r) => h("li", null, r))));
+    expect(seen.map(said)).toEqual(["waits", expect.stringContaining("Transactions could not be loaded. Something went wrong on our side.")]);
+    press(seen[1] as El, "Retry");
     await vi.waitFor(() => expect(seen).toHaveLength(4));
-    expect(seen.slice(2).map(text)).toEqual(["Loading…", "ab"]);
+    expect(seen.slice(2).map(said)).toEqual(["waits", "ab"]);
     expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it("while it waits, what is there stays, marked as out of date; where nothing is yet, rows of bars stand", () => {
+    const attrs = new Map<string, string>(), host = { kids: [] as El[], get firstChild() { return this.kids[0] ?? null; }, replaceChildren(...n: El[]) { this.kids = n; }, setAttribute: (k: string, v: string) => { attrs.set(k, v); }, removeAttribute: (k: string) => { attrs.delete(k); } };
+    const place = placeIn<El>(h, host, 2);
+    place.wait();
+    expect([tags(host.kids[0]!, "span").length, attrs.size]).toEqual([6, 0]);
+    place.show(h("ul", null, "the rows"));
+    place.wait();
+    expect([text(host.kids[0]!), attrs.get("aria-busy")]).toEqual(["the rows", "true"]);
+    place.show(h("ul", null, "other rows"));
+    expect([text(host.kids[0]!), attrs.size]).toEqual(["other rows", 0]);
   });
 });
 

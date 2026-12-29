@@ -3,12 +3,15 @@ import {
   budgetDraftKey, buttonStates, deleteDraft, DRAFT_SCHEMA_VERSION, draftSession, parseSavedDraft, readSavedDraft, removeSavedDraft,
   restoreDraft, saveDraft,
 } from "./budgetDraft";
-import { TARGET_NOTE, DRAFT_DELETED, DRAFT_NOT_DELETED, DRAFT_NOT_SAVED, DRAFT_SAVED, draftStatusText } from "./budgetText";
-import { budgetQuery, type Draft, newDraft, withCategory, withMonth, withSuggested, withTier } from "./budgetView";
+import {
+  TARGET_NOTE, DRAFT_DELETED, DRAFT_NOT_DELETED, DRAFT_NOT_SAVED, DRAFT_SAVED, draftStatusText, STORAGE_BLOCKED_NOTE,
+} from "./budgetText";
+import { budgetQuery, type Draft, newDraft, parseTarget, withCategory, withMonth, withSuggested, withTier } from "./budgetView";
 import type { KeyValueStore } from "./dismissals";
 import { users } from "./state";
 import type { BudgetCategory } from "./types";
 import mainSrc from "./main.ts?raw";
+import { draftBadge } from "./budgetText";
 import pageSrc from "./pages/budget.ts?raw";
 
 const NOW = new Date("2026-12-24T10:30:00Z");
@@ -174,7 +177,7 @@ describe("saving is opt-in", () => {
   ])("%s is reported, not claimed as saved", (_, broken) => {
     const toast = vi.fn();
     saveDraft(draftSession("u1", new Map(), memoryStore(broken)), chosen(), "2026-12", { toast });
-    expect(toast.mock.calls.map((c) => [c[0], c[1]])).toEqual([["error", DRAFT_NOT_SAVED]]);
+    expect(toast.mock.calls).toEqual([["error", DRAFT_NOT_SAVED, [STORAGE_BLOCKED_NOTE]]]);
   });
 
   it("an unreadable storage reads as nothing saved", () => {
@@ -198,7 +201,7 @@ describe("Delete draft", () => {
     session.keep({ ...withCategory(chosen(), "CAFE", "RENT"), months: 6 });
     const steps: unknown[] = [];
     deleteDraft(session, { reset: (fresh) => steps.push(fresh), toast: (kind, title) => steps.push([kind, title]) });
-    expect(steps).toEqual([newDraft(), ["ok", DRAFT_DELETED]]);
+    expect(steps).toEqual([newDraft(), ["removed", DRAFT_DELETED]]); // the amber rail; saving has the teal one
     expect([...store.data.keys()]).toEqual([budgetDraftKey("u2")]);
     expect(visit.has("u1")).toBe(false);
     expect(session.open()).toEqual(newDraft());
@@ -312,9 +315,98 @@ describe("which buttons can be pressed", () => {
   });
 });
 
+describe("the most a target can be", () => {
+  const MOST = 10_000_000_000_000, TOO_LARGE = "That monthly target is too large.";
+  const TIERS = { DINING: "LOW", RENT: "HIGH" } as const, NONE = { status: "none" } as const;
+
+  it("exactly 10^13 paise is saved, comes back and is asked for like any other target", () => {
+    const store = memoryStore(), toast = vi.fn(), session = draftSession("u1", new Map(), store);
+    const d: Draft = { ...chosen(), target: { min_paise: 4_000_000, max_paise: MOST }, max: "100000000000" };
+    expect(buttonStates(d.min, d.max, d.tiers, NONE, true)).toMatchObject({ save: true, plot: true });
+    saveDraft(session, d, "2026-12", { toast });
+    expect(toast.mock.calls.map((c) => c[0])).toEqual(["ok"]);
+    expect(session.stored().status).toBe("saved");
+    expect(session.open()).toEqual(d);
+    expect(budgetQuery(session.open())).toMatchObject({ target_min: 4_000_000, target_max: MOST });
+  });
+
+  it.each([["100000000000.01", ""], ["40000", "100000000000.01"], ["", "100000000000.01"]])("%j to %j can be neither saved nor plotted", (from, to) => {
+    for (const stored of [NONE, parseSavedDraft(JSON.stringify(good()))]) for (const tiers of [{}, TIERS]) {
+      expect(buttonStates(from, to, tiers, stored, true)).toMatchObject({ save: false, plot: false, noTarget: false });
+    }
+  });
+
+  it.each([{ min_paise: MOST + 1, max_paise: null }, { min_paise: 4_000_000, max_paise: MOST + 1 }])(
+    "%j is not written even when a save gets that far: it says why, and the draft saved before stays", (target) => {
+      const store = memoryStore(), toast = vi.fn(), session = draftSession("u1", new Map(), store);
+      session.save(chosen(), "2026-12", NOW);
+      const before = [...store.data];
+      saveDraft(session, { ...chosen(), target }, "2027-01", { toast });
+      expect(toast.mock.calls).toEqual([["error", DRAFT_NOT_SAVED, [TOO_LARGE]]]);
+      expect([...store.data]).toEqual(before);
+    });
+
+  describe("in a draft saved with more, when the app did not know the limit yet", () => {
+    const baseline = { latestPeriodId: "2026-11", categories: ["DINING", "RENT"], merchants: { DINING: ["CAFE"], RENT: ["LANDLORD"] } };
+    const OVER = { min_paise: MOST + 1, max_paise: null };
+    /** The profile's storage with such a draft in it, and what was written there. */
+    const older = (targetAmount: unknown = OVER) => {
+      const text = JSON.stringify({ ...good(), targetAmount, overridesByCategory: TIERS, baseline }), store = memoryStore();
+      store.data.set(budgetDraftKey("u1"), text);
+      return { text, store, session: draftSession("u1", new Map(), store) };
+    };
+
+    it.each([
+      ["one amount", OVER, "100000000000.01", ""],
+      ["equal ends", { min_paise: MOST + 1, max_paise: MOST + 1 }, "100000000000.01", ""],
+      ["the upper end only", { min_paise: 4_000_000, max_paise: MOST + 1 }, "40000", "100000000000.01"],
+      ["both ends", { min_paise: MOST + 1, max_paise: MOST + 250 }, "100000000000.01", "100000000002.50"],
+      ["the most that could be saved", { min_paise: Number.MAX_SAFE_INTEGER, max_paise: null }, "90071992547409.91", ""],
+    ])("%s: every priority is there; the target is in the boxes, where it is refused, and not asked for", (_, target, min, max) => {
+      const { text, store, session } = older(target), d = session.open();
+      expect(d).toStrictEqual({ ...newDraft(), tiers: TIERS, baseline, min, max });
+      expect(d.target).toBeNull();
+      expect(budgetQuery(d)).toEqual({ months: 3, priority_overrides: TIERS, category_overrides: {}, exclude_months: [] });
+      expect(() => parseTarget(d.min, d.max)).toThrow(TOO_LARGE);
+      expect(store.data.get(budgetDraftKey("u1"))).toBe(text); // only read
+    });
+
+    it("a line says why the target is not used, and that the priorities are", () => {
+      expect(draftStatusText(older().session.stored().status)).toBe(
+        "The draft saved in this browser has a target that is too large, so only its priorities are used. Change or clear the target and save again, or delete the draft.");
+    });
+
+    it("until the target is put right there is only Delete; then the priorities can be saved, with another target or without one", () => {
+      const { session } = older(), { min, max, tiers } = session.open(), stored = session.stored();
+      expect(buttonStates(min, max, tiers, stored, true)).toEqual({ save: false, plot: false, remove: true, noTarget: false });
+      expect(buttonStates("45000", "", tiers, stored, true)).toEqual({ save: true, plot: true, remove: true, noTarget: false });
+      expect(buttonStates("", "", tiers, stored, true)).toEqual({ save: true, plot: false, remove: true, noTarget: true });
+    });
+
+    it.each([["another target", { min_paise: 4_500_000, max_paise: null }, "45000"], ["none", null, ""]])("saved again with %s, it is a draft like any other, with the same priorities", (_, target, min) => {
+      const { session } = older(), toast = vi.fn(), d: Draft = { ...session.open(), target, min };
+      saveDraft(session, d, "2026-12", { toast });
+      expect(toast.mock.calls.map((c) => c[0])).toEqual(["ok"]);
+      expect(session.stored().status).toBe("saved");
+      expect(session.open()).toEqual({ ...newDraft(), tiers: TIERS, baseline, target, min });
+    });
+
+    it("can be deleted", () => {
+      const { store, session } = older();
+      deleteDraft(session, { reset: vi.fn(), toast: vi.fn() });
+      expect(store.data.size).toBe(0);
+    });
+  });
+});
+
 describe("on the page", () => {
+  // source text: there is no DOM here
+  it("checks the boxes as it opens: a draft from before the limit has its target marked at once", () => {
+    expect(pageSrc).toMatch(/\n  syncDraft\(\);\n  readTarget\(\);[^\n]*\n  drawNotify\(/);
+  });
+
   it("starts with Save, Delete and Plot off, and follows typing and every change", () => {
-    expect(pageSrc.match(/disabled: true/g)).toHaveLength(3);
+    expect(pageSrc.slice(pageSrc.indexOf("export async function renderBudget(")).match(/disabled: true/g)).toHaveLength(3);
     expect(pageSrc).toContain('el.addEventListener("input", () => syncDraft())');
     expect(pageSrc).toMatch(/session\.keep\(next\);\s+syncDraft\(\);/);
     expect(pageSrc).toContain("buttonStates(min.value, max.value, draft.tiers, stored, !!plan)");
@@ -326,13 +418,32 @@ describe("on the page", () => {
     expect(draftStatusText("unreadable")).toMatch(/could not be read, so it was not restored/);
   });
 
+  it("a pill beside the heading says at a glance whether the draft is saved", () => {
+    expect(draftBadge("none", false, false)).toEqual({ text: "No draft saved", tone: "" });
+    expect(draftBadge("saved", false, false)).toEqual({ text: "Draft saved", tone: "clear" });
+    for (const status of ["none", "saved"] as const) expect(draftBadge(status, false, true)).toEqual({ text: "Target not ready", tone: "due" });
+    for (const status of ["unreadable", "targetTooLarge"] as const) for (const notReady of [true, false]) expect(draftBadge(status, false, notReady)).toEqual({ text: "Draft needs attention", tone: "late" });
+    expect(pageSrc).toContain("draftBadge(stored.status, can.save, targetProblem(min.value, max.value) !== null)");
+  });
+
+  it("“Unsaved changes” is there exactly while Save draft can be pressed", () => {
+    for (const status of ["none", "saved", "unreadable", "targetTooLarge"] as const) for (const canSave of [true, false]) for (const notReady of [true, false])
+      expect(draftBadge(status, canSave, notReady).text === "Unsaved changes").toBe(canSave);
+  });
+
+  it("each button looks like what it does, and Delete stands apart from the other two", () => {
+    expect(pageSrc).toContain('class: "btn primary", disabled: true, onclick: plot }, PLOT_BUDGET)');
+    expect(pageSrc).toMatch(/class: "btn budget-save"[\s\S]+?\}, SAVE_DRAFT\);/);
+    expect(pageSrc).toMatch(/class: "btn budget-delete"[\s\S]+?\}, DELETE_DRAFT\);/);
+  });
+
   it("words the notices and the no-target note exactly", () => {
     const toast = vi.fn(), session = draftSession("u1", new Map(), memoryStore());
     saveDraft(session, chosen(), "2026-12", { toast });
     deleteDraft(session, { toast, reset: vi.fn() });
     expect(toast.mock.calls).toEqual([
       ["ok", "Draft saved", ["Saved target and category priorities locally. Window selection, excluded months, and sorting remain session-only."]],
-      ["ok", "Draft deleted", ["Removed the saved draft and reset the plotter to defaults."]],
+      ["removed", "Draft deleted", ["Removed the saved draft and reset the plotter to defaults."]],
     ]);
     expect(TARGET_NOTE).toBe("Enter a monthly target to plot a budget. A target or a category priority can be saved as a draft.");
   });

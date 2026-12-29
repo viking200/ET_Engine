@@ -40,6 +40,7 @@ describe("System Health wording", () => {
     expect(labels(err)).toEqual([]);
     expect(labels(warn)).toEqual(["Dismiss"]);
     expect(tags(err, "span").map(text)).toEqual(["Error"]);
+    expect([err, warn].map((row) => [row.attrs.class, tags(row, "span")[0]!.attrs.class])).toEqual([["check-item tone-late", "badge tone-badge tone-late"], ["check-item tone-due", "badge tone-badge tone-due"]]); // a rail and a pill in its tone
     expect(text(warn)).toBe("Refund amountsWarningDismiss1 purchase was refunded for more than it cost.How to fix: On Transactions, delete the extra refund.");
   });
 });

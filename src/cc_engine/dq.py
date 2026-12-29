@@ -33,7 +33,7 @@ import duckdb
 from .bronze import DELETED_BY_USER
 from .control import require_run, utc_now
 from .models import split_mccs
-from .parsing import normalize_text
+from .parsing import match_key
 from .silver import _resolve_merchants
 
 
@@ -275,7 +275,7 @@ def mcc_mismatches(con: duckdb.DuckDBPyConnection, user_id: str) -> list[MccMism
             " FROM silver_transactions WHERE user_id = ? AND txn_type = 'PURCHASE' AND txn_mcc_code IS NOT NULL"
             " ORDER BY txn_date DESC, amount_paise DESC, txn_id", [user_id]).fetchall():
         # the rule(s) that match this purchase, as gold matches them: same merchant, minimum met
-        matched = [r for r in rules if r[1] == card_id and normalize_text(r[2]) == normalize_text(merchant_key)
+        matched = [r for r in rules if r[1] == card_id and match_key(r[2]) == match_key(merchant_key)
                    and amount >= r[4]]
         allowed = dict.fromkeys(code for r in matched for code in r[3])
         if allowed and txn_mcc not in allowed:
@@ -290,16 +290,16 @@ def check_mcc_consistency(con: duckdb.DuckDBPyConnection, user_id: str) -> DqRes
     """UNMAPPED_MERCHANT_RATE: only MCCs that were explicitly given can disagree; omitting one is fine. A rule's
     MCCs are an allowlist: a purchase with any one of them agrees with it."""
     rules = _mcc_rules(con, user_id)
-    # A rule's merchant is normalized as transaction text is: a canonical name stands for itself, anything else
+    # A rule's merchant is compared as gold compares it: a canonical name stands for itself, anything else
     # goes through the merchant map (so an alias and its canonical name count as one merchant).
-    canonical = {normalize_text(m) for (m,) in con.execute(
+    canonical = {match_key(m) for (m,) in con.execute(
         "SELECT canonical_merchant FROM cfg_merchant_map WHERE user_id = ? AND is_active", [user_id]).fetchall()}
-    names = {normalize_text(r[2]) for r in rules}
+    names = {match_key(r[2]) for r in rules}
     resolved = _resolve_merchants(con, user_id, sorted(names - canonical))
     by_merchant: dict[tuple[str, str], set[frozenset[str]]] = defaultdict(set)
     for _, card_id, value, codes, _ in rules:
-        name = normalize_text(value)
-        key = normalize_text(resolved[name][0]) if name in resolved else name
+        name = match_key(value)
+        key = match_key(resolved[name][0]) if name in resolved else name
         by_merchant[(card_id, key)].add(frozenset(codes))  # the same codes in another order are the same list
 
     mismatches = mcc_mismatches(con, user_id)

@@ -57,11 +57,13 @@ from .config_loader import (
     ConfigError, ProfileNameTaken, ProfileNotFound, _insert_entities, delete_profile, init_schema, lint_config,
     read_config, register_user, rename_user,
 )
+from .contracts import BudgetPlan, MappingDeleted, MappingSaved
 from .dq import MccMismatch, mcc_mismatches
 from .models import (
-    CardSpec, EntityId, Mcc, MerchantMappingSpec, Name, PositivePaise, RewardRule, RewardRuleSpec, UserConfig, UserId,
-    blank_to_none, split_mccs,
+    CardSpec, EntityId, Mcc, MerchantMapping, MerchantMappingSpec, Name, PositivePaise, RewardRule, RewardRuleSpec,
+    UserConfig, UserId, blank_to_none, split_mccs,
 )
+from .parsing import normalize_text
 from .pipeline import (
     DEFAULT_DB, DEFAULT_SQL_DIR, PROJECT_ROOT, DeleteRefused, PipelineError, PipelineResult, connect,
     delete_transaction, run_pipeline,
@@ -592,7 +594,7 @@ def _record_transaction(store: Store, con: duckdb.DuckDBPyConnection, uid: str, 
     path, created = _write_inbox_csv(store, uid, "manual", [[row_by_col[c] for c in ALL_COLUMNS]])
     payload, code = _execute_new_file(store, con, uid, path, created, t.as_of)
     payload["txn_ref"] = txn_ref
-    tx = _rows(con, "SELECT * FROM silver_transactions WHERE user_id = ? AND card_id = ? AND source_txn_ref = ?",
+    tx = _rows(con, f"SELECT {_TXN_SHOWN} WHERE t.user_id = ? AND t.card_id = ? AND t.source_txn_ref = ?",
                [uid, t.card_id, txn_ref])
     payload["transaction"] = tx[0] if tx else None  # None: rejected in silver (see dq_results / silver_rejects)
     return payload, code
@@ -630,6 +632,14 @@ def _dump(model: Any) -> dict[str, Any]:
     return model.model_dump(mode="json")
 
 
+# A transaction as it is shown. A linked refund is in the category of the purchase it reverses, as in the rewards ledger
+# (_add_ledger_names) and the Budget Plotter: its own row has none when it was entered by hand, and may name the merchant
+# another way. Only the reading does this, so refunds recorded before need no rebuild, and nothing gold works with changes.
+_ITS_PURCHASE = "LEFT JOIN silver_transactions o ON o.user_id = t.user_id AND o.txn_id = t.ref_txn_id"
+_TXN_COLUMNS = "t.* REPLACE (COALESCE(o.category, t.category) AS category)"
+_TXN_SHOWN = f"{_TXN_COLUMNS} FROM silver_transactions t {_ITS_PURCHASE}"
+
+
 def _add_ledger_names(con: duckdb.DuckDBPyConnection, uid: str, rows: list[dict[str, Any]]) -> None:
     """Human-readable attribution per ledger row. A clawback names the merchant/category of the purchase it
     reverses; date and amount are its own transaction (the refund). ``mcc_code`` is the purchase's own: the code
@@ -648,19 +658,19 @@ def _add_ledger_names(con: duckdb.DuckDBPyConnection, uid: str, rows: list[dict[
 
 def _add_cap_names(con: duckdb.DuckDBPyConnection, uid: str, rows: list[dict[str, Any]]) -> None:
     """Per cap bucket: the names of the rules sharing it, and the merchants / categories it covers (rule targets
-    plus what was actually spent against this window)."""
+    plus what was actually spent against this window; a linked refund only gives back what its purchase took)."""
     rules = _rows(con, "SELECT card_id, cap_group, rule_name, match_type, match_value FROM cfg_reward_rules"
                        " WHERE user_id = ? AND is_capped ORDER BY rule_name", [uid])
     spent = _rows(con, "SELECT l.card_id, l.cap_group, l.cap_window_key, t.merchant_key, t.category"
                        " FROM gold_reward_ledger l JOIN silver_transactions t"
                        " ON t.user_id = l.user_id AND t.txn_id = l.txn_id"
-                       " WHERE l.user_id = ? AND l.cap_group IS NOT NULL", [uid])
+                       " WHERE l.user_id = ? AND l.cap_group IS NOT NULL AND l.ref_txn_id IS NULL", [uid])
     for row in rows:
         bucket = (row["card_id"], row["cap_group"])
         mine = [r for r in rules if (r["card_id"], r["cap_group"]) == bucket]
         used = [s for s in spent if (s["card_id"], s["cap_group"]) == bucket
                 and s["cap_window_key"] == row["cap_window_key"]]
-        targets = lambda kind: {r["match_value"] for r in mine if r["match_type"] == kind}  # noqa: E731
+        targets = lambda kind: {normalize_text(r["match_value"]) for r in mine if r["match_type"] == kind}  # noqa: E731
         row.update(rule_names=list(dict.fromkeys(r["rule_name"] for r in mine)),
                    merchants=sorted(targets("MERCHANT") | {s["merchant_key"] for s in used}),
                    categories=sorted(targets("CATEGORY") | {s["category"] for s in used}))
@@ -932,8 +942,8 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 (flat route table)
                     "previous_mcc_code": old.mcc_code, "added": [c for c in after if c not in before],
                     "removed": [c for c in before if c not in after], "purchases": cleared}
 
-    # -- merchant mappings --
-    @app.post("/users/{user_id}/merchant-map", status_code=201)
+    # -- merchant mappings (answers: contracts.py) --
+    @app.post("/users/{user_id}/merchant-map", status_code=201, response_model=MappingSaved, response_model_exclude_unset=True)
     def create_mapping(store: StoreDep, user_id: UserPath, body: MerchantMappingSpec, rebuild: bool = True) -> dict[str, Any]:
         with store.session() as con:
             _require_user(con, user_id)
@@ -945,19 +955,19 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 (flat route table)
             _insert_entities(con, user_id, [], [], [m])
             return _config_response(store, con, user_id, m, new, rebuild, "mapping", m.map_id)
 
-    @app.get("/users/{user_id}/merchant-map")
+    @app.get("/users/{user_id}/merchant-map", response_model=list[MerchantMapping])
     def list_mappings(store: StoreDep, user_id: UserPath) -> list[dict[str, Any]]:
         with store.session() as con:
             _require_user(con, user_id)
             return [_dump(m) for m in read_config(con, user_id).mappings]
 
-    @app.get("/users/{user_id}/merchant-map/{map_id}")
+    @app.get("/users/{user_id}/merchant-map/{map_id}", response_model=MerchantMapping)
     def get_mapping(store: StoreDep, user_id: UserPath, map_id: IdPath) -> dict[str, Any]:
         with store.session() as con:
             _require_user(con, user_id)
             return _dump(_find(read_config(con, user_id).mappings, "map_id", map_id, "mapping"))
 
-    @app.put("/users/{user_id}/merchant-map/{map_id}")
+    @app.put("/users/{user_id}/merchant-map/{map_id}", response_model=MappingSaved, response_model_exclude_unset=True)
     def update_mapping(store: StoreDep, user_id: UserPath, map_id: IdPath, body: MerchantMappingSpec, rebuild: bool = True) -> dict[str, Any]:
         if body.map_id != map_id:
             raise HTTPException(422, "map_id in the body must match the path")
@@ -974,7 +984,7 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 (flat route table)
                  m.is_active, user_id, map_id]))
             return _config_response(store, con, user_id, m, new, rebuild, "mapping", map_id)
 
-    @app.delete("/users/{user_id}/merchant-map/{map_id}")
+    @app.delete("/users/{user_id}/merchant-map/{map_id}", response_model=MappingDeleted, response_model_exclude_unset=True)
     def delete_mapping(store: StoreDep, user_id: UserPath, map_id: IdPath, rebuild: bool = True) -> dict[str, Any]:
         with store.session() as con:
             _require_user(con, user_id)
@@ -1043,7 +1053,7 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 (flat route table)
                                   {"reason_code": reason_code}, limit, offset)
 
     # -- advice --
-    @app.get("/users/{user_id}/budget-plan")
+    @app.get("/users/{user_id}/budget-plan", response_model=BudgetPlan)
     def budget_plan(store: StoreDep, user_id: UserPath, target_min: str | None = None, target_max: str | None = None,
                     months: str | None = None, priority_overrides: str | None = None,
                     category_overrides: str | None = None, exclude_months: str | None = None) -> dict[str, Any]:
@@ -1157,7 +1167,8 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 (flat route table)
         row is the newest). Both come from the first landed copy, so rebuilds and re-imports never reshuffle.
 
         Each row adds its EMI plan (``emi_id``, ``emi_status`` OPEN/CLOSED, ``emi_installments_posted``),
-        ``refund_count`` (refunds pointing at it: a purchase with refunds cannot be deleted before them), the
+        ``refund_count`` (refunds pointing at it: a purchase with refunds cannot be deleted before them), for a linked
+        refund the ``category`` of its purchase, the
         ``description`` the row was landed with (bronze free text, NULL when blank; the refund form pre-fills it)
         and, for purchases, ``refunded_paise`` / ``refundable_paise`` (amount minus refunds recorded against it)."""
         with store.session() as con:
@@ -1179,12 +1190,13 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 (flat route table)
                            min(strftime(ingested_at, '%Y-%m-%d %H:%M:%S.%f')) AS landed_at,
                            arg_min(source_row_number, (ingested_at, file_hash, source_row_number)) AS landed_row
                     FROM bronze_transactions WHERE user_id = ? GROUP BY row_hash)
-                SELECT t.*, d.description, d.landed_at, d.landed_row, p.emi_id, p.plan_status AS emi_status, p.installments_posted AS emi_installments_posted,
+                SELECT {_TXN_COLUMNS}, d.description, d.landed_at, d.landed_row, p.emi_id, p.plan_status AS emi_status, p.installments_posted AS emi_installments_posted,
                        COALESCE(r.n, 0) AS refund_count,
                        CASE WHEN t.txn_type = 'PURCHASE' THEN COALESCE(r.refunded, 0) END AS refunded_paise,
                        CASE WHEN t.txn_type = 'PURCHASE'
                             THEN GREATEST(t.amount_paise - COALESCE(r.refunded, 0), 0) END AS refundable_paise
                 FROM silver_transactions t
+                {_ITS_PURCHASE}
                 LEFT JOIN silver_emi_plans p ON p.user_id = t.user_id AND p.txn_id = t.txn_id
                 LEFT JOIN r ON r.ref_txn_id = t.txn_id
                 LEFT JOIN d ON d.row_hash = t.row_hash
@@ -1251,20 +1263,21 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 (flat route table)
             out = {r["name"]: {**r, "source": "HISTORY"} for r in seen}
             cfg = read_config(con, user_id)
             mappings = [m for m in cfg.mappings if m.is_active]
-            rules = [r for r in cfg.rules if r.is_active and r.match_type == "MERCHANT"]
+            # named as in the history: a rule keeps the spaces typed inside its merchant (models.RuleTarget)
+            rules = [(normalize_text(r.match_value), r.mcc_code) for r in cfg.rules
+                     if r.is_active and r.match_type == "MERCHANT"]
             unused = {"uses": 0, "last_used": None}
             for m in mappings:
                 out.setdefault(m.canonical_merchant, {"name": m.canonical_merchant, "category": m.category,
                                                       "entry_text": m.merchant_pattern, **unused, "source": "MAPPING"})
-            for r in rules:
-                out.setdefault(r.match_value, {"name": r.match_value, "category": "", "entry_text": r.match_value,
-                                               **unused, "source": "RULE"})
+            for name, _ in rules:
+                out.setdefault(name, {"name": name, "category": "", "entry_text": name, **unused, "source": "RULE"})
             given = _rows(con, """
                 SELECT merchant_key AS name, txn_mcc_code AS mcc_code FROM silver_transactions
                 WHERE user_id = ? AND txn_mcc_code IS NOT NULL
                 GROUP BY merchant_key, txn_mcc_code ORDER BY max(txn_date) DESC, txn_mcc_code""", [user_id])
             codes: dict[str, dict[str, None]] = {name: {} for name in out}  # per merchant, ordered and de-duplicated
-            for name, listed in ([(r.match_value, r.mcc_code) for r in rules]  # a rule may list several codes
+            for name, listed in (rules  # a rule may list several codes
                                  + [(m.canonical_merchant, m.mcc_code) for m in mappings]
                                  + [(g["name"], g["mcc_code"]) for g in given]):
                 if name in codes:
