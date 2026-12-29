@@ -1,4 +1,4 @@
-// What Setup shows: a row per card, per reward rule and per merchant with a category, what is still missing (one line per kind, however many cards), and the
+// What Setup shows: a row per card, per reward rule (under its card) and per merchant with a category, what is still missing (one line per kind, however many cards), and the
 // question before a delete. How the checks stand is a card every page has (healthCard.ts). Pure: elements are made through the `h` passed in, so all of this renders in
 // tests without a DOM. It counts settings that are there or not; no reward, cycle or money is worked out here.
 import { displayCase } from "./combo";
@@ -39,8 +39,9 @@ function row<N>(h: MakeEl<N>, name: string, active: boolean, marked: boolean, to
 }
 
 export const CARD_COLUMNS = ["Cycle starts", "Payment due", "Credit limit", "EMI"];
-/** With one card, its name is not repeated on every row. */
-export const ruleColumns = (manyCards: boolean): string[] => ["Applies to", ...(manyCards ? ["Card"] : []), "Reward", "Cap"];
+export const RULE_COLUMNS = ["Applies to", "Reward", "Cap"];
+/** So many rules are all on view. More of them are folded away under the names of their cards, so that ten cards take ten lines. */
+export const RULES_OPEN = 10;
 
 /** Every card, with `menu` making the ⋮ of one. */
 export function cardList<N>(h: MakeEl<N>, cards: readonly Card[], menu: (c: Card) => N): N {
@@ -61,24 +62,34 @@ export function cardList<N>(h: MakeEl<N>, cards: readonly Card[], menu: (c: Card
 export const byPrecedence = (rules: readonly Rule[]): Rule[] => [...rules].sort((a, b) =>
   a.card_id.localeCompare(b.card_id) || (a.priority ?? 0) - (b.priority ?? 0) || a.rule_id.localeCompare(b.rule_id));
 
-/** Every rule, in the order the rules of a card are tried. */
+/** Every rule, in the order the rules of a card are tried. With several cards each has its rules under its name, in the order of the
+ *  cards above; with one its name says nothing new. */
 export function ruleList<N>(h: MakeEl<N>, rules: readonly Rule[], cards: readonly Card[], menu: (r: Rule) => N): N {
-  const many = cards.length > 1, marked = rules.some((r) => r.is_active), nameOf = (id: string): string => cards.find((c) => c.card_id === id)?.display_name ?? id;
   const kinds = { MERCHANT: "Merchant", CATEGORY: "Category" } as const;
-  return h("div", { class: `setup-list ${many ? "setup-rules" : "setup-rules one-card"}` }, columns(h, "Rule", ruleColumns(many)),
-    h("ul", { class: "items", "aria-label": "Reward rules" }, byPrecedence(rules).map((r) => row(h, r.rule_name, r.is_active, marked, r.is_excluded ? "" : "reward",
-      [r.mcc_code ? `MCC ${r.mcc_code}` : "", r.min_txn_paise ? `From ${formatPaise(r.min_txn_paise)}` : ""].filter(Boolean).join(" · "), [
-        fact(h, "Applies to", ...(r.match_type === "DEFAULT" ? ["Everything else"] : [h("span", { class: "muted" }, `${kinds[r.match_type]} `), displayCase(r.match_value ?? "")])),
-        ...(many ? [fact(h, "Card", nameOf(r.card_id))] : []),
-        fact(h, "Reward", r.is_excluded ? pill(h, "Excluded", "") : h("strong", { class: "setup-rate" }, formatBps(r.reward_rate_bps))),
-        fact(h, "Cap", r.is_capped ? `${formatPaise(r.cap_amount_paise)} ${windowLabel(r.cap_window_type)}` : none(h, r.is_excluded ? "—" : "No cap")),
-      ], menu(r)))));
+  const list = (some: readonly Rule[], label: string): N[] => {
+    const marked = some.some((r) => r.is_active);
+    return [columns(h, "Rule", RULE_COLUMNS),
+      h("ul", { class: "items", "aria-label": label }, some.map((r) => row(h, r.rule_name, r.is_active, marked, r.is_excluded ? "" : "reward",
+        [r.mcc_code ? `MCC ${r.mcc_code}` : "", r.min_txn_paise ? `From ${formatPaise(r.min_txn_paise)}` : ""].filter(Boolean).join(" · "), [
+          fact(h, "Applies to", ...(r.match_type === "DEFAULT" ? ["Everything else"] : [h("span", { class: "muted" }, `${kinds[r.match_type]} `), displayCase(r.match_value ?? "")])),
+          fact(h, "Reward", r.is_excluded ? pill(h, "Excluded", "") : h("strong", { class: "setup-rate" }, formatBps(r.reward_rate_bps))),
+          fact(h, "Cap", r.is_capped ? `${formatPaise(r.cap_amount_paise)} ${windowLabel(r.cap_window_type)}` : none(h, r.is_excluded ? "—" : "No cap")),
+        ], menu(r))))];
+  };
+  const sorted = byPrecedence(rules), ids = [...new Set([...cards.map((c) => c.card_id), ...sorted.map((r) => r.card_id)])];
+  if (ids.length < 2) return h("div", { class: "setup-list setup-rules" }, list(sorted, "Reward rules"));
+  return h("div", { class: "setup-list setup-rules" }, ids.flatMap((id) => {
+    const own = sorted.filter((r) => r.card_id === id), name = cards.find((c) => c.card_id === id)?.display_name ?? id;
+    return own.length ? [h("details", { class: "disclosure setup-group", open: rules.length <= RULES_OPEN },
+      h("summary", null, h("strong", null, name), " ", h("span", { class: "muted" }, activeCount(own))),
+      h("div", { class: "disclosure-body" }, list(own, `Reward rules of ${name}`)))] : [];
+  }));
 }
 
 export const MERCHANT_COLUMNS = ["Covers", "Category"];
 /** How wide those two are (style.css has the same for the other lists). */
 export const MERCHANT_FACTS = "--facts: minmax(0, 1.6fr) minmax(0, 1fr)";
-/** So many merchants are listed, and the rest folded under them, so that what comes after the list stays within reach. */
+/** So many merchants are listed, and the rest folded under them, so that a long list does not make a long page. */
 export const MERCHANTS_SHOWN = 10;
 
 /** Every merchant with a category, A to Z. One that has several entries has a row for each. */

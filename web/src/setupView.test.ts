@@ -1,13 +1,15 @@
 /// <reference types="vite/client" />
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { contrast, css, hex, media, mix, onStrongPage, rule as cssRule, STRONG_LIGHT, THEME_RULES } from "./cssTestUtil";
+import { type FakeElement, fakePage } from "./fakeDom";
 import { all, type El, h, press, tags, text } from "./fakeEl";
 import pageSrc from "./pages/setup.ts?raw";
 import type { MerchantEntry } from "./merchantMap";
 import {
   activeCount, ALL_SET, byPrecedence, cardList, coveragePanel, deleteCardCopy, deleteRuleCopy, deleteView, isBaseCheckOf, MERCHANT_FACTS, merchantList, MERCHANTS_SHOWN, nameList,
-  removeMerchantCopy, ruleList, setupCoverage, type Suggestion,
+  removeMerchantCopy, ruleList, RULES_OPEN, setupCoverage, type Suggestion,
 } from "./setupView";
+import type { Ctx } from "./state";
 import type { Card, Rule } from "./types";
 import uiSrc from "./ui.ts?raw";
 
@@ -42,10 +44,30 @@ describe("the two lists", () => {
     expect(cls(rows(list)[1]!, "muted").map(text)[0]).toBe("MCC 5311, 5651 · From ₹500.00");
     expect(text(list)).not.toMatch(/MYNTRA|FUEL|BILLING_QUARTER/);
   });
-  it("names the card of a rule only when there is more than one card", () => {
-    const heads = (cards: Card[]) => tags(cls(ruleList<El>(h, [rule("x", "a")], cards, menu), "setup-cols")[0]!, "span").map(text);
-    expect([heads([card("a")]), heads([card("a"), card("b")])]).toEqual([["Applies to", "Reward", "Cap"], ["Applies to", "Card", "Reward", "Cap"]]);
-    expect(facts(rows(ruleList<El>(h, [rule("x", "b")], [card("a"), card("b")], menu))[0]!)[1]).toEqual(["Card", "Card b"]);
+  /** The groups of a list: what each is called, whether it is open, and the names of its rules. */
+  const groups = (rules: Rule[], cards: Card[]) => tags(ruleList<El>(h, rules, cards, menu), "details").map((d) => [text(tags(d, "summary")[0]!), d.attrs.open, rows(d).map((li) => (li.kids[2] as El).attrs.menu)]);
+  it("one card: its rules in one list, with nothing to fold and its name nowhere", () => {
+    const list = ruleList<El>(h, [rule("x", "a"), base("b", "a")], [card("a")], menu);
+    expect([tags(list, "details"), text(list).includes("Card a"), tags(list, "ul").map((u) => u.attrs["aria-label"])]).toEqual([[], false, ["Reward rules"]]);
+  });
+  it("several cards: the rules of each under its name, in the order of the cards above, each in the order they are tried", () => {
+    const cards = [card("z", { display_name: "Zen" }), card("a", { display_name: "Axis" }), card("m", { display_name: "Metro" })], off = { is_active: false };
+    const rules = [base("a2", "a"), rule("a1", "a"), rule("z1", "z", off), base("z2", "z")];
+    expect(groups(rules, cards)).toEqual([["Zen 1 active, 1 inactive", true, ["z1", "z2"]], ["Axis 2 active", true, ["a1", "a2"]]]); // Metro has none: the coverage says so
+    const list = ruleList<El>(h, rules, cards, menu);
+    expect(tags(list, "ul").map((u) => u.attrs["aria-label"])).toEqual(["Reward rules of Zen", "Reward rules of Axis"]);
+    for (const head of cls(list, "setup-cols")) expect(tags(head, "span").map(text)).toEqual(facts(rows(list)[0]!).map(([name]) => name)); // over its rows, so that they are never far
+    expect(cls(ruleList<El>(h, [rule("x", "a", off), base("y", "a", off), rule("z", "z")], cards, menu), "badge")).toEqual([]); // “All 2 inactive” is in the name line
+  });
+  it("two cards of which one has rules: it is still said whose they are", () => {
+    expect(groups([rule("x", "b")], [card("a"), card("b")])).toEqual([["Card b 1 active", true, ["x"]]]);
+  });
+  it("ten cards with three rules each take ten lines; a few rules are all on view", () => {
+    const cards = Array.from({ length: 10 }, (_, i) => card(String(i))), three = (id: string) => [rule(`m${id}`, id), rule(`c${id}`, id, { match_type: "CATEGORY", match_value: "DINING", priority: 20 }), base(`b${id}`, id)];
+    const all = groups(cards.flatMap((c) => three(c.card_id)), cards);
+    expect([all.length, all.every(([name, open], i) => name === `Card ${i} 3 active` && open === false)]).toEqual([10, true]);
+    const some = (n: number) => groups(Array.from({ length: n }, (_, i) => rule(String(i), String(i % 2))), cards).map(([, open]) => open);
+    expect([some(RULES_OPEN), some(RULES_OPEN + 1)]).toEqual([[true, true], [false, false]]);
   });
   it("“Inactive” is said once: by the heading when it is true of every row, else by the rows it is true of", () => {
     const off = { is_active: false }, said = (rules: Rule[]) => [activeCount(rules), rows(ruleList<El>(h, rules, [card("a")], menu)).map((li) => [li.attrs.class, cls(li, "badge").map(text).join()].join(" "))];
@@ -121,6 +143,24 @@ describe("Setup coverage", () => {
   });
 });
 
+describe("where the coverage is", () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+  /** The headings of the page, from the top. */
+  async function heads(cards: Card[], rules: Rule[]): Promise<string[]> {
+    fakePage(); vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => undefined, removeItem: () => undefined });
+    const { renderSetup } = await import("./pages/setup"), known: Record<string, unknown> = { cards, rules, mappings: [], merchants: [] };
+    const el = await renderSetup({ user: { user_id: "u1", display_name: "U" }, desk: new Map(), read: async (name: string) => known[name], health: async () => ({ env: null, error: null, health: null, checks: [] }), go: () => undefined } as unknown as Ctx);
+    return (el as unknown as FakeElement).querySelectorAll("h2").map((x) => x.textContent);
+  }
+  it("right after the cards, above the rules, however many there are", async () => {
+    const cards = Array.from({ length: 10 }, (_, i) => card(String(i)));
+    expect(await heads(cards, cards.map((c) => rule(`r${c.card_id}`, c.card_id)))).toEqual(["Cards", "Setup coverage", "System Health", "Reward rules", "Merchants"]);
+  });
+  it("without a card there is none, and System Health is last, as on every page", async () => {
+    expect(await heads([], [])).toEqual(["Cards", "Reward rules", "Merchants", "System Health"]);
+  });
+});
+
 describe("System Health on this page", () => {
   it("is the card every page has (healthCard.ts), beside the coverage, from the one reading the page shares", () => {
     expect(pageSrc).toContain('h("div", { class: "setup-below" }, cards.length ? coveragePanel<HTMLElement>(h, coverage, follow) : null, healthCard<HTMLElement>(h, health, others, () => ctx.go("health")))');
@@ -171,7 +211,7 @@ describe("the merchants with a category", () => {
     expect(tags(head, "span").map(text)).toEqual(facts(rows(some)[0]!).map(([name]) => name));
     expect(text(some)).not.toMatch(/PREFIX|EXACT|SWIGGY|ZOMATO/);
   });
-  it("a long list is folded after ten, so that the coverage stays within reach; nothing is folded for the sake of two", () => {
+  it("a long list is folded after ten; nothing is folded for the sake of two", () => {
     const shown = (n: number) => { const l = list(n), fold = tags(l, "details")[0]; return [rows(l).length, fold ? tags(fold, "li").length : 0, fold ? text(tags(fold, "summary")[0]!) : ""]; };
     expect([shown(1), shown(MERCHANTS_SHOWN), shown(MERCHANTS_SHOWN + 2), shown(MERCHANTS_SHOWN + 3)]).toEqual([[1, 0, ""], [10, 0, ""], [12, 0, ""], [13, 3, "Show 3 more merchants"]]);
     expect(rows(list(13)).map((li) => text(cls(li, "setup-name")[0]!)).slice(8, 11)).toEqual(["Shop 09", "Shop 10", "Shop 11"]); // and goes on from there

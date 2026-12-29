@@ -1,4 +1,5 @@
-// What clicking the CardLedger mark does once a profile is open. Pure decisions, so they are unit-tested without a DOM.
+// What clicking the CardLedger mark does once a profile is open, and what any other way to another page does while something is typed
+// on this one (`createLeaveGuard`). Pure decisions, so they are unit-tested without a DOM. The mark:
 //   - A modal or confirmation dialog is open: do nothing (the dialog owns the screen; no stale backdrop is left).
 //   - The current page has unsaved form edits: ask before discarding them.
 //   - Otherwise go to Overview (or just scroll to the top when already there).
@@ -71,8 +72,68 @@ export function createHomeClick(d: HomeDeps): (e: ClickLike) => void {
   };
 }
 
-export const discardCopy = {
+/** `to`: the page someone is on the way to, by its name. */
+export const leaveCopy = (to: string) => ({
   title: "Discard unsaved changes?",
-  body: "You have edits on this page that are not saved. Going to Overview will throw them away.",
+  body: `You have edits on this page that are not saved. Going to ${to} will throw them away.`,
   confirm: "Discard and go",
+});
+export const discardCopy = leaveCopy("Overview");
+
+/** Deleting a transaction draws its page anew, with empty forms. */
+export const deleteDiscards = {
+  title: "Discard unsaved changes?",
+  body: "You have edits on this page that are not saved. Deleting a transaction draws the page anew, which throws them away.",
+  confirm: "Discard and delete",
 };
+
+// --- every other way to another page: the panel's links, a button that leads on, Back and Forward ---
+/** Everything the guard touches, injected as above. */
+export interface LeaveDeps {
+  /** The number that this entry of the browser's history was given; null for one that has none yet. */
+  place(): number | null;
+  number(n: number): void;
+  /** Goes so many entries through the history. The address changes a moment later and is heard of like any other change. */
+  go(by: number): void;
+  /** The name of the page the address stands for. */
+  page(): string;
+  dialogOpen(): boolean;
+  dirty(): boolean;
+  confirmDiscard(to: string): Promise<boolean>;
+  resetDirty(): void;
+  /** Draws the page the address stands for. */
+  leave(): void;
+}
+
+/** What to do when the address has changed. The browser tells of it afterwards and cannot be held back, so with unsaved edits the way is
+ *  gone back at once, while the page itself stays as it is; then it is asked, and on a yes gone again. The entries are numbered, because
+ *  the browser does not say whether it went back or on. Nothing is added to the history or taken from it. */
+export function createLeaveGuard(d: LeaveDeps): () => void {
+  const first = d.place();
+  let at = first ?? 0; // the entry of the page that is on screen
+  let wanted: { place: number; page: string } | null = null; // where someone was going when they were taken back
+  if (first === null) d.number(at);
+  return () => {
+    const found = d.place(), now = found ?? at + 1; // one without a number is new: a link was followed, and it comes right after this one
+    if (found === null) d.number(now);
+    // unless it is from before entries were numbered: then the way back led further away. That is not tried twice
+    const lost = found === null && wanted !== null;
+    if (now === at) {
+      const to = wanted;
+      wanted = null;
+      if (!to || d.dialogOpen()) return; // a dialog owns the screen, also the question itself: no second one on top of it
+      void d.confirmDiscard(to.page).then((ok) => {
+        if (!ok) return;
+        d.resetDirty();
+        d.go(to.place - at);
+      });
+    } else if (d.dirty() && !lost) {
+      wanted = { place: now, page: d.page() };
+      d.go(at - now);
+    } else {
+      wanted = null;
+      at = now;
+      d.leave();
+    }
+  };
+}

@@ -639,6 +639,15 @@ dialog.slip.open::backdrop { opacity: 1; }
 /* Overview: where each card stands, the alert bar, the statements, the EMI instalments */
 .overview .card-head { display: flex; align-items: baseline; gap: .15rem .6rem; flex-wrap: wrap; } .overview .card-head h2 { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .overview .card-head .muted { min-width: 0; overflow-wrap: anywhere; }
+.overview .unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; white-space: nowrap; } /* whose it is, where only the heading shows that */
+
+/* over several cards: what to pay next, and how many have something due; then, by name, the cards that have nothing to show yet */
+.overview .due-bar { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .1rem 1.5rem; padding-left: 1.1rem; border-color: var(--tone-line); background: var(--tone-bg); box-shadow: inset 3px 0 0 var(--tone), var(--lift); }
+.overview .due-bar p { min-width: 0; margin: 0; overflow-wrap: anywhere; } .overview .due-next { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .6rem; }
+.overview .due-label, .overview .due-count { color: var(--tone-text); font-size: .9em; font-weight: 600; } .overview .due-amount { font-family: var(--font-display); font-size: 1.15rem; }
+.overview .card-names { list-style: none; display: flex; flex-wrap: wrap; gap: .4rem; margin: .6rem 0; padding: 0; } .overview .panel > .card-names:last-child { margin-bottom: 0; } .overview .empty + .card-names { justify-content: center; }
+.overview .card-names li { display: flex; flex-wrap: wrap; align-items: center; gap: .1rem .4rem; min-width: 0; padding: .1rem .7rem; border: 1px solid var(--border-hover); border-radius: 999px; font-size: .92em; font-weight: 600; overflow-wrap: anywhere; }
+.overview .show-all > summary[class*="tone-"] { color: var(--tone-text); } /* it hides something that is still to be paid */
 
 /* the hero strip: Amount due is the widest and largest; the quieter figures run in one line under it */
 .overview .kpi-grid { display: grid; grid-template-columns: minmax(0, 1.35fr); grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: .75rem; margin-top: .75rem; }
@@ -1088,15 +1097,18 @@ dialog.layered::before { content: none; }
 .budget-notify-row .check, .notify-row .check { flex: none; white-space: nowrap; }
 .budget-notify-state, .notify-state { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: .85em; }
 
-/* Setup: the cards, their reward rules, then what is still missing and how the checks stand. Its dialogs are `slip`s with .setup-page
-   and .layered of their own. */
+/* Setup: the cards, their reward rules (what is still missing and how the checks stand come between the two), then the merchants. Its
+   dialogs are `slip`s with .setup-page and .layered of their own. */
 .setup-page h2 { margin: 0; } .setup-page .setup-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem .75rem; }
 .setup-page .setup-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .65rem; }
 /* a row: the name, then facts that stand in columns under one line of headings. The rail is blue for a card, violet for a rule that
    earns, grey for one that does not and for what is switched off */
 .setup-page .setup-list { margin-top: .5rem; } .setup-page .items { margin: 0; }
 .setup-page .setup-cards { --facts: minmax(0, .8fr) minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, 1.4fr); }
-.setup-page .setup-rules { --facts: minmax(0, 1.45fr) minmax(0, 1.15fr) minmax(0, .75fr) minmax(0, 1.5fr); } .setup-page .setup-rules.one-card { --facts: minmax(0, 1.5fr) minmax(0, .75fr) minmax(0, 1.6fr); }
+.setup-page .setup-rules { --facts: minmax(0, 1.5fr) minmax(0, .75fr) minmax(0, 1.6fr); }
+/* with several cards: the rules of each under its name, which can be folded */
+.setup-page .setup-group + .setup-group { margin-top: .35rem; padding-top: .35rem; border-top: 1px solid var(--border); } .setup-page .setup-group > summary { margin-left: 0; }
+.setup-page .setup-group > summary strong { min-width: 0; color: var(--text); font-size: 1.05rem; overflow-wrap: anywhere; } .setup-page .setup-group > summary .muted { flex: none; max-width: 45%; font-weight: 500; }
 .setup-page :is(.setup-cols, .setup-row) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2.7fr) 2.25rem; align-items: center; gap: .4rem 1.25rem; }
 .setup-page .setup-cols { padding: .35rem .25rem .35rem 1rem; border-bottom: 1px solid var(--border); color: var(--muted); font-size: .82em; font-weight: 600; }
 .setup-page .setup-cols > :nth-child(2), .setup-page .setup-facts { display: grid; grid-template-columns: var(--facts); align-items: center; gap: .4rem 1.25rem; }

@@ -1,13 +1,14 @@
 import { avatarMark, removeAvatar } from "./avatars";
 import { forgetBudgetAlerts } from "./budgetAlerts";
 import { removeSavedDraft } from "./budgetDraft";
-import { retryDiscards, tryAgain } from "./failedUpdate";
+import { createDayCatchUp } from "./dayCatchUp";
+import { isFailedRun, retryDiscards, tryAgain } from "./failedUpdate";
 import { type Callout, calloutFor, calloutView, openCount } from "./healthCallout";
 import { createHealthFeed, healthCard, type HealthReading } from "./healthCard";
 import { forgetDismissals, setupChecks } from "./healthWarnings";
 import { BRAND_FIRST, BRAND_SECOND, CARD_MOTIF_SVG, ENTRY_FEATURES, ENTRY_TAGLINE, FEATURE_ICONS } from "./entry";
 import { createIntroGate, introStart } from "./entryIntro";
-import { createDirtyTracker, createHomeClick, discardCopy, isModifiedClick } from "./homeGuard";
+import { createDirtyTracker, createHomeClick, createLeaveGuard, discardCopy, isModifiedClick, leaveCopy } from "./homeGuard";
 import { forgetOverviewAlerts } from "./overviewAlerts";
 import { keepFolds, sameControl } from "./pageKeep";
 import { createReads, type Plain, READS } from "./pageReads";
@@ -34,7 +35,7 @@ import { barDelay, fitFrame, skeleton } from "./skeleton";
 import { type Ctx, type FrameCtx, theme, users } from "./state";
 import { type DarkLevel, levelChoice, modeButtonText } from "./themes";
 import type { User } from "./types";
-import { busy, closeBeside, confirmDialog, field, focusQuietly, h, lastFocused, openModal, showTransition, textInput, toast, toastError, toastRun } from "./ui";
+import { busy, closeBeside, confirmDialog, field, focusQuietly, h, lastFocused, openModal, showTransition, textInput, toast, toastError, toastRun, todayIso } from "./ui";
 
 type Page = (c: Ctx) => Promise<HTMLElement>;
 
@@ -347,7 +348,7 @@ function resetSession(): void {
   window.onhashchange = null; // the old shell's listener would otherwise fire requests for the old profile
   endShell();                 // pages still being drawn are dropped
   try { sessionStorage.removeItem(HIDDEN_CALLOUT_KEY); } catch { /* storage unavailable */ }
-  history.replaceState(null, "", location.pathname + location.search);
+  history.replaceState(history.state, "", location.pathname + location.search); // with its number (createLeaveGuard)
 }
 
 function sessionDeps(close: () => void) {
@@ -464,10 +465,11 @@ function workspace(user: User): (confirmed: User) => Promise<void> {
     afterWrite: async (what: string, run: Parameters<Ctx["afterWrite"]>[1], note?: Parameters<Ctx["afterWrite"]>[2]): Promise<void> => { toastRun(run, what, note); await stage.draw("save"); },
   };
 
-  // Unsaved edits: real (trusted) typing / choosing inside a form or the CSV import panel of the current page. Reset
-  // whenever a page is rendered or cleared. The CardLedger mark asks before throwing such edits away.
+  // Unsaved edits: real (trusted) typing / choosing inside a form or the CSV import panel of the current page, but for a
+  // choice that the page keeps by itself (data-stays). Reset whenever a page is rendered or cleared. Whatever leads to
+  // another page asks before throwing such edits away.
   const dirty = createDirtyTracker();
-  const noteEdit = (e: Event): void => dirty.note(e, !!(e.target as Element | null)?.closest?.("form, .import-panel"));
+  const noteEdit = (e: Event): void => { const on = e.target as Element | null; dirty.note(e, !!on?.closest?.("form, .import-panel") && !on.matches("[data-stays]")); };
   content.addEventListener("input", noteEdit, true);
   content.addEventListener("change", noteEdit, true);
 
@@ -487,12 +489,14 @@ function workspace(user: User): (confirmed: User) => Promise<void> {
   let toTop = false;                         // the next thing that goes up is of another page
   let desk: Ctx["desk"] = new Map();         // of the page that is on screen
   let lastReading: HealthReading | null = null;
+  let outOfDate: (found: "changed" | "unknown") => void = () => undefined; // of the page that was made last: it waits for whoever is at work on it
 
   const stage = createStage<HTMLElement, HealthReading>({
     route: currentRoute,
     make(route, how, differs) {
       if (how === "visit") desk = new Map();
       if (how === "save") reads.forget();
+      outOfDate = differs;
       const now = reads.drawing(how !== "again", differs), parts: Promise<unknown>[] = [];
       const feed = createHealthFeed({ dqResults: () => now.read("update"), mccMismatches: () => now.read("mcc"), configChecks: () => now.read("checks") });
       const ctx: Ctx = { ...shared, desk, read: now.read, confirmed: now.confirmed, health: () => feed.read(uid), later: (part) => { parts.push(part.catch(() => undefined)); } };
@@ -625,13 +629,42 @@ function workspace(user: User): (confirmed: User) => Promise<void> {
     links.append(h("a", { class: "rail-item", href: `#/${key}`, dataset: { tab: key }, onclick: (e: MouseEvent) => { if (!isModifiedClick(e)) nav.close(); }, onpointerenter: ahead, onfocus: ahead },
       svgArt(NAV_ICONS[key]!, "rail-icon"), h("span", { class: "rail-label" }, label), key === HEALTH ? healthCount : null));
   }
-  window.onhashchange = () => { nav.close(false); dirty.reset(); toTop = true; void stage.draw(); };
+  const addressChanged = createLeaveGuard({
+    place: () => { const n: unknown = (history.state as { place?: unknown } | null)?.place; return typeof n === "number" ? n : null; },
+    number: (n) => history.replaceState({ ...(history.state as object | null), place: n }, ""),
+    go: (by) => history.go(by),
+    page: () => PAGE_NAMES[currentRoute()]!,
+    dialogOpen: () => !!document.querySelector("dialog[open]"),
+    dirty: () => dirty.isDirty(),
+    confirmDiscard: (to) => { const c = leaveCopy(to); return confirmDialog(c.title, c.body, c.confirm, true); },
+    resetDirty: () => dirty.reset(),
+    leave: () => { dirty.reset(); toTop = true; void stage.draw(); },
+  });
+  window.onhashchange = () => { nav.close(false); addressChanged(); };
+  // Back from the first page of the app leaves the app itself, where only the browser can ask, in its own words. It cannot tell that from
+  // a reload or from closing the tab, so it asks there too.
+  const onUnload = (e: BeforeUnloadEvent): void => { if (dirty.isDirty()) e.preventDefault(); };
+  window.addEventListener("beforeunload", onUnload);
+
+  // Cycles that opened since the last run (and the EMI installments they bill) appear without any new entry: the API re-runs the
+  // pipeline as of today when its data is older. A no-op otherwise; failures surface in the callout. As the app opens, and again when
+  // the tab is come back to on another day: then the page is drawn anew, but not under the hands of someone who is typing.
+  const day = createDayCatchUp({
+    today: todayIso,
+    visible: () => document.visibilityState === "visible",
+    catchUp: () => api.catchUp(uid),
+    ranAndFailed: isFailedRun,
+    renew: () => { reads.forget(); outOfDate("unknown"); },
+  });
+  const onSeen = (): void => void day.seen();
+  document.addEventListener("visibilitychange", onSeen);
 
   // the bar stays in view on long pages, with the theme button at its far right: the same corner as on the entry screen
   const top = h("header", { class: "top" }, opener, brandLink, pageName, h("div", { class: "top-actions" }, themeButton()));
   endShell(); // a switch from an open drawer: the workspace before this one gives the page back
   let over = false;
-  endShell = () => { over = true; stage.end(); nav.end(); wide.removeEventListener("change", nav.modeChanged); document.removeEventListener("keydown", onKey); endShell = () => undefined; };
+  endShell = () => { over = true; stage.end(); nav.end(); wide.removeEventListener("change", nav.modeChanged); document.removeEventListener("keydown", onKey);
+    window.removeEventListener("beforeunload", onUnload); document.removeEventListener("visibilitychange", onSeen); endShell = () => undefined; };
   wide.addEventListener("change", nav.modeChanged);
   document.addEventListener("keydown", onKey);
   nav.paint();
@@ -640,9 +673,7 @@ function workspace(user: User): (confirmed: User) => Promise<void> {
 
   return async (confirmed) => {
     if (confirmed.display_name !== user.display_name) { user.display_name = confirmed.display_name; renderMenu(); nav.paint(); } // renamed on another device
-    // Cycles that opened since the last run (and the EMI installments they bill) appear without any new entry:
-    // the API re-runs the pipeline as of today when its data is older. A no-op otherwise; failures surface in the callout.
-    await api.catchUp(uid).catch(() => null);
+    await day.open();
     if (!over) await stage.start(); // else another profile, or the entry screen, has taken its place
   };
 }

@@ -18,7 +18,7 @@ import {
 } from "../setupForm";
 import {
   activeCount, CARD_COLUMNS, cardList, columns, coveragePanel, type DeleteCopy, deleteCardCopy, deleteRuleCopy, deleteView, isBaseCheckOf, MERCHANT_COLUMNS, MERCHANT_FACTS, merchantList, NO_BASE_CHECK,
-  removeMerchantCopy, ruleColumns, ruleList, setupCoverage, type Suggestion,
+  removeMerchantCopy, RULE_COLUMNS, ruleList, RULES_OPEN, setupCoverage, type Suggestion,
 } from "../setupView";
 import { pageFrame, skeleton } from "../skeleton";
 import type { Ctx, FrameCtx } from "../state";
@@ -469,18 +469,24 @@ const heading = (title: string, count: string, action: string, disabled: boolean
 /** Merchants are added from their purchases, so there is no button beside theirs. */
 const merchantHeading = (count: string): HTMLElement => h("div", { class: "setup-head" }, h("div", { class: "setup-heading" }, h("h2", null, "Merchants"), count ? h("span", { class: "muted" }, count) : null));
 
+/** What is still missing comes right after the cards, above the rules, however many of those there are. Without a card there is nothing to
+ *  say of that yet, and how the checks stand is last, as on every page. */
+const inOrder = (anyCards: boolean, cards: HTMLElement, standing: HTMLElement, rules: HTMLElement, merchants: HTMLElement): HTMLElement[] =>
+  (anyCards ? [cards, standing, rules, merchants] : [cards, rules, merchants, standing]);
+
 /** The page until its cards and rules have come. */
 export function setupFrame({ shape }: FrameCtx): HTMLElement {
   const cards = shape.count("cards", 2, 8), rules = shape.count("rules", 3, 12), merchants = shape.count("mappings", 0, 10), none = (): void => undefined;
   const list = (cls: string, first: string, rest: readonly string[], rows: number): HTMLElement => h("div", { class: `setup-list ${cls}` }, columns<HTMLElement>(h, first, rest), skeleton<HTMLElement>(h, rows));
-  return pageFrame<HTMLElement>(h, "setup-page",
+  const ruleRows = cards > 1 && rules > RULES_OPEN ? h("div", { class: "setup-list" }, skeleton<HTMLElement>(h, shape.count("cards", 2, 12))) : list("setup-rules", "Rule", RULE_COLUMNS, rules); // folded: a line for each card
+  return pageFrame<HTMLElement>(h, "setup-page", ...inOrder(cards > 0,
     h("section", { class: "panel", inert: true }, heading("Cards", "", "+ Add card", false, none), ...(cards ? [list("setup-cards", "Card", CARD_COLUMNS, cards)] : [])),
-    h("section", { class: "panel", inert: true }, heading("Reward rules", "", "+ Add rule", !cards, none), ...(rules ? [list("setup-rules", "Rule", ruleColumns(cards > 1), rules)] : [])),
-    h("section", { class: "panel", inert: true }, merchantHeading(""), ...(merchants ? [h("div", { class: "setup-list", style: MERCHANT_FACTS }, columns<HTMLElement>(h, "Merchant", MERCHANT_COLUMNS), skeleton<HTMLElement>(h, merchants))] : [])),
-    h("div", { class: "setup-below" }, h("section", { class: "panel setup-coverage" }, h("div", { class: "setup-head" }, h("h2", null, "Setup coverage"))), h("section", { class: "panel health-card" }, h("div", { class: "health-body" }, h("h2", null, "System Health")))));
+    h("div", { class: "setup-below" }, h("section", { class: "panel setup-coverage" }, h("div", { class: "setup-head" }, h("h2", null, "Setup coverage"))), h("section", { class: "panel health-card" }, h("div", { class: "health-body" }, h("h2", null, "System Health")))),
+    h("section", { class: "panel", inert: true }, heading("Reward rules", "", "+ Add rule", !cards, none), ...(rules ? [ruleRows] : [])),
+    h("section", { class: "panel", inert: true }, merchantHeading(""), ...(merchants ? [h("div", { class: "setup-list", style: MERCHANT_FACTS }, columns<HTMLElement>(h, "Merchant", MERCHANT_COLUMNS), skeleton<HTMLElement>(h, merchants))] : []))));
 }
 
-/** The cards, their reward rules, the merchants with a category, then what is still missing and how the checks stand. */
+/** The cards, what is still missing and how the checks stand, the reward rules of each card, then the merchants with a category. */
 export async function renderSetup(ctx: Ctx): Promise<HTMLElement> {
   const uid = ctx.user.user_id;
   // the page works without the checks: a reading that failed is one that says so. So does the list of merchants, in its own place
@@ -517,15 +523,15 @@ export async function renderSetup(ctx: Ctx): Promise<HTMLElement> {
     else openRule(ctx, parts, null, { card_id: s.card!.card_id });
   };
 
-  return h("div", { class: "stack setup-page layered" },
+  return h("div", { class: "stack setup-page layered" }, inOrder(cards.length > 0,
     h("section", { class: "panel" }, heading("Cards", activeCount(cards), "+ Add card", false, addCard),
       cards.length ? cardList<HTMLElement>(h, cards, cardMenu) : empty("No cards yet. Add your first card to start tracking spend and rewards.")),
+    h("div", { class: "setup-below" }, cards.length ? coveragePanel<HTMLElement>(h, coverage, follow) : null, healthCard<HTMLElement>(h, health, others, () => ctx.go("health"))),
     h("section", { class: "panel" }, heading("Reward rules", activeCount(rules), "+ Add rule", !cards.length, () => openRule(ctx, parts, null)),
       rules.length ? ruleList<HTMLElement>(h, rules, cards, ruleMenu)
         : empty(cards.length ? "No reward rules yet. Without one, purchases earn nothing." : "Create a card first, then add its reward rules.")),
     h("section", { class: "panel" }, merchantHeading(activeCount(entries ?? [])),
       !entries ? loadError<HTMLElement>(h, "Your merchants", failed, () => void ctx.refresh())
         : entries.length ? [h("p", { class: "muted" }, MERCHANTS_NOTE), merchantList<HTMLElement>(h, entries, merchantMenu)]
-          : cards.length ? empty(NO_MERCHANTS, h("button", { type: "button", class: "btn sm", onclick: () => ctx.go("transactions") }, "Go to Transactions")) : empty(NO_CARD_YET)),
-    h("div", { class: "setup-below" }, cards.length ? coveragePanel<HTMLElement>(h, coverage, follow) : null, healthCard<HTMLElement>(h, health, others, () => ctx.go("health"))));
+          : cards.length ? empty(NO_MERCHANTS, h("button", { type: "button", class: "btn sm", onclick: () => ctx.go("transactions") }, "Go to Transactions")) : empty(NO_CARD_YET))));
 }

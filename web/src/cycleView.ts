@@ -111,11 +111,27 @@ export function cycleFacts(r: CycleSummary, isCurrent: boolean): Fact[] {
   return facts;
 }
 
-/** Which generated statements (newest first) are listed at once: the `recent` newest and every one not fully paid, however
- *  old. Only paid ones older than that are `olderPaid`. Both keep their order. */
-export function splitStatements(statements: CycleSummary[], recent: number): { listed: CycleSummary[]; olderPaid: CycleSummary[] } {
-  const isOlderPaid = (r: CycleSummary, i: number) => i >= recent && r.payment_status === "PAID";
-  return { listed: statements.filter((r, i) => !isOlderPaid(r, i)), olderPaid: statements.filter(isOlderPaid) };
+/** Which generated statements (newest first) are listed at once: the `most` newest, and older ones that are not fully paid until `most`
+ *  unpaid ones are there. The rest are `older`, to be folded away. Both keep their order. */
+export function splitStatements(statements: CycleSummary[], most: number): { listed: CycleSummary[]; older: CycleSummary[] } {
+  const listed: CycleSummary[] = [], older: CycleSummary[] = [];
+  let unpaid = 0;
+  statements.forEach((r, i) => {
+    const owes = r.payment_status !== "PAID", here = i < most || (owes && unpaid < most);
+    (here ? listed : older).push(r);
+    if (here && owes) unpaid++;
+  });
+  return { listed, older };
+}
+
+/** What the fold over `older` statements says. One that hides something unpaid says so, in the colour of the most urgent in it. */
+export function olderWords(older: readonly CycleSummary[]): { show: string; hide: string; tone: Tone } {
+  const owing = older.filter((r) => r.payment_status !== "PAID"), s = older.length === 1 ? "" : "s";
+  const kind = !owing.length ? "paid " : owing.length === older.length ? "unpaid " : "";
+  return {
+    show: `Show ${older.length} older ${kind}statement${s}${kind ? "" : `, ${owing.length} of them unpaid`}`, hide: `Hide older ${kind}statements`,
+    tone: !owing.length ? "" : owing.some(pastDue) ? "late" : "due",
+  };
 }
 
 /** The figure a row leads with: the first of these it has. */
@@ -153,6 +169,34 @@ export function amountDueTone(g: CardCycles): Tone {
   if (g.amountDuePaise < 0) return "clear";
   if (g.amountDuePaise > 0) return g.oldestUnpaid && pastDue(g.oldestUnpaid) ? "late" : "due";
   return g.statements.length && !g.oldestUnpaid ? "clear" : "";
+}
+
+/** Cards in the order they want paying: the ones that are overdue, then by the next due date, then those with nothing to pay. Within
+ *  that the longest overdue comes first, and equals stay as they were. */
+export function byUrgency<T extends { cycles: CardCycles }>(cards: readonly T[]): T[] {
+  const rank = ({ cycles: { oldestUnpaid: r } }: T): number => (!r ? 2 : pastDue(r) ? 0 : 1);
+  const due = ({ cycles }: T): string => cycles.oldestUnpaid?.due_date || "9999"; // without a date it comes last of its kind
+  return [...cards].sort((a, b) => rank(a) - rank(b) || due(a).localeCompare(due(b)));
+}
+
+export interface DueSummary {
+  tone: Tone;
+  /** The statement to pay next; null when nothing is due. */
+  next: { name: string; amount: string; about: string } | null;
+  count: string;
+}
+
+/** The line over several cards: what to pay next, and on how many of the `total` something is due. The amount is that one statement's, as
+ *  the server has it. Nothing is added up over cards: a credit on one does not pay another. */
+export function dueSummary(cards: readonly { name: string; cycles: CardCycles }[], total: number): DueSummary {
+  const owing = byUrgency(cards).filter((c) => c.cycles.oldestUnpaid), first = owing[0];
+  if (!first) return { tone: "clear", next: null, count: `Nothing is due on your ${total} cards` };
+  const r = first.cycles.oldestUnpaid!, late = pastDue(r);
+  return {
+    tone: late ? "late" : "due",
+    next: { name: first.name, amount: formatPaise(r.outstanding_paise), about: `${cycleLabel(r.billing_cycle)} statement, ${late ? "overdue since" : "due"} ${shortDate(r.due_date)}` },
+    count: `${owing.length} of ${total} cards ${owing.length === 1 ? "has" : "have"} something due`,
+  };
 }
 
 /** What "Mark cleared" on `cycle` settles: everything outstanding up to and including it (the API pays oldest first). */

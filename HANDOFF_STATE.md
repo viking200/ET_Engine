@@ -26,6 +26,19 @@ before their commit; all of that work is on `main`.
   that alert may go out again.
 - **Commit title:** `01dbf6b` (V3-6) keeps its original remote subject, `<commit-message>`. Deferred to PR/merge cleanup.
 
+## Pass C: many cards, every day (C1 to C4, 2026-12-29, uncommitted)
+From the same audit (F5, F7, F8). **2133/2133 vitest** (2087 + 46, 64 files), typecheck and web build green; **239/239 pytest** in the four files that were asked for (no change; the
+full suite was not run). Frontend only: no SQL, config, contract, alert or service worker change. C5 (service worker) is not done and not approved.
+- **Overview goes by urgency** (`byUrgency` in `cycleView.ts`): longest overdue, then by due date, then the rest; strips and statements in the same order. With several cards a line on top names
+  the next statement to pay and counts the cards that owe. **No sum over cards**, there or anywhere: a credit on one does not pay another. Cards without statements are listed by name.
+  At most three unpaid statements are on view (the newest); the fold over the rest says that it holds unpaid ones. Folds and "Mark cleared" name their card, because cards change places.
+- **Entry forms:** the card and the date of both are kept in `ctx.desk` ("stand") until the page is left; a date nobody chose stays "today". What is typed in one form survives a save in the other,
+  and an entry the server took back (failed run) is there again.
+- **Leaving with something half typed** goes through `createLeaveGuard` (`homeGuard.ts`): links, buttons, Back and Forward. It goes back first and asks then. For that every history entry carries a
+  number (`history.state.place`): **keep it when calling `replaceState`.** Back out of the app, a reload and closing the tab are asked about by the browser (`beforeunload`).
+- **A new day:** `dayCatchUp.ts` runs the catch-up again when the tab is seen on another day, and draws the page anew by the way that waits for whoever is typing.
+- **Setup:** coverage and System Health come right after the cards. Rules stand under their card, folded once there are more than 10 in all (`RULES_OPEN`).
+
 ## "Set category…" patch (2026-12-29, uncommitted, on top of the section below)
 **805/805 pytest** (no change), **2087/2087 vitest** (2076 + 11, 62 files), typecheck and web build green (74 modules). Frontend only.
 - **"DiningBookmyshow"** came from typing on after a pick, and on one column from a click on "Merchant name" that hit the Category list lying over it. The boxes never shared state.

@@ -1,8 +1,8 @@
 import { done } from "../actionToast";
 import { ApiError, api } from "../api";
 import {
-  amountDueTone, balanceView, canMarkCleared, type CardCycles, CREDIT_NOTE, cycleFacts, cycleLabel, cycleStatusLabel, cycleTone, type Fact,
-  groupCycles, pastDue, payOffAmount, rowFacts, shortDate, splitStatements, type Tone,
+  amountDueTone, balanceView, byUrgency, canMarkCleared, type CardCycles, CREDIT_NOTE, cycleFacts, cycleLabel, cycleStatusLabel, cycleTone,
+  type DueSummary, dueSummary, type Fact, groupCycles, olderWords, pastDue, payOffAmount, rowFacts, shortDate, splitStatements, type Tone,
 } from "../cycleView";
 import { NO_STATEMENTS, updateFailed } from "../failedUpdate";
 import { formatPaise } from "../money";
@@ -15,10 +15,11 @@ import type { Ctx, FrameCtx } from "../state";
 import type { Card, CycleSummary, EmiRow } from "../types";
 import { badge, busy, confirmDialog, disclosure, empty, h, slideRoom, table, toast, toastError, toastRun, todayIso } from "../ui";
 
-/** The newest statements are listed whatever their status; older ones only while something is left to pay. */
+/** The newest statements are listed whatever their status; older ones only until this many unpaid ones are on view. */
 const STATEMENTS_SHOWN = 3;
 
-/** In layers: where each card stands, the alerts, the statements behind it, then the EMI instalments. */
+/** In layers: what to pay next, where each card stands (the most urgent first), the alerts, the statements behind it in the same order,
+ *  then the EMI instalments. */
 export async function renderOverview(ctx: Ctx): Promise<HTMLElement> {
   const [cards, summary, emi] = await Promise.all([ctx.read("cards"), ctx.read("cycles"), ctx.read("emi")]);
   const root = h("div", { class: "stack overview layered" });
@@ -30,33 +31,43 @@ export async function renderOverview(ctx: Ctx): Promise<HTMLElement> {
   }
   const notify = await notifySection(ctx, { cards, rows: summary.data, today: todayIso(), run: summary.run, dq_failed: summary.dq_failed });
   if (!summary.data.length) { // after an update that failed that does not say that there are none
-    root.append(h("section", { class: "panel" }, updateFailed(summary.run) ? empty(NO_STATEMENTS) : empty("No statements yet. Add a transaction or import a CSV.",
-      h("button", { class: "btn primary", onclick: () => ctx.go("transactions") }, "Add transactions"))), notify);
+    root.append(h("section", { class: "panel" }, ...(updateFailed(summary.run) ? [empty(NO_STATEMENTS)] : [empty("No statements yet. Add a transaction or import a CSV.",
+      h("button", { class: "btn primary", onclick: () => ctx.go("transactions") }, "Add transactions")), cardNames(cards)])), notify);
     return root;
   }
 
   const byCard = new Map<string, CycleSummary[]>();
   for (const r of summary.data) (byCard.get(r.card_id) ?? byCard.set(r.card_id, []).get(r.card_id)!).push(r);
-  const heroes: HTMLElement[] = [], statements: HTMLElement[] = [];
-  for (const [cardId, rows] of byCard) {
-    const card = cards.find((c) => c.card_id === cardId), name = card?.display_name ?? cardId, cycles = groupCycles(rows);
-    heroes.push(heroPanel(card, name, cycles));
-    statements.push(statementsPanel(ctx, card, byCard.size > 1 ? name : null, cycles, rows));
-  }
+  // in the order the server lists the cards, which is kept among those that are equally urgent; none is left out
+  const ids = new Set([...cards.map((c) => c.card_id), ...byCard.keys()]), many = ids.size > 1;
+  const shown = byUrgency([...ids].flatMap((id) => {
+    const rows = byCard.get(id), card = cards.find((c) => c.card_id === id);
+    return rows ? [{ card, name: card?.display_name ?? id, rows, cycles: groupCycles(rows) }] : [];
+  }));
+  const without = cards.filter((c) => !byCard.has(c.card_id));
+  const due = many ? [dueBar(dueSummary(shown, ids.size))] : []; // of a single card its own strip says it
+  const heroes = shown.map((s) => heroPanel(s.card, s.name, s.cycles));
+  const waiting = without.length ? [waitingPanel(ctx, without, updateFailed(summary.run))] : [];
+  const statements = shown.map((s) => statementsPanel(ctx, s.card, many ? s.name : null, s.cycles, s.rows));
 
   const nameOf = (id: string) => cards.find((c) => c.card_id === id)?.display_name ?? "Card";
-  root.append(...heroes, notify, ...statements, emiSection(emi.data, nameOf));
+  root.append(...due, ...heroes, ...waiting, notify, ...statements, emiSection(emi.data, nameOf));
   return root;
 }
 
 /** The page until its figures have come: a strip and a panel of statements for each card that had them, in bars. */
 export function overviewFrame({ shape }: FrameCtx): HTMLElement {
-  if (!shape.count("cards", 1)) return pageFrame<HTMLElement>(h, "overview", h("section", { class: "panel" }));
-  const blocks = shape.blocks("overview").length, n = blocks > 3 ? Math.floor((blocks - 2) / 2) : 1; // the alerts and the EMIs are one panel each
+  const cards = shape.count("cards", 1);
+  if (!cards) return pageFrame<HTMLElement>(h, "overview", h("section", { class: "panel" }));
+  // the alerts and the EMIs are one panel each, and so is the line over several cards. What is left is two for each card that had
+  // statements, and one more when there were cards without
+  const left = shape.blocks("overview").length - 2 - (cards > 1 ? 1 : 0), n = left > 1 ? Math.floor(left / 2) : 1;
   const b = (text: string): HTMLElement => bone<HTMLElement>(h, text), each = (panel: () => HTMLElement): HTMLElement[] => Array.from({ length: n }, panel);
   return pageFrame<HTMLElement>(h, "overview",
+    ...(cards > 1 ? [h("section", { class: "panel compact due-bar" }, h("p", { class: "due-next" }, b("Next payment The name of it ₹00,000.00")), h("p", { class: "due-count" }, b("0 of 0 cards have something due")))] : []),
     ...each(() => h("section", { class: "panel hero" }, h("div", { class: "card-head" }, h("h2", null, b("The name of it"))),
       h("div", { class: "kpi-grid" }, kpi("Amount due", b("₹00,000.00"), b("Due date 00 Mon 0000")), kpi("Available credit", b("₹00,000.00"), b("of ₹0,00,000.00 limit"), "clear"), kpi("Cashback (net)", b("₹000.00"), null, "reward")))),
+    ...(left > 1 && left % 2 ? [h("section", { class: "panel compact waiting" }, h("h2", null, b("No statements yet")))] : []),
     h("section", { class: "panel compact alert-bar" }, h("div", { class: "alert-switches" }, h("div", { class: "check notify-row" }, b("Notify me  Payment due dates.")), h("div", { class: "check notify-row" }, b("More alerts")))),
     ...each(() => h("section", { class: "panel statements" }, h("div", { class: "card-head" }, h("h2", null, "Statements")), skeleton<HTMLElement>(h, 1))),
     h("section", { class: "panel compact" }, b("EMI instalments (0 billed, 0 upcoming)")));
@@ -105,6 +116,27 @@ async function notifySection(ctx: Ctx, snapshot: Snapshot): Promise<HTMLElement>
   return section;
 }
 
+// --- over all cards --------------------------------------------------------------------------------------------------
+/** What to pay next, and how many cards have something due. */
+function dueBar(s: DueSummary): HTMLElement {
+  return h("section", { class: `panel compact due-bar tone-${s.tone}`, "aria-label": "What is due" },
+    s.next ? h("p", { class: "due-next" }, h("span", { class: "due-label" }, "Next payment"), " ", h("strong", null, s.next.name), " ",
+      h("strong", { class: "due-amount" }, s.next.amount), " ", h("span", null, s.next.about)) : null,
+    h("p", { class: "due-count" }, s.count));
+}
+
+const cardNames = (cards: Card[]): HTMLElement => h("ul", { class: "card-names", "aria-label": "Cards without statements" },
+  cards.map((c) => h("li", null, c.display_name, c.is_active ? null : badge("Inactive", "open"))));
+
+/** The cards that have nothing to show yet, by name. `failed`: the last update did, and then it is not known that there is nothing. */
+function waitingPanel(ctx: Ctx, cards: Card[], failed: boolean): HTMLElement {
+  return h("section", { class: "panel compact waiting" },
+    h("div", { class: "card-head" }, h("h2", null, failed ? "No statements to show" : "No statements yet"),
+      h("span", { class: "muted" }, failed ? "The last update failed, so statements may be missing here." : "A card shows its figures once it has a transaction.")),
+    cardNames(cards),
+    failed || !cards.some((c) => c.is_active) ? null : h("button", { type: "button", class: "btn sm", onclick: () => ctx.go("transactions") }, "Add transactions"));
+}
+
 // --- where a card stands ---------------------------------------------------------------------------------------------
 /** The cycle in progress, then the generated statements, newest first. */
 const startedCycles = (g: CardCycles): CycleSummary[] => [...(g.current ? [g.current] : []), ...g.statements];
@@ -145,25 +177,25 @@ function kpi(label: string, value: string | HTMLElement, sub?: string | HTMLElem
 }
 
 // --- the statements behind it ----------------------------------------------------------------------------------------
-/** `name` says whose statements these are, when there is more than one card. */
+/** `name` says whose statements these are, when there is more than one card. What can be folded or pressed says it too: for those who do
+ *  not see the heading, and because cards change places once one is paid, and what was open is found again by its name (pageKeep.ts). */
 function statementsPanel(ctx: Ctx, card: Card | undefined, name: string | null, g: CardCycles, rows: CycleSummary[]): HTMLElement {
-  const started = startedCycles(g), { listed, olderPaid } = splitStatements(g.statements, STATEMENTS_SHOWN);
-  const list = (cycles: CycleSummary[]) => h("ul", { class: "cycles" }, cycles.map((r) => cycleItem(ctx, r, rows, r === g.current)));
+  const started = startedCycles(g), { listed, older } = splitStatements(g.statements, STATEMENTS_SHOWN), fold = olderWords(older);
+  const list = (cycles: CycleSummary[]) => h("ul", { class: "cycles" }, cycles.map((r) => cycleItem(ctx, r, rows, r === g.current, name)));
+  const whose = () => (name ? h("span", { class: "unseen" }, ` of ${name}`) : null);
   return h("section", { class: "panel statements" },
     h("div", { class: "card-head" }, h("h2", null, "Statements"), name ? h("span", { class: "muted" }, name) : null),
     started.length ? list([...(g.current ? [g.current] : []), ...listed]) : null,
-    olderPaid.length ? h("details", { class: "disclosure show-all" },
-      h("summary", null,
-        h("span", { class: "when-closed" }, `Show ${olderPaid.length} older paid statement${olderPaid.length === 1 ? "" : "s"}`),
-        h("span", { class: "when-open" }, "Hide older paid statements")),
-      h("div", { class: "disclosure-body" }, list(olderPaid))) : null,
+    older.length ? h("details", { class: "disclosure show-all" },
+      h("summary", { class: fold.tone ? `tone-${fold.tone}` : undefined }, h("span", { class: "when-closed" }, fold.show), h("span", { class: "when-open" }, fold.hide), whose()),
+      h("div", { class: "disclosure-body" }, list(older))) : null,
     g.upcoming.length ? h("p", { class: "muted" },
       `Not started yet: ${g.upcoming.map((r) => `${cycleLabel(r.billing_cycle)} (from ${shortDate(r.cycle_start_date)})`).join(", ")}.`) : null,
-    started.length ? breakdown(started, card?.reward_unit === "POINTS") : null);
+    started.length ? breakdown(started, card?.reward_unit === "POINTS", whose()) : null);
 }
 
 /** One cycle: when it was, where it stands, the figure that matters, what is behind that and, apart from it all, the action. */
-function cycleItem(ctx: Ctx, r: CycleSummary, all: CycleSummary[], isCurrent: boolean): HTMLLIElement {
+function cycleItem(ctx: Ctx, r: CycleSummary, all: CycleSummary[], isCurrent: boolean, card: string | null): HTMLLIElement {
   const st = cycleStatusLabel(r), tone = cycleTone(r), { lead, dates, rest } = rowFacts(cycleFacts(r, isCurrent));
   const dateText = (f: Fact) => (tone === "late" && f.label === "Due date" ? `Overdue since ${f.value}` : `${f.label} ${f.value}`);
   return h("li", { class: `cycle tone-${tone}` },
@@ -174,14 +206,14 @@ function cycleItem(ctx: Ctx, r: CycleSummary, all: CycleSummary[], isCurrent: bo
     h("div", { class: "cycle-state" }, badge(st.text, st.kind), dates.length ? h("div", { class: "cycle-dates" }, dates.map((f) => h("span", null, dateText(f)))) : null),
     h("dl", { class: "cycle-lead" }, fact(lead)),
     rest.length ? h("dl", { class: "cycle-more" }, rest.map(fact)) : null,
-    !isCurrent && canMarkCleared(r) ? clearButton(ctx, r, all) : null);
+    !isCurrent && canMarkCleared(r) ? clearButton(ctx, r, all, card) : null);
 }
 
 const fact = (f: Fact): HTMLElement => h("div", { class: `fact${f.cls ? ` ${f.cls}` : ""}` }, h("dt", null, f.label), h("dd", null, f.value));
 
-function clearButton(ctx: Ctx, r: CycleSummary, all: CycleSummary[]): HTMLElement {
+function clearButton(ctx: Ctx, r: CycleSummary, all: CycleSummary[], card: string | null): HTMLElement {
   const label = cycleLabel(r.billing_cycle);
-  return h("div", { class: "cycle-act" }, h("button", { type: "button", class: "btn sm", "aria-label": `Mark cleared: ${label}`, onclick: (e: Event) => {
+  return h("div", { class: "cycle-act" }, h("button", { type: "button", class: "btn sm", "aria-label": `Mark cleared: ${label}${card ? `, ${card}` : ""}`, onclick: (e: Event) => {
     void busy(e.currentTarget as HTMLButtonElement, async () => {
       const amount = payOffAmount(all, r);
       const earlier = amount > r.outstanding_paise ? " Older unpaid statements are settled first." : "";
@@ -201,8 +233,8 @@ function clearButton(ctx: Ctx, r: CycleSummary, all: CycleSummary[]): HTMLElemen
   } }, "Mark cleared"));
 }
 
-function breakdown(rows: CycleSummary[], points: boolean): HTMLElement {
-  return disclosure("Statement details", table<CycleSummary>([
+function breakdown(rows: CycleSummary[], points: boolean, whose: HTMLElement | null): HTMLElement {
+  return h("details", { class: "disclosure" }, h("summary", null, "Statement details", whose), h("div", { class: "disclosure-body" }, table<CycleSummary>([
     { head: "Cycle", cell: (r) => cycleLabel(r.billing_cycle) },
     { head: "Opening", cls: "num", cell: (r) => formatPaise(r.opening_balance_paise) },
     { head: "Purchases", cls: "num", cell: (r) => formatPaise(r.purchases_paise) },
@@ -212,7 +244,7 @@ function breakdown(rows: CycleSummary[], points: boolean): HTMLElement {
     { head: "Payments received", cls: "num", cell: (r) => formatPaise(r.payments_paise) },
     { head: "Closing", cls: "num", cell: (r) => h("strong", null, balanceCell(r.closing_balance_paise)) },
     { head: points ? "Points (net)" : "Cashback (net)", cls: "num", cell: (r) => (points ? String(r.net_reward_units) : formatPaise(r.net_rewards_paise)) },
-  ], rows));
+  ], rows)));
 }
 
 function balanceCell(paise: number): HTMLElement {

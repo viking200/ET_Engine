@@ -81,6 +81,7 @@ describe("as large as the page was", () => {
 
   it("as many rows as the lists had, up to a screenful", () => {
     expect([rows("setup", { cards: 1, rules: 0 }), rows("setup", { cards: 3, rules: 5 }), rows("setup", { cards: 30, rules: 80 })]).toEqual([1, 8, 20]);
+    expect(rows("setup", { cards: 4, rules: 30 })).toBe(4 + 4); // folded: a line for each card, not one for each rule
     expect([rows("setup", { cards: 1, rules: 0, mappings: 4 }), rows("setup", { cards: 1, rules: 0, mappings: 60 })]).toEqual([5, 11]); // the merchants; the rest of them are folded
     expect([rows("quarantine", { quarantine: 2 }), rows("quarantine", { quarantine: 500 })]).toEqual([2, 8]);
     expect(rows("transactions", { cards: 1, history: 3 })).toBe(3);
@@ -89,6 +90,16 @@ describe("as large as the page was", () => {
   it("a panel of figures and one of statements for each card that had them", () => {
     const panels = (blocks: number[]): number[] => { const el = frame("overview", { blocks }); return [el.querySelectorAll(".hero").length, el.querySelectorAll(".statements").length]; };
     expect([panels([1, 1, 1, 1]), panels([1, 1, 1, 1, 1, 1, 1, 1]), panels([])]).toEqual([[1, 1], [3, 3], [1, 1]]);
+  });
+
+  it("over several cards the line on what is due, and a panel for those without statements when there were any", () => {
+    const parts = (cards: number, blocks: number): number[] => { const el = frame("overview", { counts: { cards }, blocks: Array(blocks).fill(1) }); return [".due-bar", ".hero", ".waiting", ".statements"].map((c) => el.querySelectorAll(c).length); };
+    expect([parts(1, 4), parts(3, 9), parts(4, 10), parts(10, 23)]).toEqual([[0, 1, 0, 1], [1, 3, 0, 3], [1, 3, 1, 3], [1, 10, 0, 10]]);
+  });
+
+  it("Setup has what is missing above the rules, as the page has it; without a card it is last there too", () => {
+    const heads = (cards: number): string[] => frame("setup", { counts: { cards, rules: 3 } }).querySelectorAll("h2").map((x) => x.textContent);
+    expect([heads(2), heads(0)]).toEqual([["Cards", "Setup coverage", "System Health", "Reward rules", "Merchants"], ["Cards", "Reward rules", "Merchants", "Setup coverage", "System Health"]]);
   });
 
   it.each(["overview", "transactions", "rewards"])("%s: without a card it is an empty panel, which promises nothing", (route) => {

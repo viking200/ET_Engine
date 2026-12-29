@@ -176,7 +176,9 @@ describe("how main.ts stages it", () => {
     expect(up).toBeGreaterThan(0);
     expect(whole.indexOf("void stage.draw();", up)).toBeGreaterThan(up);
     expect(whole.slice(0, whole.indexOf("return async (confirmed) =>"))).not.toMatch(/await api\./);
-    expect(whole.indexOf("await stage.start();")).toBeGreaterThan(whole.indexOf("await api.catchUp(uid)")); // no figure from before today is shown
+    const caught = whole.indexOf("await day.open();");
+    expect(caught).toBeGreaterThan(0);
+    expect(whole.indexOf("await stage.start();")).toBeGreaterThan(caught); // no figure from before today is shown
   });
 
   it("on a reload that is the workspace open last, while the server is asked whether the profile is still there; another view takes its place if not", () => {
@@ -201,7 +203,8 @@ describe("how main.ts stages it", () => {
   });
 
   it("starts another page at its top, and leaves a page that is drawn anew where it was, with the control someone was on", () => {
-    expect(mainSrc).toContain("window.onhashchange = () => { nav.close(false); dirty.reset(); toTop = true; void stage.draw(); };");
+    expect(mainSrc).toContain("window.onhashchange = () => { nav.close(false); addressChanged(); };");
+    expect(mainSrc).toContain("leave: () => { dirty.reset(); toTop = true; void stage.draw(); },");
     expect(body("function arrive(")).toContain("if (toTop) window.scrollTo(0, 0);");
     const put = body("function put(");
     expect(put.indexOf("keepFolds(content, page);")).toBeLessThan(put.indexOf("content.replaceChildren(page);"));

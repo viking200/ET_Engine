@@ -15,6 +15,7 @@ import { loadError, loadInto, placeIn, uploadProblems, uploadProblemsView } from
 import { displayCase, entryOptions, entryText, RULE_ONLY } from "../combo";
 import { dateBox } from "../datePicker";
 import { isFailedRun, NO_PURCHASES, NO_TRANSACTIONS, updateFailed } from "../failedUpdate";
+import { deleteDiscards } from "../homeGuard";
 import { mccHelp, mccSuggestions, txnMcc } from "../mcc";
 import { categoryPreview, type MerchantEntry, merchantLookup, ofPurchase, OTHER, purchasesByName, sameName, storedName } from "../merchantMap";
 import { formatPaise, ParseError, paiseToInput, parseRupeesToPaise, parseWholeNumber } from "../money";
@@ -115,17 +116,20 @@ function wire(form: HTMLFormElement, fn: () => Promise<void>): void {
   });
 }
 
-/** Saves, reports the automatic pipeline run, refreshes. FAILED runs are reported, then rethrown as errors. */
-async function save(ctx: FrameCtx, what: string, call: () => Promise<RunPayload>): Promise<RunPayload | null> {
+/** Saves, reports the automatic pipeline run, refreshes. FAILED runs are reported, then rethrown as errors. `hand` is called before the
+ *  page is drawn anew, to hand on what is still to be typed: with false after a run that failed, because the server then takes back
+ *  what was sent. */
+async function save(ctx: FrameCtx, what: string, call: () => Promise<RunPayload>, hand: (stored: boolean) => void): Promise<RunPayload | null> {
   try {
     const res = await call();
     toastRun(res, what);
     if (res.txn_ref !== undefined && !res.transaction)
       toast("warn", "Saved, but the entry was not accepted", ["It may point at a missing purchase or an EMI tenure the card does not offer. See System Health for details."], 10000);
+    hand(true);
     await ctx.refresh();
     return res;
   } catch (e) {
-    if (isFailedRun(e)) await ctx.refresh();
+    if (isFailedRun(e)) { hand(false); await ctx.refresh(); }
     throw e;
   }
 }
@@ -134,11 +138,16 @@ async function save(ctx: FrameCtx, what: string, call: () => Promise<RunPayload>
 interface Basis { cards: Card[]; merchants: KnownMerchant[]; cycles: CycleSummary[]; mapped: MerchantEntry[] | null; rules: Rule[] }
 /** What someone made of the history: found again when a save draws the page anew. */
 interface HistoryView { card: string; sort: SortKey; filter: HistoryFilter; open: boolean; shown: number }
-/** What is typed in the two forms. When a category is saved meanwhile, the page that is drawn anew has it again. */
+/** What is typed in the two forms. When something else is saved meanwhile, the page that is drawn anew has it again. */
 interface Typed {
   card: string; type: TxnType; date: string; fields: RefundFields; mcc: string; emi: boolean; tenure: string; original: string;
   payment: { card: string; date: string; amount: string };
 }
+/** Something that would have to be typed again. The card, the date and the type alone are no entry yet. */
+const isEntry = (t: Typed): boolean => t.emi || [...Object.values(t.fields), t.mcc, t.original, t.payment.amount].some((v) => v.trim() !== "");
+/** The card and the date the two forms are at. They stay for the next entry, until the page is left. A date of null is today's, whatever
+ *  day that is by then. */
+interface Stand { card: string; date: string | null; payCard: string; payDate: string | null }
 
 export async function renderTransactions(ctx: Ctx): Promise<HTMLElement> {
   const history = Promise.all([ctx.read("history"), ctx.read("ledger").catch(() => null)]); // asked for along with the rest, not after it
@@ -199,23 +208,30 @@ function page(ctx: FrameCtx, { cards, merchants, cycles, mapped, rules }: Basis,
   const cardName = (id: string) => cards.find((c) => c.card_id === id)?.display_name ?? id;
   const defaultCard = (cards.find((c) => c.is_active) ?? cards[0]!).card_id;
 
-  // What is typed in the forms, for when a category is saved from this page: that draws it anew, and must not cost anyone their entry
+  // Where the forms were on the page before this one: someone who enters the purchases of one card, or of one day, chooses it once
+  const today = todayIso(), stood = ctx.desk.get("stand") as Stand | undefined;
+  const cardOr = (id: string | undefined): string => (cards.some((c) => c.card_id === id) ? id! : defaultCard);
+  const startCard = cardOr(stood?.card), startPayCard = cardOr(stood?.payCard);
+  /** Kept as soon as one of them is changed, so that every new drawing of the page has it, whatever the reason for that is. */
+  const keepStand = (): void => {
+    const dated = (date: string): string | null => (date && date !== today ? date : null);
+    ctx.desk.set("stand", { card: cardSel.value, date: dated(dateIn.value), payCard: payCard.value, payDate: dated(payDate.value) } satisfies Stand);
+  };
+
+  // What is typed in the forms, for when something else is saved from this page: that draws it anew, and must not cost anyone their entry
   const typed = ctx.desk.get("typed") as Typed | undefined;
   ctx.desk.delete("typed");
-  const NOTHING_TYPED: Typed = { card: defaultCard, type: "PURCHASE", date: todayIso(), fields: NO_FIELDS, mcc: "", emi: false, tenure: "", original: "", payment: { card: defaultCard, date: todayIso(), amount: "" } };
+  const handOn = (t: Typed): void => { ctx.desk.set("typed", t); };
   const readTyped = (): Typed => ({ card: cardSel.value, type: type.value as TxnType, date: dateIn.value, fields: readFields(), mcc: mcc.input.value, emi: emiInput.checked, tenure: emiInput.checked ? tenure.value : "",
     original: type.value === "REFUND" ? refSel.value : "", payment: { card: payCard.value, date: payDate.value, amount: payAmount.value } });
+  const fileChosen = (): boolean => !!importPanel.querySelector(".import-body")?.firstChild;
   /** The form for the category of a merchant (Setup has it too): the one of a purchase below, or of the one that is being entered. */
   const setCategory = async (name: string, category: string): Promise<void> => {
     // a file that was chosen, also when its panel is closed for the moment, cannot be handed on
-    if (importPanel.querySelector(".import-body")?.firstChild
+    if (fileChosen()
       && !(await confirmDialog("Leave the import?", "Saving a category draws this page anew. The file under Import CSV then has to be chosen again, and what you corrected in it is gone.", "Leave it", true))) return;
     const known = mapped ?? (await api.listMappings(uid)); // the page was drawn without them
-    openMerchant({ user: ctx.user, afterWrite: (...saved) => {
-      const now = readTyped();
-      if (JSON.stringify(now) !== JSON.stringify(NOTHING_TYPED)) ctx.desk.set("typed", now);
-      return ctx.afterWrite(...saved);
-    } }, ofPurchase(name, category, known, rules, merchants), merchants, coming?.history.then(([every]) => purchasesByName(every), () => null));
+    openMerchant({ user: ctx.user, afterWrite: (...saved) => { handOn(readTyped()); return ctx.afterWrite(...saved); } }, ofPurchase(name, category, known, rules, merchants), merchants, coming?.history.then(([every]) => purchasesByName(every), () => null));
   };
 
   // every purchase of a card, for refund pickers (cached for this render; every write re-renders the page): of a part of them it could not be
@@ -265,7 +281,7 @@ function page(ctx: FrameCtx, { cards, merchants, cycles, mapped, rules }: Basis,
   // Add a transaction
   // ---------------------------------------------------------------------------------------------
   const f = h("form", { class: "form grid2", autocomplete: "off" });
-  const cardSel = select("card_id", cardOptions(cards), defaultCard);
+  const cardSel = select("card_id", cardOptions(cards), startCard);
   const type = select("txn_type", [["PURCHASE", "Purchase"], ["REFUND", "Refund"], ["FEE", "Card fee"]], "PURCHASE");
   const feeNote = h("small", { class: "note" }, "For card charges such as annual, late-payment or processing fees. Card fees earn 0% rewards / cashback.");
   const typeField = field("Type", type);
@@ -376,7 +392,7 @@ function page(ctx: FrameCtx, { cards, merchants, cycles, mapped, rules }: Basis,
     if (t !== "PURCHASE") emiInput.checked = false;
     syncTenure();
   };
-  const dateIn = textInput("txn_date", todayIso(), { type: "date", required: true });
+  const dateIn = textInput("txn_date", stood?.date ?? today, { type: "date", required: true });
   const descIn = textInput("description", "", { maxLength: 100 });
   const submitBtn = h("button", { type: "submit", class: "btn primary" }, "Add transaction");
 
@@ -482,7 +498,7 @@ function page(ctx: FrameCtx, { cards, merchants, cycles, mapped, rules }: Basis,
   emiInput.addEventListener("change", () => { sync(); if (emiInput.checked) void loadTenures(); });
 
   if (typed) {
-    f.dataset.typed = "yes"; // main.ts asks before this is thrown away, as it did on the page before
+    if (isEntry(typed)) f.dataset.typed = "yes"; // main.ts asks before this is thrown away, as it did on the page before
     if (cards.some((c) => c.card_id === typed.card)) cardSel.value = typed.card;
     type.value = typed.type; dateIn.value = typed.date; mcc.input.value = typed.mcc;
     writeFields(typed.fields);
@@ -534,7 +550,8 @@ function page(ctx: FrameCtx, { cards, merchants, cycles, mapped, rules }: Basis,
     };
     if (body.amount_paise === 0) throw new ParseError("Amount must be greater than ₹0");
     try {
-      await save(ctx, done(`The ${TYPE_LABEL[t].toLowerCase()} of ${formatPaise(body.amount_paise)}`, t === "REFUND" ? "recorded" : "added"), () => api.addTransaction(uid, body));
+      await save(ctx, done(`The ${TYPE_LABEL[t].toLowerCase()} of ${formatPaise(body.amount_paise)}`, t === "REFUND" ? "recorded" : "added"), () => api.addTransaction(uid, body),
+        (stored) => handOn(stored ? { ...readTyped(), type: "PURCHASE", fields: NO_FIELDS, mcc: "", emi: false, tenure: "", original: "" } : readTyped()));
     } catch (e) {
       // the API's refund bound / original-purchase checks: shown next to the amount, like the local check
       if (t === "REFUND" && e instanceof ApiError && e.status === 422 && typeof e.detail === "string") {
@@ -549,8 +566,8 @@ function page(ctx: FrameCtx, { cards, merchants, cycles, mapped, rules }: Basis,
   // ---------------------------------------------------------------------------------------------
   // Record a card payment
   // ---------------------------------------------------------------------------------------------
-  const payCard = select("card_id", cardOptions(cards), defaultCard);
-  const payDate = textInput("payment_date", todayIso(), { type: "date", required: true });
+  const payCard = select("card_id", cardOptions(cards), startPayCard);
+  const payDate = textInput("payment_date", stood?.payDate ?? today, { type: "date", required: true });
   const payPaid = paidNote();
   const syncPayPaid = () => showPaid(payPaid, payCard.value, payDate.value);
   payCard.addEventListener("change", syncPayPaid);
@@ -558,6 +575,10 @@ function page(ctx: FrameCtx, { cards, merchants, cycles, mapped, rules }: Basis,
   payDate.addEventListener("input", syncPayPaid);
   if (typed && cards.some((c) => c.card_id === typed.payment.card)) payCard.value = typed.payment.card;
   if (typed) payDate.value = typed.payment.date;
+  for (const el of [cardSel, dateIn, payCard, payDate]) {
+    el.dataset.stays = "yes"; // main.ts does not ask about it: it is not lost while the page is there, and nothing was typed yet
+    for (const type of ["input", "change"]) el.addEventListener(type, keepStand);
+  }
   const payDateField = boxed("Payment date", payDate, "pay-date", dateBox(payDate, "Payment date"), futureNote(payDate), payPaid);
   syncPayPaid();
   const payAmount = textInput("amount", "", { inputmode: "decimal", required: true, placeholder: AMOUNT_PLACEHOLDER });
@@ -576,7 +597,8 @@ function page(ctx: FrameCtx, { cards, merchants, cycles, mapped, rules }: Basis,
     if (problem) { payAmount.focus(); return; }
     const paise = parseRupeesToPaise(val(pf, "amount"));
     if (paise === 0) throw new ParseError("Amount must be greater than ₹0");
-    await save(ctx, done(`The payment of ${formatPaise(paise)}`, "recorded"), () => api.recordPayment(uid, val(pf, "card_id"), paise, val(pf, "payment_date") || undefined));
+    await save(ctx, done(`The payment of ${formatPaise(paise)}`, "recorded"), () => api.recordPayment(uid, val(pf, "card_id"), paise, val(pf, "payment_date") || undefined),
+      (stored) => { const now = readTyped(); handOn(stored ? { ...now, payment: { ...now.payment, amount: "" } } : now); });
   });
 
   // ---------------------------------------------------------------------------------------------
@@ -815,7 +837,7 @@ function page(ctx: FrameCtx, { cards, merchants, cycles, mapped, rules }: Basis,
         const name = state.name;
         refused.replaceChildren();
         const sent = upload === state.original ? state.rows : uploadedRows(state.rows);  // the server's "row N" is sent[N - 1]
-        try { await save(ctx, done(`“${name}”`, "imported"), () => api.uploadCsv(uid, upload, undefined, true)); } catch (e) {
+        try { await save(ctx, done(`“${name}”`, "imported"), () => api.uploadCsv(uid, upload, undefined, true), () => handOn(readTyped())); } catch (e) {
           const why = fileProblem(e, upload.name);
           const problems = why === null ? uploadProblems(e, (n) => sent[n - 1]?.line) : null;
           if (why !== null) refused.replaceChildren(fileProblemView<HTMLElement>(h, name, why, () => ctx.go(QUARANTINE_ROUTE)));
@@ -881,6 +903,8 @@ function page(ctx: FrameCtx, { cards, merchants, cycles, mapped, rules }: Basis,
       return;
     }
     if (!(await askDelete(t, opener))) return;
+    // the forms, or a file under Import CSV with what was corrected in it
+    if ((isEntry(readTyped()) || fileChosen()) && !(await confirmDialog(deleteDiscards.title, deleteDiscards.body, deleteDiscards.confirm, true))) return;
     try {
       const res = await api.deleteTransaction(uid, t.txn_id);
       toastRun(res, done(`The ${TYPE_LABEL[t.txn_type].toLowerCase()} of ${formatPaise(t.amount_paise)}`, "deleted"));
