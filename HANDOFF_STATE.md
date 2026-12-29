@@ -26,7 +26,12 @@ before their commit; all of that work is on `main`.
   that alert may go out again.
 - **Commit title:** `01dbf6b` (V3-6) keeps its original remote subject, `<commit-message>`. Deferred to PR/merge cleanup.
 
-## Pass C: many cards, every day (C1 to C4, 2026-12-29, uncommitted)
+## Two reports after Pass C (2026-12-29, uncommitted)
+**2135/2135 vitest** (2133 + 2, 64 files), typecheck and web build green. Frontend only; pytest was not run.
+- **"Next payment" with the wrong month:** not reproduced, and its code is unchanged. Month, amount and date are read from one row (`oldestUnpaid`); the reported data now has two regression tests.
+- **"Set category…" lists:** they take their own place on every width (about two and a half rows) and move the notice and the buttons down. Nothing lies under them any more.
+
+## Pass C: many cards, every day (C1 to C4, 2026-12-29, committed `a4f9e54`)
 From the same audit (F5, F7, F8). **2133/2133 vitest** (2087 + 46, 64 files), typecheck and web build green; **239/239 pytest** in the four files that were asked for (no change; the
 full suite was not run). Frontend only: no SQL, config, contract, alert or service worker change. C5 (service worker) is not done and not approved.
 - **Overview goes by urgency** (`byUrgency` in `cycleView.ts`): longest overdue, then by due date, then the rest; strips and statements in the same order. With several cards a line on top names
@@ -43,8 +48,8 @@ full suite was not run). Frontend only: no SQL, config, contract, alert or servi
 **805/805 pytest** (no change), **2087/2087 vitest** (2076 + 11, 62 files), typecheck and web build green (74 modules). Frontend only.
 - **"DiningBookmyshow"** came from typing on after a pick, and on one column from a click on "Merchant name" that hit the Category list lying over it. The boxes never shared state.
   `careful: true` in `combobox` (it replaces `onFocus: false`): a pick, or the first click into the box, selects its text, so typing replaces it. The list stays until a click elsewhere is over.
-- **No list lies over a box or a button.** "Applies to" is three radio buttons (`setup-choice`), not a dropdown. The two lists belong to the part that scrolls (`.setup-merchant .combo-list`): over the notice
-  in two columns, and in one column (640px and less) they take their own place and move the next box down.
+- **No list lies over a box or a button.** "Applies to" is three radio buttons (`setup-choice`), not a dropdown. The two lists belong to the part that scrolls (`.setup-merchant .combo-list`) and take
+  their own place there (at first in one column only; see "Two reports after Pass C").
 - **An unknown category cannot be saved until "Create “…” as a new category" is ticked** (`make` in `MerchantValues`, for that name only; the box stands above the buttons). One that is a known category with a
   merchant's name on its end, nothing between them, is refused (`runTogether`) and left out of the list. The dialog for a reward rule still takes any category as typed.
 - `fakeDom.ts` now has a capture phase, as a browser has.

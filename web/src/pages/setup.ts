@@ -423,7 +423,7 @@ export function openMerchant(ctx: Pick<FrameCtx, "user" | "afterWrite">, about: 
     return {
       tag: "Merchant", title: about.name === null ? `Edit ${title}` : `Set the category of ${title}`, tone: "spend", save: "Save category",
       boxes: [kind, text, category, merchant],
-      fields: [ // the two with a list are last, so that it opens over the notice and not over another box
+      fields: [ // the two with a list are last, so that one that opens moves the notice down and, side by side, no other box
         h("div", { class: "setup-grid setup-merchant" }, kind.el, textRoom.el, category.el, merchant.el),
         h("div", { class: "banner warn", role: "note", id: "setup-notice" }, notice),
         ...(about.name === null ? [h("div", { class: "setup-switch" }, active)] : []),

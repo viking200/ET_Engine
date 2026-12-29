@@ -21,6 +21,10 @@ const statement = (o: Partial<CycleSummary> = {}): CycleSummary => ({
 }) as CycleSummary;
 const PAID = { payment_status: "PAID", outstanding_paise: 0, amount_due_paise: 0 } as const;
 const OPEN = { billing_cycle: "2026-12", cycle_start_date: "2026-12-20", cycle_end_date: "2027-01-19", due_date: "2027-02-08", cycle_status: "OPEN" } as const;
+/** July to November unpaid and long overdue, and December in progress with nothing spent: the newest cycle is not the one to pay. */
+const overdueSince = (card_id: string): CycleSummary[] => ([["2026-07", "2026-08-10", 2_670_100], ["2026-08", "2026-09-10", 2_920_000], ["2026-09", "2026-10-10", 2_640_000], ["2026-10", "2026-11-10", 2_800_000], ["2026-11", "2026-12-10", 3_091_490], ["2026-12", "2027-01-10", 0]] as const)
+  .map(([key, due_date, owed]) => statement({ card_id, billing_cycle: key, cycle_start_date: `${key}-01`, cycle_end_date: `${key}-28`, due_date, as_of_date: "2026-12-29", billed_paise: owed, outstanding_paise: owed, amount_due_paise: 14_121_590,
+    ...(owed ? {} : { cycle_status: "OPEN", payment_status: "PAID" } as const) }));
 const labels = (r: CycleSummary, current = false) => {
   const { lead, dates, rest } = rowFacts(cycleFacts(r, current));
   return [lead.label, dates.map((f) => f.label), rest.map((f) => f.label)];
@@ -99,6 +103,16 @@ describe("several cards", () => {
     expect(dueSummary([on("Axis", statement())], 2)).toEqual({ tone: "due", next: { name: "Axis", amount: "₹1.00", about: "Nov 2026 statement, due 8 Jan 2027" }, count: "1 of 2 cards has something due" });
     expect(dueSummary([on("Idle", statement(PAID)), on("Open", statement(OPEN))], 3)).toEqual({ tone: "clear", next: null, count: "Nothing is due on your 3 cards" });
   });
+
+  it("the month, the amount and the date on top are those of the oldest unpaid statement, whatever is newer and in whatever order the rows come", () => {
+    const rows = overdueSince("c1"), next = { name: "sampleCard", amount: "₹26,701.00", about: "Jul 2026 statement, overdue since 10 Aug 2026" };
+    for (let i = 0; i < rows.length; i++) expect(dueSummary([on("sampleCard", ...rows.slice(i), ...rows.slice(0, i))], 2).next, `from row ${i}`).toEqual(next);
+    expect(dueSummary([on("sampleCard", ...[...rows].reverse())], 2).next).toEqual(next);
+    // once July is paid it is August's turn, with all three of its own; a cycle in progress never has one, however it is marked
+    const paid = rows.map((r) => (r.billing_cycle === "2026-07" ? { ...r, ...PAID } : r));
+    expect(dueSummary([on("sampleCard", ...paid)], 2).next).toEqual({ ...next, amount: "₹29,200.00", about: "Aug 2026 statement, overdue since 10 Sep 2026" });
+    expect(dueSummary([on("sampleCard", ...rows.filter((r) => r.cycle_status === "OPEN").map((r) => ({ ...r, payment_status: "UNPAID" as const, outstanding_paise: 100 })))], 2).next).toBeNull();
+  });
 });
 
 describe("the page of several cards, drawn for real", () => {
@@ -134,6 +148,17 @@ describe("the page of several cards, drawn for real", () => {
     expect(panel.querySelector(".cycles")!.children.map((li) => words(li.querySelector("strong")))).toEqual(["Nov 2026", "Oct 2026", "Sep 2026"]);
     expect([fold.open, fold.querySelectorAll("li").length, fold.querySelector("summary")!.className, words(fold.querySelector("summary"))]).toEqual([false, 9, "tone-late", "Show 9 older unpaid statementsHide older unpaid statements of Digi"]);
     expect(fold.querySelectorAll(".cycle-act button")).toHaveLength(9); // each can still be paid by itself
+  });
+
+  it("the line on top says what the row of that statement says, also when that row is folded away and a newer cycle is not billed yet", async () => {
+    const el = await draw([named("s", "sampleCard"), named("t", "sampleCard_02")], [...overdueSince("s"), statement({ card_id: "t", ...OPEN })]), rows = el.querySelector(".statements")!.querySelectorAll(".cycle");
+    expect(rows.map((li) => words(li.querySelector("strong")))).toEqual(["Dec 2026", "Nov 2026", "Oct 2026", "Sep 2026", "Aug 2026", "Jul 2026"]);
+    const row = rows.at(-1)!, said = words(el.querySelector(".due-next"));
+    expect(row.closest(".show-all")!.open).toBe(false); // it is in the fold
+    expect(said).toBe("Next payment sampleCard ₹26,701.00 Jul 2026 statement, overdue since 10 Aug 2026");
+    const [month, amount, date] = [words(row.querySelector("strong")), words(row.querySelector(".cycle-lead dd")), words(row.querySelector(".cycle-dates"))];
+    expect([amount, date]).toEqual(["₹26,701.00", "Overdue since 10 Aug 2026"]);
+    expect(said).toBe(`Next payment sampleCard ${amount} ${month} statement, ${date.replace("Overdue", "overdue")}`);
   });
 
   it("one card: nothing over its own strip, which says the same", async () => {

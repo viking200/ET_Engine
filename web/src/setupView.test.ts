@@ -298,14 +298,16 @@ describe("Setup styling (style.css)", () => {
     expect(plain).toContain(".setup-page select::picker(select) { position-try-order: normal; }");
     expect(plain).not.toMatch(/appearance/); // no look of its own: the shared one
   });
-  it("in the form for a merchant a list lies over the notice only: it belongs to the part that scrolls, which cuts it off above the buttons", () => {
-    const rule = cssRule(".setup-page .setup-merchant .combo-list");
-    expect(rule).toMatch(/position: absolute; position-area: none; inset: calc\(100% \+ 4px\) 0 auto; .*max-height: 9rem;/);
+  it("in the form for a merchant a list lies over nothing: it is short and has a place of its own, on every width", () => {
+    const rules = [...plain.matchAll(/\.setup-page \.setup-merchant \.combo-list \{([^}]*)\}/g)].map((m) => m[1]!);
+    expect(rules).toHaveLength(2); // the one for all, then the height on a phone
+    expect(rules[0]).toMatch(/position: static; width: auto; /);
+    expect(rules[1]!.trim()).toBe("max-height: 8rem;"); // it stays in its place there too
+    const rem = rules.map((r) => Number(/max-height: ([\d.]+)rem;/.exec(r)![1])), row = [37 / 15, 44 / 15]; // a line of it with a mouse, and to be touched
+    rem.forEach((high, i) => { expect(high / row[i]!, `list ${i}`).toBeGreaterThan(2.3); expect(high / row[i]!, `list ${i}`).toBeLessThan(2.9); }); // two lines and part of the third: there is more
     expect(plain.indexOf(".setup-page .setup-merchant .combo-list {")).toBeGreaterThan(plain.indexOf(".setup-page .combo-list { position: fixed;")); // after the one it changes
-    // one box under the other: it takes its own place there, and the next box moves down instead of lying under it
-    expect(plain).toMatch(/@media \(max-width: 640px\) \{[\s\S]*?\.setup-page \.setup-merchant \.combo-list \{ position: static; margin-top: 4px; box-shadow: none; \}/);
   });
-  it("the box that asks for a new category stays in view with the buttons, outside of the part that scrolls and that lists lie over", () => {
+  it("the box that asks for a new category stays in view with the buttons, outside of the part that scrolls and has the lists", () => {
     expect(pageSrc).toContain('h("div", { class: "setup-fields" }, f.fields), f.last ?? null,');
     expect(pageSrc).toContain("last: makeRoom.el,");
     expect(plain).toContain(".setup-page .setup-form > .slide { flex: none; }");

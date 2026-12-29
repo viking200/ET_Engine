@@ -1169,8 +1169,8 @@ dialog.layered::before { content: none; }
   .setup-page .combo { anchor-name: --setup-box; anchor-scope: --setup-box; }
   .setup-page .combo-list { position: fixed; inset: auto; width: anchor-size(width); margin-block: 4px; position-anchor: --setup-box; position-area: block-end span-inline-end; position-try-fallbacks: flip-block, --setup-low; box-shadow: var(--pop-shadow); }
 }
-/* the form for a merchant: a list ends where the notice under it does, inside the part that scrolls, so it cannot lie over the buttons */
-.setup-page .setup-merchant .combo-list { position: absolute; position-area: none; inset: calc(100% + 4px) 0 auto; width: auto; margin-block: 0; max-height: 9rem; scroll-margin-block-end: -2.6rem; }
+/* the form for a merchant: a short list with a place of its own. What is below moves down for it, so it lies over nothing: not the notice, not the switch, not the buttons */
+.setup-page .setup-merchant .combo-list { position: static; width: auto; margin-block: 4px 0; max-height: 6.75rem; box-shadow: none; scroll-margin-block-end: -2.6rem; }
 @position-try --setup-low { max-height: calc(100% - 8px); }
 .setup-page select::picker(select) { position-try-order: normal; } /* under its box when it fits there */
 .setup-page .setup-row { transition: background-color var(--motion-fast); } .setup-page input:not([type=checkbox]) { transition: border-color var(--motion-fast), box-shadow var(--motion-fast); }
@@ -1188,7 +1188,7 @@ dialog.layered::before { content: none; }
 }
 @media (max-width: 640px) {
   .setup-page.setup-sheet { --top: .75rem; --edge: calc(.75rem + env(safe-area-inset-bottom, 0px)); } .setup-page .setup-grid { grid-template-columns: minmax(0, 1fr); } .setup-page .setup-right { grid-column: auto; } .setup-page .setup-aside { margin: 0 0 .7rem; }
-  .setup-page .setup-merchant .combo-list { position: static; margin-top: 4px; box-shadow: none; } .setup-page .setup-choice label { min-height: 44px; } /* one box under the other: a list moves the next one down */
+  .setup-page .setup-merchant .combo-list { max-height: 8rem; } .setup-page .setup-choice label { min-height: 44px; } /* its rows are taller there */
   .setup-page .setup-heading { flex: 1 1 0; } .setup-page .setup-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } .setup-page .setup-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .setup-page .setup-foot { flex-wrap: wrap; } .setup-page .setup-state { flex: 1 0 100%; } .setup-page .setup-buttons { flex: 1; } .setup-page .setup-buttons .btn { flex: 1; }
 }
