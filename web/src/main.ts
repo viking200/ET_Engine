@@ -3,7 +3,7 @@ import { forgetBudgetAlerts } from "./budgetAlerts";
 import { removeSavedDraft } from "./budgetDraft";
 import { createDayCatchUp } from "./dayCatchUp";
 import { isFailedRun, retryDiscards, tryAgain } from "./failedUpdate";
-import { type Callout, calloutFor, calloutView, openCount } from "./healthCallout";
+import { type Callout, calloutFor, calloutView, openCount, openWords } from "./healthCallout";
 import { createHealthFeed, healthCard, type HealthReading } from "./healthCard";
 import { forgetDismissals, setupChecks } from "./healthWarnings";
 import { BRAND_FIRST, BRAND_SECOND, CARD_MOTIF_SVG, ENTRY_FEATURES, ENTRY_TAGLINE, FEATURE_ICONS } from "./entry";
@@ -33,9 +33,10 @@ import { QUARANTINE_ROUTE } from "./quarantineView";
 import { NO_BASE_CHECK } from "./setupView";
 import { barDelay, fitFrame, skeleton } from "./skeleton";
 import { type Ctx, type FrameCtx, theme, users } from "./state";
+import { setTextSize, type TextSize, textSizeOf } from "./textSize";
 import { type DarkLevel, levelChoice, modeButtonText } from "./themes";
 import type { User } from "./types";
-import { busy, closeBeside, confirmDialog, field, focusQuietly, h, lastFocused, openModal, showTransition, textInput, toast, toastError, toastRun, todayIso } from "./ui";
+import { busy, closeBeside, confirmDialog, field, focusQuietly, h, lastFocused, nameDialog, openModal, readyBanner, showTransition, textInput, toast, toastError, toastRun, todayIso } from "./ui";
 
 type Page = (c: Ctx) => Promise<HTMLElement>;
 
@@ -82,7 +83,7 @@ let pendingGreeting: string | null = null;
 function registerForm(onDone: (u: User) => void, close?: () => void): HTMLElement {
   const f = h("form", { class: "form" });
   const name = textInput("display_name", "", { required: true, maxLength: 120, placeholder: "e.g. Personal or Demo Ledger" });
-  const warnHost = h("div", { class: "inline-warn-host", "aria-live": "polite" });
+  const warnHost = h("div", { class: "inline-warn-host" }); // what comes in here speaks up by itself (role="alert")
   const useExisting = (u: User) => { close?.(); switchTo(u); };
   const warn = (existing: User) => warnHost.replaceChildren(duplicateWarning<HTMLElement>(h, existing, useExisting));
   name.addEventListener("input", () => warnHost.replaceChildren());
@@ -197,7 +198,7 @@ function welcome(known: User[], apiError?: unknown): void {
               svgArt(FEATURE_ICONS[f.icon], "feature-icon"),
               h("div", { class: "feature-body" }, h("strong", { class: "feature-title" }, f.title), h("p", { class: "feature-text" }, f.text))))),
           h("div", { class: "entry-card" },
-            apiError ? h("div", { class: "banner error" }, h("strong", null, describeError(apiError).title), ...describeError(apiError).lines.map((l) => h("div", null, l)),
+            apiError ? h("div", { class: "banner error", role: "alert" }, h("strong", null, describeError(apiError).title), ...describeError(apiError).lines.map((l) => h("div", null, l)),
               h("button", { class: "btn sm", onclick: () => void boot() }, "Retry")) : null,
             h("section", { class: "panel" },
               h("h2", null, known.length ? "Choose a profile" : "Create your profile"),
@@ -223,13 +224,13 @@ function welcome(known: User[], apiError?: unknown): void {
 
 // --- shell -----------------------------------------------------------------------------------------
 /** The chip at the foot of the navigation panel (initials and name) and its menu (profileMenu.ts): switch profile, pick the dark
- *  level, add, rename or remove a profile. Opens on click only. `onRenamed` receives the server's updated profile after a
+ *  level or the text size, add, rename or remove a profile. Opens on click only. `onRenamed` receives the server's updated profile after a
  *  successful rename. */
 function userMenu(user: User, all: User[], onRenamed: (u: User) => void): HTMLElement {
   const wrap = h("div", { class: "menu" });
-  const list = h("div", { class: "menu-list", role: "menu", "aria-label": "Profile and dark level", hidden: true });
+  const list = h("div", { class: "menu-list", role: "menu", "aria-label": "Profile menu", hidden: true });
   // The name is truncated with an ellipsis on the chip (the caret always shows); the menu lists it in full.
-  const trigger = h("button", { type: "button", class: "btn ghost menu-trigger", "aria-haspopup": "menu", "aria-expanded": "false" },
+  const trigger = h("button", { type: "button", class: "btn ghost menu-trigger", "aria-label": `${user.display_name}, profile menu`, "aria-haspopup": "menu", "aria-expanded": "false" },
     avatarMark<HTMLElement>(h, user.display_name),
     h("span", { class: "menu-name" }, user.display_name), h("span", { class: "menu-caret", "aria-hidden": "true" }, "▴"));
   const setOpen = (open: boolean) => {
@@ -261,9 +262,10 @@ function userMenu(user: User, all: User[], onRenamed: (u: User) => void): HTMLEl
     for (const b of list.querySelectorAll<HTMLElement>(picks)) b.setAttribute("aria-checked", String(b.dataset[key] === id));
   };
   const onLevel = (id: DarkLevel, from: Element): void => theme.setLevel(id, from.getBoundingClientRect());
+  const onSize = (id: TextSize): void => { setTextSize(id, document.documentElement); check(".size-pick", "size", id); };
   list.append(...profileMenu<HTMLElement>(h, {
-    user, others: all.filter((u) => u.user_id !== user.user_id), look: theme.get(),
-    onLevel,
+    user, others: all.filter((u) => u.user_id !== user.user_id), look: theme.get(), size: textSizeOf(document.documentElement),
+    onLevel, onSize,
     onSwitch: (u) => leave(() => switchTo(u))(),
     onAdd: leave(() => openModal("Add profile", (close) => registerForm(() => void boot(), close))),
     onRename: leave(() => openModal("Rename profile", (close) => renameForm(user, onRenamed, close))),
@@ -287,7 +289,7 @@ function userMenu(user: User, all: User[], onRenamed: (u: User) => void): HTMLEl
 function renameForm(user: User, onRenamed: (u: User) => void, close: () => void): HTMLElement {
   const f = h("form", { class: "form" });
   const name = textInput("display_name", user.display_name, { required: true, maxLength: 120 });
-  const warnHost = h("div", { class: "inline-warn-host", "aria-live": "polite" });
+  const warnHost = h("div", { class: "inline-warn-host" });
   const warn = (existing: User) => {
     warnHost.replaceChildren(h("div", { class: "inline-warn", role: "alert" }, h("span", null, renameTakenMessage(existing))));
     name.setAttribute("aria-invalid", "true");
@@ -336,6 +338,7 @@ function openPanel(build: (close: () => void) => HTMLElement): void {
   const dlg = h("dialog", { class: "dlg confirm-dlg" });
   const close = () => { if (dlg.open) dlg.close(); dlg.remove(); };
   dlg.append(build(close));
+  nameDialog(dlg);
   dlg.addEventListener("cancel", close);  // Esc: closing it first gives the focus back (as openModal)
   closeBeside(dlg, close);
   document.body.append(dlg);
@@ -377,11 +380,12 @@ function openDelete(user: User): void {
  *  what comes back does, once the profile is confirmed. */
 function workspace(user: User): (confirmed: User) => Promise<void> {
   introGate.take(false, false); // a workspace is the first screen: the entry opening will not play later
-  const uid = user.user_id, shape = createShape(uid, () => window.innerWidth), reads = createReads(uid, READS, { heard: (name, rows) => shape.counted(name, rows) });
+  const uid = user.user_id, shape = createShape(uid, () => window.innerWidth, undefined, () => textSizeOf(document.documentElement)), reads = createReads(uid, READS, { heard: (name, rows) => shape.counted(name, rows) });
   const calloutHost = h("div", { class: "callout-host layered" });
   const content = h("main", { class: "content", id: "content", tabIndex: -1 });
   const links = h("nav", { class: "rail-nav", "aria-label": "Main" });
   const pageName = h("span", { class: "top-page" });
+  const heading = h("h1", { class: "sr-only" }); // of a page that shows none of its own (`oneHeading`)
   const cardHost = h("div", { class: "health-host layered" });
 
   // The profile menu is rebuilt in place after a rename: `user` is the same object as ctx.user, so every closure
@@ -409,6 +413,7 @@ function workspace(user: User): (confirmed: User) => Promise<void> {
     railToggle, links, h("div", { class: "rail-foot" }, menuHost), tip);
   const scrim = h("div", { class: "scrim", onclick: () => nav.close() });
   const work = h("div", { class: "work" }, calloutHost, content, cardHost);
+  work.prepend(heading);
   const wide = window.matchMedia(DOCK_QUERY);
   const nav = createShellNav({
     docked: () => wide.matches,
@@ -513,6 +518,7 @@ function workspace(user: User): (confirmed: User) => Promise<void> {
   /** What can be said of a page before anything is known of what is on it: its link, its name in the top bar and in the window's title. */
   function enter(route: string): void {
     pageName.textContent = PAGE_NAMES[route] ?? "";
+    heading.textContent = PAGE_NAMES[route] ?? "";
     document.title = `${PAGE_NAMES[route]} · ${BRAND}`;
     for (const b of links.querySelectorAll("a")) {
       const on = b.dataset.tab === (PARENT[route] ?? route);
@@ -522,11 +528,16 @@ function workspace(user: User): (confirmed: User) => Promise<void> {
     if (route === HOME) brandLink.setAttribute("aria-current", "page"); else brandLink.removeAttribute("aria-current");
   }
 
+  /** Every page has one main heading: its own where it shows one, else the one of the shell. It goes by what is there, because a page without a
+   *  card, or one that could not be loaded, may have none where it otherwise does. */
+  const oneHeading = (): void => { heading.hidden = !!content.querySelector("h1"); };
+
   /** Something of another page takes the place of what is there. Whoever was on a control that goes with it is taken to the new one. */
   function arrive(by: HTMLElement, around: () => void): void {
     const inside = [content, calloutHost, cardHost].some((host) => host.contains(document.activeElement));
     around();
     content.replaceChildren(by);
+    oneHeading();
     if (inside && document.activeElement === document.body) content.focus({ preventScroll: true });
     if (toTop) window.scrollTo(0, 0);
     toTop = false;
@@ -557,6 +568,7 @@ function workspace(user: User): (confirmed: User) => Promise<void> {
       keepFolds(content, page);
       warn();
       content.replaceChildren(page);
+      oneHeading();
       window.scrollTo(0, y);
       if (inside) focusQuietly(same ?? content);
       menu?.click(); // the ⋮ that was open
@@ -611,7 +623,7 @@ function workspace(user: User): (confirmed: User) => Promise<void> {
     healthCount.textContent = open ? String(open) : "";
     healthCount.classList.toggle("late", reading.env?.run?.status === "FAILED" || !!reading.env?.dq_failed);
     const link = healthCount.closest("a")!;
-    if (open) link.setAttribute("aria-label", `System Health, ${open} open`); else link.removeAttribute("aria-label");
+    if (open) link.setAttribute("aria-label", `System Health, ${openWords(reading, checks)}`); else link.removeAttribute("aria-label");
     nav.paint(); // the tooltip says it too
     showCallout(route === HEALTH ? null : calloutFor(reading, route === SETUP ? checks.filter((c) => c.code !== NO_BASE_CHECK) : checks));
   }
@@ -659,8 +671,10 @@ function workspace(user: User): (confirmed: User) => Promise<void> {
   const onSeen = (): void => void day.seen();
   document.addEventListener("visibilitychange", onSeen);
 
+  // a button, not a link to #content: that is an address, and none that the app knows
+  const skip = h("button", { type: "button", class: "btn skip", onclick: () => content.focus() }, "Skip to content");
   // the bar stays in view on long pages, with the theme button at its far right: the same corner as on the entry screen
-  const top = h("header", { class: "top" }, opener, brandLink, pageName, h("div", { class: "top-actions" }, themeButton()));
+  const top = h("header", { class: "top" }, skip, opener, brandLink, pageName, h("div", { class: "top-actions" }, themeButton()));
   endShell(); // a switch from an open drawer: the workspace before this one gives the page back
   let over = false;
   endShell = () => { over = true; stage.end(); nav.end(); wide.removeEventListener("change", nav.modeChanged); document.removeEventListener("keydown", onKey);
@@ -721,6 +735,7 @@ async function boot(): Promise<void> {
 }
 
 mountDemoNotice();
+readyBanner();
 void boot();
 
 // production / preview builds only: a service worker would get in the way of the dev server

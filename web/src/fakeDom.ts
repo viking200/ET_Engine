@@ -74,6 +74,9 @@ export class FakeElement extends FakeNode {
   get firstElementChild(): FakeElement | null { return this.children[0] ?? null; }
   append(...nodes: (FakeNode | string)[]): void { for (const n of nodes) { const node = typeof n === "string" ? new FakeNode(n) : n; node.remove(); node.parentNode = this; this.childNodes.push(node); } }
   replaceChildren(...nodes: (FakeNode | string)[]): void { for (const n of [...this.childNodes]) n.remove(); this.append(...nodes); }
+  insertBefore(node: FakeNode, next: FakeNode | null): void { node.remove(); node.parentNode = this; this.childNodes.splice(next ? this.childNodes.indexOf(next) : this.childNodes.length, 0, node); }
+  before(...nodes: FakeNode[]): void { for (const n of nodes) this.parentNode?.insertBefore(n, this); }
+  after(...nodes: FakeNode[]): void { const to = this.parentNode, next = to?.childNodes[to.childNodes.indexOf(this) + 1] ?? null; for (const n of nodes) to?.insertBefore(n, next); }
   contains(n: FakeNode | null): boolean { for (let x = n; x; x = x.parentNode) if (x === this) return true; return false; }
 
   readonly classList = {
@@ -107,6 +110,8 @@ export class FakeElement extends FakeNode {
   getAnimations(): never[] { return []; } // nothing moves here
   /** Of a form: its boxes by name. */
   get elements(): { namedItem(name: string): FakeElement | null } { return { namedItem: (name) => this.querySelectorAll("input, select").find((x) => x.name === name) ?? null }; }
+  /** Of a select: the choice it is at. */
+  get selectedOptions(): { text: string }[] { return this.querySelectorAll("option").filter((o) => o.value === this.value).slice(0, 1).map((o) => ({ text: o.textContent })); }
   scrollIntoView(): void { /* nothing scrolls here */ }
   select(): void { /* no text is marked here */ }
   focus(): void { this.page.focusOn(this); }

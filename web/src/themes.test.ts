@@ -85,6 +85,10 @@ describe("one set of names and colours everywhere", () => {
       expect(run({}, { dark: true })[0]).toBe("dark");
       expect(run({ "cc.theme": "dark" }, { blocked: true })[0]).toBe("light");
     });
+
+    it("goes by the look alone for that, whatever text size was picked (textSize.test.ts)", () => {
+      for (const size of ["large", "larger", "junk"]) expect(run({ "cc.theme": "dark", "cc.darkLevel": "pitch", "cc.textSize": size }), size).toEqual(["dark", "pitch", "#000000"]);
+    });
   });
 
   it("every look has every colour the others have", () => {
@@ -170,6 +174,11 @@ describe("the button in the top bar owns the mode", () => {
   it("keeps its place from one to the other, and on a phone is the glyph alone", () => {
     expect(rule(".theme-word")).toContain("min-width: 2.35rem");
     expect(media("(max-width: 480px)")).toContain(".theme-word { display: none; }");
+  });
+
+  it("stays the only control in the bar: the text size is in the profile menu, beside the levels, and says nothing of the mode", () => {
+    expect(mainSrc).toContain('const top = h("header", { class: "top" }, skip, opener, brandLink, pageName, h("div", { class: "top-actions" }, themeButton()));');
+    expect(menuSrc).toContain("textSizeChoice<N>(mk, o.size, o.onSize),");
   });
 });
 

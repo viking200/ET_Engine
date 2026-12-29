@@ -341,6 +341,101 @@ describe("a file with more rows than one import takes (Transactions)", () => {
   });
 });
 
+describe("a file as it is heard (Transactions)", () => {
+  const LINES = ["Date,Merchant,Debit,Credit", "05/01/2026,Swiggy,450.00,", "07/01/2026,Croma,oops,", "09/01/2026,,120.00,", "11/01/2026,Amazon,,300.00"];
+  /** The import panel, open, and a way to choose a file with these lines. */
+  async function panel(): Promise<{ el: FakeElement; said: FakeElement; choose(lines: string[]): Promise<void> }> {
+    db.cards = [card("one", "Everyday")];
+    const el = await open("transactions");
+    button(el, "Import CSV")!.click();
+    const file = el.querySelectorAll("input").find((x) => x.type === "file")! as FakeElement & { files: File[] };
+    return { el, said: el.querySelector(".import-summary")!, async choose(lines) { file.files = [new File([lines.join("\n")], "a.csv")]; file.fire("change"); for (let i = 0; i < 4; i++) await settle(); } };
+  }
+
+  it("what came of it is said in a line that was there before the file, so that it is read out; it stays, and is there once", async () => {
+    const { el, said, choose } = await panel();
+    expect([said.getAttribute("role"), said.textContent, el.querySelector(".import-body")!.children.length]).toEqual(["status", "", 1]);
+    await choose(LINES);
+    expect([words(said), said.isConnected, el.querySelectorAll(".import-summary").length]).toEqual(["2 ready · 2 need attention (left out unless fixed)", true, 1]);
+    await choose(LINES.slice(0, 2)); // another file
+    expect([words(said), said.isConnected]).toEqual(["1 ready", true]);
+  });
+
+  it("it is said again when a correction changes it, and not when it does not", async () => {
+    const { el, said, choose } = await panel();
+    await choose(LINES);
+    const set_ = vi.spyOn(said, "replaceChildren"), row = (): FakeElement => el.querySelectorAll(".flag-row")[0]!, amount = (value: string): void => { const b = box(row(), "amount"); b.value = value; b.fire("change"); };
+    amount("nonsense");
+    expect([set_.mock.calls.length, words(said)]).toEqual([0, "2 ready · 2 need attention (left out unless fixed)"]);
+    amount("99.50");
+    expect([set_.mock.calls.length, words(said)]).toEqual([1, "3 ready · 1 need attention (left out unless fixed)"]);
+  });
+
+  it("the boxes of every row are called the same, so each row is a group with a name", async () => {
+    const { el, choose } = await panel();
+    await choose(LINES);
+    expect(el.querySelectorAll(".flag-row").map((r) => [r.getAttribute("role"), r.getAttribute("aria-label")])).toEqual([["group", "Line 3, Croma"], ["group", "Line 5, Amazon"]]);
+    expect(el.querySelectorAll("table").map((t) => t.getAttribute("aria-label"))).toContain("Rows that are ready");
+  });
+
+  it("columns that are missing are said at once, and nothing of rows that could not be read yet", async () => {
+    const { el, said, choose } = await panel();
+    await choose(["Date,Merchant,Paid", "05/01/2026,Swiggy,450.00"]);
+    const why = el.querySelector(".import-body")!.querySelectorAll("p").find((p) => p.getAttribute("role") === "alert")!;
+    expect([words(why), said.textContent]).toEqual(["Could not find an Amount (or Debit / Credit) column. Match the columns below.", ""]);
+    set(el, "col_2", "amount");
+    expect([why.getAttribute("role"), words(said)]).toEqual([null, "1 ready"]); // matched by hand: from then on the line says it
+  });
+
+  it("the two forms of the page have a box for the card and one for the amount each, so they have a name each", async () => {
+    const { el } = await panel();
+    expect(el.querySelectorAll("form").map((f) => el.querySelector(`#${f.getAttribute("aria-labelledby")}`)!.textContent)).toEqual(["Add a transaction", "Record a card payment"]);
+  });
+});
+
+describe("a choice on Rewards as it is heard", () => {
+  const cap = (card_id: string, key: string): Row => ({ card_id, cap_group: `${card_id}-dine`, cap_window_type: "MONTH", cap_window_key: key, cap_amount_paise: 50_000, accrued_paise: 1000, clawed_back_paise: 0, used_paise: 1000, remaining_paise: 49_000, rule_names: ["Dining 5%"], merchants: [], categories: ["DINING"] });
+  const entry = (n: number, card_id: string, units: number): Row => ({ ledger_id: `l${n}`, txn_id: `t${n}`, card_id, txn_date: day(n), entry_type: "ACCRUAL", merchant: `SHOP ${n}`, rule_name: "Dining 5%", mcc_code: null, signed_reward_units: units, cap_status: "APPLIED", settlement_status: "SETTLED" });
+  const bars = (el: FakeElement): FakeElement[] => el.querySelectorAll(".rw-filters");
+  /** The line of a filter bar: right after it. */
+  const said = (el: FakeElement, n: number): FakeElement => { const bar = bars(el)[n]!, all = bar.parentElement!.children; return all[all.indexOf(bar) + 1]!; };
+  beforeEach(() => {
+    db.cards = [card("a", "Axis"), card("i", "Indigo")];
+    db.caps = [cap("a", "2026-12"), cap("a", "2026-11"), cap("i", "2026-12")];
+    db.ledger = [...Array.from({ length: 30 }, (_, i) => entry(i, "a", 100)), ...Array.from({ length: 27 }, (_, i) => entry(100 + i, "a", 0)), entry(200, "i", 50)];
+  });
+
+  it("both bars have a box called Card, so each is a group with a name", async () => {
+    const el = await open("rewards");
+    expect(bars(el).map((b) => [b.getAttribute("role"), b.getAttribute("aria-label"), b.querySelectorAll("select").map((s) => s.getAttribute("aria-label")).includes("Card")])).toEqual([["group", "Filter the caps", true], ["group", "Filter the reward ledger", true]]);
+  });
+
+  it("the caps: how many are left, from a line that stays; that none is, for everyone to see", async () => {
+    const el = await open("rewards"), line = said(el, 0);
+    expect([line.getAttribute("role"), line.textContent, line.className]).toEqual(["status", "2 caps, 1 older period", "sr-only"]);
+    set(el, "cap_card_id", "i");
+    expect([said(el, 0) === line, line.textContent]).toEqual([true, "1 cap"]);
+    set(el, "cap_window", "MONTH|2026-11");
+    expect([line.textContent, line.className, el.querySelectorAll(".cap").length, words(el).split("No caps match.").length - 1]).toEqual(["No caps match.", "muted", 0, 1]);
+  });
+
+  it("the ledger: how many entries there are, also when it is the same number as before; the list has its own “Showing…”", async () => {
+    const el = await open("rewards"), line = said(el, 1);
+    expect([line.textContent, line.className]).toEqual(["31 entries with a reward, 27 at zero", "sr-only"]);
+    const heard: string[] = [], say = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(line), "textContent")!;
+    Object.defineProperty(line, "textContent", { configurable: true, get: () => say.get!.call(line) as string, set: (s: string) => { heard.push(s); say.set!.call(line, s); } });
+    for (const id of ["i", "", "i"]) { set(el, "card", id); for (let i = 0; i < 3; i++) await settle(); }
+    expect(heard).toEqual(["", "1 entry with a reward, 0 at zero", "", "31 entries with a reward, 27 at zero", "", "1 entry with a reward, 0 at zero"]);
+    set(el, "type", "CLAWBACK"); for (let i = 0; i < 3; i++) await settle();
+    expect([line.textContent, line.className, words(el).split("No ledger entries match.").length - 1]).toEqual(["No ledger entries match.", "muted", 1]);
+  });
+
+  it("“Show more” is there twice once the zero-reward entries are unfolded: each is described by the list it belongs to", async () => {
+    const el = await open("rewards"), more = el.querySelectorAll("button").filter((b) => b.textContent === "Show more");
+    expect(more.map((b) => el.querySelector(`#${b.getAttribute("aria-describedby")}`)!.getAttribute("aria-label"))).toEqual(["Reward entries, newest first", "Entries with zero rewards, newest first"]);
+  });
+});
+
 const merchant = (name: string, category: string, source: string): Row => ({ name, category, entry_text: name, uses: 1, last_used: null, source, mcc_codes: [] });
 /** A merchant with a category, as the server keeps it. */
 const mapping = (map_id: string, match_kind: string, merchant_pattern: string, category: string, o: Row = {}): Row => ({ user_id: "u1", map_id, match_kind, merchant_pattern, canonical_merchant: merchant_pattern, category, mcc_code: null, priority: 10, is_active: true, ...o });
@@ -675,6 +770,18 @@ describe("Merchants (Setup)", () => {
     expect(words(section(await open("setup")))).toBe("MerchantsCreate a card first. Merchants then get their category from their purchases, on Transactions.");
     vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => { if (url.includes("merchant-map")) throw new TypeError("Failed to fetch"); return answer(url, init); }));
     expect(words(section(await open("setup")))).toBe("MerchantsYour merchants could not be loaded. Cannot reach CardLedger.Check your connection, then retry.Retry");
+  });
+});
+
+describe("the ⋮ of a reward rule (Setup)", () => {
+  const menus = (el: FakeElement): string[] => el.querySelectorAll(".kebab-btn").map((b) => b.getAttribute("aria-label")!).filter((n) => n.includes("Base"));
+  const base = (card_id: string): Row => ({ rule_id: `${card_id}-base`, card_id, rule_name: "Base / Default Spend", rule_type: "BASE", match_type: "ALL", match_value: null, reward_rate_bps: 100, reward_unit: "CASHBACK", is_capped: false, is_exclusion: false, is_active: true, priority: 100 });
+
+  it("says which card it is on where there are several: each can have a rule of the same name", async () => {
+    db.cards = [card("a", "Alpha"), card("z", "Zeta")]; db.rules = [base("a"), base("z")];
+    expect(menus(await open("setup"))).toEqual(["Actions for Base / Default Spend on Alpha", "Actions for Base / Default Spend on Zeta"]);
+    db.cards = [card("a", "Alpha")]; db.rules = [base("a")];
+    expect(menus(await open("setup"))).toEqual(["Actions for Base / Default Spend"]);
   });
 });
 

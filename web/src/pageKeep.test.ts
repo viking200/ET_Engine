@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest";
 import { keepFolds, sameControl, sameOne } from "./pageKeep";
 
 /** A control, or a fold when it has a summary, as far as pageKeep.ts looks at one. */
-interface Thing { tag: string; words?: string; name?: string; label?: string; open?: boolean }
+interface Thing { tag: string; words?: string; name?: string; label?: string; open?: boolean; keep?: string }
 const element = (t: Thing) => ({
   tagName: t.tag.toUpperCase(), id: "", textContent: t.words ?? "", open: t.open,
-  getAttribute: (a: string) => (a === "aria-label" ? t.label ?? null : a === "name" ? t.name ?? null : null),
+  getAttribute: (a: string) => (a === "aria-label" ? t.label ?? null : a === "name" ? t.name ?? null : a === "data-keep" ? t.keep ?? null : null),
   matches: () => ["input", "select", "textarea"].includes(t.tag),
   querySelector: () => (t.tag === "details" ? { getAttribute: () => null, textContent: t.words ?? "" } : null),
 });
@@ -48,5 +48,12 @@ describe("what was folded open", () => {
     const now = page(fold("More alerts", true), fold("Statement details", false), fold("Statement details", false), fold("New", true));
     keepFolds(page(fold("Statement details", false), fold("Statement details", true), fold("More alerts", false), fold("Gone", true)), now);
     expect(now.all.map((d) => d.open)).toEqual([false, false, true, true]);
+  });
+
+  it("goes by the name a fold has for this, where its words come and go with what is in it", () => {
+    const older = (words: string, card: string, open: boolean): Thing => ({ tag: "details", words, open, keep: `Older statements of ${card}` });
+    const now = page(older("Show 2 older paid statements", "Echo", false), older("Show 3 older statements, 1 of them unpaid", "Digi", false));
+    keepFolds(page(older("Show 3 older statements, 2 of them unpaid, 1 overdue", "Digi", true), older("Show 2 older paid statements", "Echo", false)), now);
+    expect(now.all.map((d) => d.open)).toEqual([false, true]); // Digi's, though it stands elsewhere and says something else
   });
 });

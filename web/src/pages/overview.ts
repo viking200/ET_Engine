@@ -186,12 +186,12 @@ function statementsPanel(ctx: Ctx, card: Card | undefined, name: string | null, 
   return h("section", { class: "panel statements" },
     h("div", { class: "card-head" }, h("h2", null, "Statements"), name ? h("span", { class: "muted" }, name) : null),
     started.length ? list([...(g.current ? [g.current] : []), ...listed]) : null,
-    older.length ? h("details", { class: "disclosure show-all" },
+    older.length ? h("details", { class: "disclosure show-all", dataset: { keep: `Older statements of ${name ?? "the card"}` } },
       h("summary", { class: fold.tone ? `tone-${fold.tone}` : undefined }, h("span", { class: "when-closed" }, fold.show), h("span", { class: "when-open" }, fold.hide), whose()),
       h("div", { class: "disclosure-body" }, list(older))) : null,
     g.upcoming.length ? h("p", { class: "muted" },
       `Not started yet: ${g.upcoming.map((r) => `${cycleLabel(r.billing_cycle)} (from ${shortDate(r.cycle_start_date)})`).join(", ")}.`) : null,
-    started.length ? breakdown(started, card?.reward_unit === "POINTS", whose()) : null);
+    started.length ? breakdown(started, card?.reward_unit === "POINTS", name, whose()) : null);
 }
 
 /** One cycle: when it was, where it stands, the figure that matters, what is behind that and, apart from it all, the action. */
@@ -233,8 +233,8 @@ function clearButton(ctx: Ctx, r: CycleSummary, all: CycleSummary[], card: strin
   } }, "Mark cleared"));
 }
 
-function breakdown(rows: CycleSummary[], points: boolean, whose: HTMLElement | null): HTMLElement {
-  return h("details", { class: "disclosure" }, h("summary", null, "Statement details", whose), h("div", { class: "disclosure-body" }, table<CycleSummary>([
+function breakdown(rows: CycleSummary[], points: boolean, name: string | null, whose: HTMLElement | null): HTMLElement {
+  return h("details", { class: "disclosure" }, h("summary", null, "Statement details", whose), h("div", { class: "disclosure-body" }, table<CycleSummary>(`Statement details${name ? ` of ${name}` : ""}`, [
     { head: "Cycle", cell: (r) => cycleLabel(r.billing_cycle) },
     { head: "Opening", cls: "num", cell: (r) => formatPaise(r.opening_balance_paise) },
     { head: "Purchases", cls: "num", cell: (r) => formatPaise(r.purchases_paise) },
@@ -255,7 +255,7 @@ function balanceCell(paise: number): HTMLElement {
 function emiSection(rows: EmiRow[], nameOf: (cardId: string) => string): HTMLElement {
   const upcoming = rows.filter((r) => !r.is_posted).length;
   return h("section", { class: "panel compact" }, disclosure(`EMI instalments (${rows.length - upcoming} billed, ${upcoming} upcoming)`, rows.length
-    ? table<EmiRow>([
+    ? table<EmiRow>("EMI instalments", [
       { head: "Card", cell: (r) => nameOf(r.card_id) },
       { head: "Instalment", cell: (r) => `${r.installment_no} of ${r.tenure_months}` },
       { head: "Cycle", cell: (r) => cycleLabel(r.billing_cycle) },

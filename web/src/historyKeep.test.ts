@@ -92,6 +92,55 @@ describe("what someone made of it", () => {
   });
 });
 
+describe("what came of a filter is read out", () => {
+  /** The place under the rows that says how many there are, or why there are none. */
+  const said = (el: FakeElement): FakeElement => el.querySelector(".history")!.children.at(-1)!;
+  /** How often what it says was changed meanwhile: each time it is read out. */
+  const changes = (el: FakeElement, act: () => void): number => {
+    const place = said(el), line = el.querySelector(".list-count"), swapped = vi.spyOn(place, "replaceChildren"), worded = line && vi.spyOn(line, "textContent", "set");
+    act();
+    const n = swapped.mock.calls.length + (worded?.mock.calls.length ?? 0);
+    swapped.mockRestore(); worded?.mockRestore();
+    return n;
+  };
+
+  it("from one place that stays while the rows come and go: what is put up together with its words may not be heard", async () => {
+    const el = await draw(rows("A", 30)), place = said(el);
+    expect([place.getAttribute("role"), place.textContent]).toEqual(["status", "Showing 25 of 30"]);
+    button(el, "Filter").click(); set(el, "f_type", "REFUND");
+    expect([said(el) === place, place.textContent]).toEqual([true, "Showing 10 of 10 (of 30 in total)"]);
+    expect(el.querySelectorAll(".history").flatMap((h) => h.querySelectorAll('[role="status"]'))).toEqual([place]); // one, or it would be said twice
+  });
+
+  it("once for each choice, and not at all where the number stays: another order, say", async () => {
+    const el = await draw(rows("A", 60));
+    button(el, "Filter").click();
+    expect(changes(el, () => set(el, "history_sort", "date_asc"))).toBe(0);
+    expect([changes(el, () => set(el, "f_type", "PURCHASE")), count(el)]).toEqual([1, "Showing 25 of 40 (of 60 in total)"]);
+    expect([changes(el, () => button(el, "Show more").click()), count(el)]).toEqual([1, "Showing 40 of 40 (of 60 in total)"]);
+  });
+
+  it("that nothing matches as well, in the place where it is seen; Clear filters goes with it, so the focus goes on to Filter", async () => {
+    const el = await draw(rows("A", 30)), place = said(el);
+    button(el, "Filter").click();
+    set(el, "f_merchant", "Nobody"); box(el, "f_merchant").fire("input");
+    expect([list(el), said(el) === place, place.textContent]).toEqual([[], true, "No transactions match these filters.Clear filters"]);
+    expect(changes(el, () => { box(el, "f_merchant").value = "Nobody at all"; box(el, "f_merchant").fire("input"); })).toBe(0); // it says so already
+    const clear = place.querySelector("button")!;
+    clear.focus(); clear.click();
+    expect([count(el), page.active.textContent, said(el) === place]).toEqual(["Showing 25 of 30", "Filter", true]);
+  });
+});
+
+describe("several EMIs", () => {
+  it("each has a “Schedule” of that name, by which the focus finds it again, and says in its description of what it is", async () => {
+    const plan = (o: SilverTxn): SilverTxn => ({ ...o, is_emi_converted: true, emi_tenure_months: 6 }), [, a, b] = rows("A", 3), el = await draw([plan(a!), plan(b!)]);
+    const about = (n: FakeElement): string => n.getAttribute("aria-describedby")!.split(" ").map((id) => el.querySelector(`#${id}`)!.textContent).join(", ");
+    const both = el.querySelectorAll(".emi-toggle");
+    expect(both.map((x) => [x.textContent, x.getAttribute("aria-label"), about(x)])).toEqual([["Schedule", null, "Shop A1, 27 Dec 2026 · Card A"], ["Schedule", null, "Shop A2, 26 Dec 2026 · Card A"]]);
+  });
+});
+
 describe("another card", () => {
   const host = (el: FakeElement): FakeElement => el.querySelector(".history")!;
 

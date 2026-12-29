@@ -7,27 +7,36 @@ import { menuStep, profileMenu, type ProfileMenu } from "./profileMenu";
 
 const user = (id: string, name: string) => ({ user_id: id, display_name: name });
 function menu(o: Partial<ProfileMenu> = {}) {
-  const on = { onLevel: vi.fn(), onSwitch: vi.fn(), onAdd: vi.fn(), onRename: vi.fn(), onForget: vi.fn(), onDelete: vi.fn() };
-  const groups = profileMenu<El>(h, { user: user("u1", "Test User"), others: [user("u2", "Second Person")], look: { mode: "dark", level: "slate" }, ...on, ...o });
+  const on = { onLevel: vi.fn(), onSize: vi.fn(), onSwitch: vi.fn(), onAdd: vi.fn(), onRename: vi.fn(), onForget: vi.fn(), onDelete: vi.fn() };
+  const groups = profileMenu<El>(h, { user: user("u1", "Test User"), others: [user("u2", "Second Person")], look: { mode: "dark", level: "slate" }, size: "default", ...on, ...o });
   return { groups, view: h("div", null, ...groups), on };
 }
 const cls = (n: El, name: string): El[] => all(n, (x) => String(x.attrs.class ?? "").split(" ").includes(name));
 
 describe("what the menu of the profile holds", () => {
-  it("three groups, each with a name: the profiles, the dark level, the actions", () => {
+  it("four groups, each with a name: the profiles, the dark level, the text size, the actions", () => {
     const { groups } = menu();
-    expect(groups.map((g) => cls(g, "menu-label").map(text).join() || g.attrs["aria-label"])).toEqual(["Profiles", "Dark level", "Profile actions"]);
-    expect(all(h("div", null, ...groups), (x) => x.attrs.role === "group").map((g) => g.attrs["aria-label"])).toEqual(["Profiles", "Dark level", "Profile actions"]);
+    expect(groups.map((g) => cls(g, "menu-label").map(text).join() || g.attrs["aria-label"])).toEqual(["Profiles", "Dark level", "Text size", "Profile actions"]);
+    expect(all(h("div", null, ...groups), (x) => x.attrs.role === "group").map((g) => g.attrs["aria-label"])).toEqual(["Profiles", "Dark level", "Text size", "Profile actions"]);
     for (const g of groups) for (const label of cls(g, "menu-label")) expect(label.attrs["aria-hidden"]).toBe("true"); // read out once, as the name of the group
   });
 
   it.each(["soft", "slate", "pitch"] as const)("in Light, with %s kept for Dark, there is nothing about the dark level at all: no choice, no heading and no line of help", (level) => {
     const { groups, view } = menu({ look: { mode: "light", level } });
-    expect(groups.map((g) => cls(g, "menu-label").map(text).join() || g.attrs["aria-label"]).filter(Boolean)).toEqual(["Profiles", "Profile actions"]);
-    expect(all(view, (x) => x.attrs.role === "group").map((g) => g.attrs["aria-label"])).toEqual(["Profiles", "Profile actions"]);
+    expect(groups.map((g) => cls(g, "menu-label").map(text).join() || g.attrs["aria-label"]).filter(Boolean)).toEqual(["Profiles", "Text size", "Profile actions"]);
+    expect(all(view, (x) => x.attrs.role === "group").map((g) => g.attrs["aria-label"])).toEqual(["Profiles", "Text size", "Profile actions"]);
     expect(text(view)).not.toMatch(/dark|level|soft|slate|pitch/i);
     expect([cls(view, "level-pick"), groups[1]!.kids]).toEqual([[], []]);
-    expect(tags(view, "button").map(text)).toEqual(["SPSecond Person", "Add profile", "Rename profile", "Forget profile", "Delete profile"]);
+    expect(tags(view, "button").map(text)).toEqual(["SPSecond Person", "Default", "Large", "Larger", "Add profile", "Rename profile", "Forget profile", "Delete profile"]);
+  });
+
+  it.each(["light", "dark"] as const)("in %s there are the three text sizes, the one that is on checked; a pick is passed on", (mode) => {
+    for (const size of ["default", "large", "larger"] as const) {
+      const { view, on } = menu({ look: { mode, level: "slate" }, size }), picks = cls(view, "size-pick");
+      expect(picks.map((b) => [text(b), b.attrs.role, b.attrs["aria-checked"]])).toEqual([["Default", "default"], ["Large", "large"], ["Larger", "larger"]].map(([label, id]) => [label, "menuitemradio", String(id === size)]));
+      press(view, "Larger");
+      expect(on.onSize.mock.calls).toEqual([["larger"]]);
+    }
   });
 
   it("marks the profile that is on, with its full name and initials, and offers the others", () => {
@@ -40,7 +49,7 @@ describe("what the menu of the profile holds", () => {
   });
 
   it("has the three dark levels, the one that is on checked, and passes on what is picked; Light or Dark is not decided here", () => {
-    const { view, on } = menu(), checked = all(view, (x) => x.attrs["aria-checked"] === "true");
+    const { view, on } = menu(), checked = cls(view, "level-pick").filter((x) => x.attrs["aria-checked"] === "true");
     expect(cls(view, "level-pick").map(text)).toEqual(["Soft", "Slate", "Pitch"]);
     expect(tags(view, "button").map(text).join(" ")).not.toMatch(/Light|Dark/);
     expect(checked.map(text)).toEqual(["Slate"]);
@@ -54,7 +63,7 @@ describe("what the menu of the profile holds", () => {
   });
 
   it("adds, renames, forgets and deletes, and says which one cannot be undone", () => {
-    const { groups, on } = menu(), actions = tags(groups[2]!, "button");
+    const { groups, on } = menu(), actions = tags(groups[3]!, "button");
     expect(actions.map(text)).toEqual(["Add profile", "Rename profile", "Forget profile", "Delete profile"]);
     expect(actions.map((b) => String(b.attrs.class).includes("danger"))).toEqual([false, false, false, true]);
     for (const b of actions) (b.attrs.onclick as () => void)();
@@ -96,6 +105,14 @@ describe("how it opens and closes (main.ts)", () => {
     expect(fn).toContain('if (!wrap.isConnected) { stop(); return; }\n    if (on.mode === mode) { check(".level-pick", "level", on.level); return; }'); // where it is, so the one pressed keeps the focus
     expect(fn).toContain("const onLevel = (id: DarkLevel, from: Element): void => theme.setLevel(id, from.getBoundingClientRect());");
   });
+  it("so does a text size, checked where it is", () => {
+    expect(fn).toContain('const onSize = (id: TextSize): void => { setTextSize(id, document.documentElement); check(".size-pick", "size", id); };');
+    expect(fn).toContain("size: textSizeOf(document.documentElement),");
+  });
+  it("its button says what it is, not only whose: the name first, as it is seen; so does the menu", () => {
+    expect(fn).toContain('class: "btn ghost menu-trigger", "aria-label": `${user.display_name}, profile menu`,');
+    expect(fn).toContain('role: "menu", "aria-label": "Profile menu"');
+  });
   it("the button in the top bar brings the levels, and takes them away, while the menu is open", () => {
     expect(fn).toContain('mode = on.mode;\n    list.querySelector(".menu-level")!.replaceChildren(...levelChoice<HTMLElement>(h, on, onLevel));');
     expect(css).not.toMatch(/\.menu-level\b/); // empty in Light, it takes no room
@@ -111,14 +128,19 @@ describe("its shape (style.css)", () => {
 
   it("is lower than it is wide beside a docked rail, with one other profile: it does not tower over the page", () => {
     const width = rem(/\.menu-list \{ width: ([\d.]+rem)/.exec(css)![1]!), row = rem(/min-height: ([\d.]+rem)/.exec(rule(".menu-profiles .menu-item, .menu-actions .menu-item"))![1]!);
-    const labels = 2 * 24, height = 13 + labels + 2 * row + 34 + 12 + 2 * row; // edges, two labels, two profiles, levels, the line, two rows of actions
+    const labels = 3 * 24, height = 13 + labels + 2 * row + 2 * 34 + 12 + 2 * row; // edges, three labels, two profiles, levels, text sizes, the line, two rows of actions
     expect(height).toBeLessThan(width);
+  });
+  it("on the narrowest phones a large text puts an action on two lines, and nothing sticks out", () => {
+    expect(css).toContain(".menu-actions .menu-item { line-height: 1.3; }");
+    expect(css).not.toMatch(/\.menu-actions[^{}]*\{[^}]*nowrap/);
   });
   it("in the drawer it is as wide as the chip, with targets of 44px", () => {
     expect(rule(".menu-list")).toContain("width: 100%;");
     const touch = css.slice(css.lastIndexOf("@media (max-width: 720px), (pointer: coarse) {"));
     expect(touch).toMatch(/\.menu-item[^{}]*\{ min-height: 44px; \}/);
     expect(touch).toContain(".rail .rail-item, .level-pick, .layered .callout-go, .layered .disclosure > summary { min-height: 44px; }");
+    expect(touch).toContain(".size-pick { min-height: 44px; }");
   });
   it("puts the actions two by two, and lets a long list of profiles scroll by itself", () => {
     expect(rule(".menu-actions")).toContain("grid-template-columns: repeat(2, auto)");

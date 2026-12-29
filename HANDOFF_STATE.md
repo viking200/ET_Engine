@@ -26,7 +26,21 @@ before their commit; all of that work is on `main`.
   that alert may go out again.
 - **Commit title:** `01dbf6b` (V3-6) keeps its original remote subject, `<commit-message>`. Deferred to PR/merge cleanup.
 
-## Two reports after Pass C (2026-12-29, uncommitted)
+## Accessibility (A1 to A9, 2026-12-29)
+From `.claude_reports/accessibility_coverage_matrix.md`. **2207/2207 vitest** (2135 + 72, 66 files), typecheck and web build green; **187/187 pytest** in the four files that read web sources
+(the full suite was not run). Frontend only: no SQL, config, contract or service worker change. No screen reader, Safari or Firefox was tried.
+- **Text size** (`textSize.ts`): Default, Large and Larger in the profile menu, kept as `cc.textSize`, on `<html>` as `data-text` (set by `index.html` before the first paint). The root size is
+  `calc(93.75% * var(--text-scale, 1))`, so the size the browser is set to counts too. **Sizes belong in rem.** `cc.shape` holds for one window width and one text size.
+- **A tone has a shape besides its colour** (`--mark`): circle, triangle for due, square for late, dash for a cap period that has ended. Who sets the colours of a tone sets its shape; who draws a mark
+  writes `clip-path: var(--mark, circle(50%))`. "Unsettled" has its own triangle. The count on System Health is square once an error is in it.
+- **Buttons of one name are told apart by `aria-describedby`, never by `aria-label`:** after a redraw `pageKeep.ts` finds a control again by its name.
+- **What is read out** stands in a `role="status"` line that stays while its words change (`spokenLine`, `historySaid`, the summary of an import). Do not make such a line anew in a redraw. Errors have `role="alert"`.
+- **Names:** `nameDialog` (numbered ids, two dialogs can be open), `table(label, …)`, and `field()`, which names a box by its label alone and describes it with the hint. Every page has one `<h1>`: the shell has a
+  hidden one for those without (`oneHeading` in `main.ts`). "Skip to content" is a button, because `#content` would be an address nobody knows.
+- **High contrast:** what only a tint, a fill or a shadow says has a line or the system's own colours in `@media (forced-colors: active)`. Try it with Edge's `--force-high-contrast`; the emulation in DevTools forces no colour.
+- **The card on the entry screen** sways once and rests.
+
+## Two reports after Pass C (2026-12-29, committed `3acd323`)
 **2135/2135 vitest** (2133 + 2, 64 files), typecheck and web build green. Frontend only; pytest was not run.
 - **"Next payment" with the wrong month:** not reproduced, and its code is unchanged. Month, amount and date are read from one row (`oldestUnpaid`); the reported data now has two regression tests.
 - **"Set category…" lists:** they take their own place on every width (about two and a half rows) and move the notice and the buttons down. Nothing lies under them any more.

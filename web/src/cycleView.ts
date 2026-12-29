@@ -124,13 +124,15 @@ export function splitStatements(statements: CycleSummary[], most: number): { lis
   return { listed, older };
 }
 
-/** What the fold over `older` statements says. One that hides something unpaid says so, in the colour of the most urgent in it. */
+/** What the fold over `older` statements says. One that hides something unpaid says so, and how much of that is overdue, in the colour of the
+ *  most urgent in it. */
 export function olderWords(older: readonly CycleSummary[]): { show: string; hide: string; tone: Tone } {
-  const owing = older.filter((r) => r.payment_status !== "PAID"), s = older.length === 1 ? "" : "s";
-  const kind = !owing.length ? "paid " : owing.length === older.length ? "unpaid " : "";
+  const n = older.length, owing = older.filter((r) => r.payment_status !== "PAID"), late = owing.filter(pastDue).length;
+  const kind = !owing.length ? "paid " : owing.length === n ? "unpaid " : "";
+  const overdue = !late ? "" : late < n ? `, ${late} overdue` : n === 1 ? ", overdue" : ", all overdue";
   return {
-    show: `Show ${older.length} older ${kind}statement${s}${kind ? "" : `, ${owing.length} of them unpaid`}`, hide: `Hide older ${kind}statements`,
-    tone: !owing.length ? "" : owing.some(pastDue) ? "late" : "due",
+    show: `Show ${n} older ${kind}statement${n === 1 ? "" : "s"}${kind ? "" : `, ${owing.length} of them unpaid`}${overdue}`, hide: `Hide older ${kind}statements`,
+    tone: !owing.length ? "" : late ? "late" : "due",
   };
 }
 

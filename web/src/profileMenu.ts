@@ -1,9 +1,10 @@
 // What the menu of the profile chip holds, in groups: the profiles, how dark Dark is (in Dark only: Light has nothing of
-// it), and what can be done with the profile. Light or Dark is not decided here: that is the button in the top bar, and only that.
-// Kept low and compact on purpose (it opens upwards, over the navigation and the edge of the page): each group is one row or a
-// short list, and a long list of profiles scrolls by itself. Pure: elements are made through the `mk` passed in; main.ts opens
+// it), how large the text is, and what can be done with the profile. Light or Dark is not decided here: that is the button in the top bar,
+// and only that. Kept low and compact on purpose (it opens upwards, over the navigation and the edge of the page): each group is one row or
+// a short list, and a long list of profiles scrolls by itself. Pure: elements are made through the `mk` passed in; main.ts opens
 // and closes it and does what is picked.
 import { avatarMark } from "./avatars";
+import { type TextSize, textSizeChoice } from "./textSize";
 import { type DarkLevel, levelChoice, type Look } from "./themes";
 import type { User } from "./types";
 
@@ -13,9 +14,9 @@ type Make = (tag: "span" | "button" | "div" | "p" | "strong", attrs: Record<stri
 
 export interface ProfileMenu {
   user: User; others: readonly User[];
-  look: Look;
-  /** Shows at once and leaves the menu open, to try another. */
-  onLevel(id: DarkLevel, from: Element): void;
+  look: Look; size: TextSize;
+  /** These two show at once and leave the menu open, to try another. */
+  onLevel(id: DarkLevel, from: Element): void; onSize(id: TextSize): void;
   /** These close it first. */
   onSwitch(u: User): void; onAdd(): void; onRename(): void; onForget(): void; onDelete(): void;
 }
@@ -31,6 +32,7 @@ export function profileMenu<N>(mk: Make, o: ProfileMenu): N[] {
           mk("span", { class: "menu-who" }, o.user.display_name), mk("span", { class: "menu-tick", "aria-hidden": "true" }, "✓")),
         ...o.others.map((u) => mk("button", { type: "button", class: "menu-item menu-profile", role: "menuitem", onclick: () => o.onSwitch(u) }, mark(u), mk("span", { class: "menu-who" }, u.display_name))))),
     mk("div", { class: "menu-level" }, ...levelChoice<N>(mk, o.look, o.onLevel)), // empty in Light; main.ts fills it anew when the mode changes
+    textSizeChoice<N>(mk, o.size, o.onSize),
     mk("div", { class: "menu-group menu-actions", role: "group", "aria-label": "Profile actions" },
       act("Add profile", o.onAdd), act("Rename profile", o.onRename), act("Forget profile", o.onForget), act("Delete profile", o.onDelete, " danger")),
   ] as N[];

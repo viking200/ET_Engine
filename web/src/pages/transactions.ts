@@ -76,9 +76,10 @@ function inputWarning(input: HTMLInputElement, id: string): { el: HTMLElement; s
   };
 }
 
-/** The head of an entry panel: a band in the panel's colour, with what it records and one line on it. */
-const bandHead = (title: string, tag: string, line: string): HTMLElement =>
-  h("div", { class: "band-head" }, h("div", { class: "row between wrap" }, h("h2", null, title), badge(tag, "tone-badge")), h("p", null, line));
+/** The head of an entry panel: a band in the panel's colour, with what it records and one line on it. Its title (`id`) names the form under it:
+ *  both have a box for the card and one for the amount. */
+const bandHead = (title: string, tag: string, line: string, id: string): HTMLElement =>
+  h("div", { class: "band-head" }, h("div", { class: "row between wrap" }, h("h2", { id }, title), badge(tag, "tone-badge")), h("p", null, line));
 
 function shortDate(iso: string): string {
   const d = parseStatementDate(iso);
@@ -224,7 +225,7 @@ function page(ctx: FrameCtx, { cards, merchants, cycles, mapped, rules }: Basis,
   const handOn = (t: Typed): void => { ctx.desk.set("typed", t); };
   const readTyped = (): Typed => ({ card: cardSel.value, type: type.value as TxnType, date: dateIn.value, fields: readFields(), mcc: mcc.input.value, emi: emiInput.checked, tenure: emiInput.checked ? tenure.value : "",
     original: type.value === "REFUND" ? refSel.value : "", payment: { card: payCard.value, date: payDate.value, amount: payAmount.value } });
-  const fileChosen = (): boolean => !!importPanel.querySelector(".import-body")?.firstChild;
+  const fileChosen = (): boolean => (importPanel.querySelector(".import-body")?.children.length ?? 0) > 1; // the line that says how it went is always there
   /** The form for the category of a merchant (Setup has it too): the one of a purchase below, or of the one that is being entered. */
   const setCategory = async (name: string, category: string): Promise<void> => {
     // a file that was chosen, also when its panel is closed for the moment, cannot be handed on
@@ -280,7 +281,7 @@ function page(ctx: FrameCtx, { cards, merchants, cycles, mapped, rules }: Basis,
   // ---------------------------------------------------------------------------------------------
   // Add a transaction
   // ---------------------------------------------------------------------------------------------
-  const f = h("form", { class: "form grid2", autocomplete: "off" });
+  const f = h("form", { class: "form grid2", autocomplete: "off", "aria-labelledby": "txn-add-title" });
   const cardSel = select("card_id", cardOptions(cards), startCard);
   const type = select("txn_type", [["PURCHASE", "Purchase"], ["REFUND", "Refund"], ["FEE", "Card fee"]], "PURCHASE");
   const feeNote = h("small", { class: "note" }, "For card charges such as annual, late-payment or processing fees. Card fees earn 0% rewards / cashback.");
@@ -586,7 +587,7 @@ function page(ctx: FrameCtx, { cards, merchants, cycles, mapped, rules }: Basis,
   const payWarning = inputWarning(payAmount, "pay-amount-error");
   payAmount.setAttribute("aria-describedby", "pay-amount-error");
   payAmount.addEventListener("input", () => payWarning.show(amountTextError(payAmount.value)));
-  const pf = h("form", { class: "form grid2", autocomplete: "off" },
+  const pf = h("form", { class: "form grid2", autocomplete: "off", "aria-labelledby": "txn-pay-title" },
     field("Card", payCard),
     boxed("Amount ₹", payAmount, "pay-amount", payAmount, payWarning.el),
     payDateField,
@@ -617,7 +618,14 @@ function page(ctx: FrameCtx, { cards, merchants, cycles, mapped, rules }: Basis,
   function buildImport(): void {
     const impCard = select("import_card", cardOptions(cards), cardSel.value);
     const file = h("input", { type: "file", accept: ".csv,text/csv" });
-    const host = h("div", { class: "import-body" });
+    /** How the file was read. It is on the page before there is one and only its words change, so that they are read out, then and after every
+     *  correction. All else about the file goes above and below it. */
+    const summary = h("p", { class: "import-summary", role: "status" });
+    const host = h("div", { class: "import-body" }, summary);
+    const around = (above: HTMLElement[], below: HTMLElement[]): void => {
+      for (const el of [...host.children]) if (el !== summary) el.remove();
+      summary.before(...above); summary.after(...below);
+    };
     const sampleUrl = URL.createObjectURL(new Blob([SAMPLE_CSV], { type: "text/csv" }));
     let state: {
       name: string; original: File; grid: string[][]; overrides: Record<number, ColRole | null>; mapping: Mapping;
@@ -664,7 +672,7 @@ function page(ctx: FrameCtx, { cards, merchants, cycles, mapped, rules }: Basis,
     file.addEventListener("change", () => {
       const chosen = file.files?.[0];
       state = null;
-      host.replaceChildren();
+      around([], []); summary.replaceChildren();
       if (!chosen) return;
       if (chosen.size > MAX_UPLOAD_BYTES) { toast("warn", "File too large", ["The limit is 5 MB."]); file.value = ""; return; }
       void Promise.all([chosen.text(), loadRecorded()]).then(([text]) => {
@@ -678,7 +686,7 @@ function page(ctx: FrameCtx, { cards, merchants, cycles, mapped, rules }: Basis,
         const tooLong = rows > MAX_IMPORT_ROWS ? [h("div", { class: "banner warn", role: "status" },
           h("strong", null, `This file has ${grouped(rows)} rows. One import takes at most ${grouped(MAX_IMPORT_ROWS)}.`),
           h("div", null, "Split it into smaller files before you correct anything below."))] : [];
-        host.replaceChildren(...tooLong, colBox, matchedLine, body);
+        around([...tooLong, colBox, matchedLine], [body]);
         analyse();
       }, () => toast("error", "Could not read the file", ["Save it as UTF-8 CSV and try again."]));
     });
@@ -695,6 +703,7 @@ function page(ctx: FrameCtx, { cards, merchants, cycles, mapped, rules }: Basis,
       colBox.hidden = cols.length === 0;
       matchedLine.hidden = cols.length > 0;
       matchedLine.textContent = `Columns matched: ${m.columns.filter((c) => c.role).map((c) => `${c.header} → ${ROLE_LABELS[c.role!]}`).join(", ")}`;
+      if (m.missing.length) colMsg.setAttribute("role", "alert"); else colMsg.removeAttribute("role"); // nothing can be read until then, so there is no other word of it
       colMsg.className = m.missing.length ? "warn-text" : "muted";
       colMsg.textContent = m.missing.length ? `Could not find ${m.missing.join(" or ")}. Match the columns below.`
         : "Columns that were not recognised are ignored unless you match them:";
@@ -751,9 +760,10 @@ function page(ctx: FrameCtx, { cards, merchants, cycles, mapped, rules }: Basis,
     const editors = new Map<number, () => void>();
 
     function rowEditor(i: number): HTMLElement {
-      const box = h("div", { class: "flag-row" });
+      const box = h("div", { class: "flag-row", role: "group" }); // its boxes are called as those of every other row
       const render = () => {
         const cur = state!.rows[i]!;
+        box.setAttribute("aria-label", `Line ${cur.line}${cur.merchant ? `, ${cur.merchant}` : ""}`);
         const now = () => state!.rows[i]!;
         const update = (next: ImportRow) => {
           const before = state!.rows.map((r) => JSON.stringify(r));
@@ -808,19 +818,20 @@ function page(ctx: FrameCtx, { cards, merchants, cycles, mapped, rules }: Basis,
       return box;
     }
 
-    const summary = h("p", { class: "import-summary" });
     const importNow = h("button", { type: "button", class: "btn primary" }, "Import");
     const refused = h("div");  // why the server refused the file, until the file or a row of it changes
     const refreshSummary = () => {
       if (!state) return;
       refused.replaceChildren();
+      if (state.mapping.missing.length) { summary.replaceChildren(); return; }
       const ready = state.rows.filter((r) => !r.skip && !r.issues.length).length;
       const flagged = state.rows.filter((r) => !r.skip && r.issues.length).length;
       const skipped = state.rows.filter((r) => r.skip).length;
-      put(summary, h("strong", null, `${grouped(ready)} ready`),
-        ready > MAX_IMPORT_ROWS ? h("span", { class: "warn-text" }, ` · more than the ${grouped(MAX_IMPORT_ROWS)} that one import takes`) : null,
-        flagged ? h("span", { class: "warn-text" }, ` · ${grouped(flagged)} need attention (left out unless fixed)`) : null,
-        skipped ? h("span", { class: "muted" }, ` · ${grouped(skipped)} skipped`) : null);
+      const says = [h("strong", null, `${grouped(ready)} ready`),
+        ...(ready > MAX_IMPORT_ROWS ? [h("span", { class: "warn-text" }, ` · more than the ${grouped(MAX_IMPORT_ROWS)} that one import takes`)] : []),
+        ...(flagged ? [h("span", { class: "warn-text" }, ` · ${grouped(flagged)} need attention (left out unless fixed)`)] : []),
+        ...(skipped ? [h("span", { class: "muted" }, ` · ${grouped(skipped)} skipped`)] : [])];
+      if (says.map((s) => s.textContent).join("") !== summary.textContent) summary.replaceChildren(...says); // the same words are not read out again
       importNow.textContent = `Import ${grouped(ready)} row${ready === 1 ? "" : "s"}`;
       importNow.disabled = ready === 0;
     };
@@ -858,9 +869,8 @@ function page(ctx: FrameCtx, { cards, merchants, cycles, mapped, rules }: Basis,
       const hasMcc = m.columns.some((c) => c.role === "mcc_code");
       put(body,
         m.missing.length ? null : h("div", { class: "stack tight" },
-          summary,
           flaggedIdx.length ? h("div", { class: "flag-list" }, flaggedIdx.map((i) => rowEditor(i))) : null,
-          ready.length ? disclosure(`Show ${grouped(ready.length)} ready row${ready.length === 1 ? "" : "s"}`, table([
+          ready.length ? disclosure(`Show ${grouped(ready.length)} ready row${ready.length === 1 ? "" : "s"}`, table("Rows that are ready", [
             { head: "Date", cell: (r: ImportRow) => shortDate(r.txn_date) },
             { head: "Merchant", cell: (r) => r.merchant || "—" },
             ...(hasCategory ? [{ head: "Category", cell: (r: ImportRow) => r.category || "—" }] : []),
@@ -889,7 +899,19 @@ function page(ctx: FrameCtx, { cards, merchants, cycles, mapped, rules }: Basis,
   const PAGE = 25;
   const historyList = h("ul", { class: "items txn-list", "aria-label": "Transactions, newest first" });
   const historyFoot = h("div", { class: "row end" });
-  const historyHost = h("div", { class: "history" }, skeleton<HTMLElement>(h, rows)), historyPlace = placeIn<HTMLElement>(h, historyHost);
+  /** Under the rows, what there is to say of them: how many are shown, or why there are none. It stays on the page, whatever comes and goes
+   *  above it, and changes only with what it says: so that is read out after a filter, and once. */
+  const historyRows = h("div", null, skeleton<HTMLElement>(h, rows)), historySaid = h("div", { role: "status" }), historyCount = h("p", { class: "muted list-count" });
+  const historyHost = h("div", { class: "history" }, historyRows, historySaid), historyPlace = placeIn<HTMLElement>(h, {
+    get firstChild() { return historyRows.firstChild ?? historySaid.firstChild; },
+    replaceChildren(...n) { historyRows.replaceChildren(...n); historySaid.replaceChildren(); },
+    setAttribute: (name, value) => historyHost.setAttribute(name, value), removeAttribute: (name) => historyHost.removeAttribute(name),
+  });
+  /** Nothing is listed, and why. */
+  const sayNone = (why: string, action?: HTMLElement): void => {
+    historyRows.replaceChildren();
+    if (historySaid.textContent !== `${why}${action?.textContent ?? ""}`) historySaid.replaceChildren(empty(why, action));
+  };
   const filterSel = select("history_card", [["", "All cards"], ...cardOptions(cards)], "");
   filterSel.classList.add("filter-select");
   filterSel.setAttribute("aria-label", "Show transactions of");
@@ -988,7 +1010,8 @@ function page(ctx: FrameCtx, { cards, merchants, cycles, mapped, rules }: Basis,
     const detailId = `emi-${t.txn_id}`, room = t.is_emi_converted ? slideRoom({ id: detailId }) : null;
     let open = false, content: HTMLElement | null = null; // what was loaded last: a second look asks for nothing
     const showDetail = () => room?.replaceChildren(...(open && content ? [content] : []));
-    const toggle = room ? h("button", { type: "button", class: "btn sm ghost fold emi-toggle", "aria-expanded": "false", "aria-controls": detailId }, "Schedule") : null;
+    const whose = `whose-${t.txn_id}`; // every EMI has a “Schedule”: of what is in its description. Not in its name, by which it is found again on a page that is drawn anew (pageKeep.ts)
+    const toggle = room ? h("button", { type: "button", class: "btn sm ghost fold emi-toggle", "aria-expanded": "false", "aria-controls": detailId, "aria-describedby": `${whose} ${whose}-when` }, "Schedule") : null;
     toggle?.addEventListener("click", () => {
       open = !open;
       toggle.setAttribute("aria-expanded", String(open));
@@ -1004,9 +1027,9 @@ function page(ctx: FrameCtx, { cards, merchants, cycles, mapped, rules }: Basis,
     return h("li", { class: `item txn-item tone-${txnTone(t)}` },
       h("div", { class: "item-main" },
         h("div", { class: "item-title" },
-          h("span", { class: "txn-name" }, label(t)),
+          h("span", { class: "txn-name", id: whose }, label(t)),
           t.txn_type !== "PURCHASE" ? badge(t.is_unlinked_refund ? "Refund · unlinked" : TYPE_LABEL[t.txn_type], "tone-badge") : null),
-        h("div", { class: "txn-meta muted" }, `${shortDate(t.txn_date)} · ${cardName(t.card_id)}`),
+        h("div", { class: "txn-meta muted", id: `${whose}-when` }, `${shortDate(t.txn_date)} · ${cardName(t.card_id)}`),
         category || mcc || toggle ? h("div", { class: "txn-tags" }, category ? badge(category, "category") : null, mcc, toggle) : null),
       h("div", { class: "txn-amt num" }, formatPaise(amount)),
       menu,
@@ -1057,9 +1080,8 @@ function page(ctx: FrameCtx, { cards, merchants, cycles, mapped, rules }: Basis,
     filterBtn.textContent = n ? `Filter (${n})` : "Filter";
     filterBtn.classList.toggle("on", n > 0);
     historyList.setAttribute("aria-label", `Transactions, ${SORT_OPTIONS.find(([k]) => k === sortSel.value)![1].toLowerCase()}`);
-    if (!all.length) { put(historyHost, empty(gone ? NO_TRANSACTIONS : filterSel.value ? "No transactions on this card yet." : "No transactions yet. Add one above or import a statement.")); return; }
-    if (!rows.length) { put(historyHost, empty("No transactions match these filters.", h("button", { type: "button", class: "btn sm", onclick: () => clearBtn.click() }, "Clear filters"))); return; }
-    const count = h("p", { class: "muted list-count" });
+    if (!all.length) { sayNone(gone ? NO_TRANSACTIONS : filterSel.value ? "No transactions on this card yet." : "No transactions yet. Add one above or import a statement."); return; }
+    if (!rows.length) { sayNone("No transactions match these filters.", h("button", { type: "button", class: "btn sm", onclick: () => { clearBtn.click(); filterBtn.focus({ preventScroll: true }); } }, "Clear filters")); return; } // it goes: on to the button of the filters
     const foot = (): void => {
       put(historyFoot, rows.length > shown ? h("button", { type: "button", class: "btn sm", onclick: () => {
         const next = shown;
@@ -1069,11 +1091,13 @@ function page(ctx: FrameCtx, { cards, merchants, cycles, mapped, rules }: Basis,
         keepView();
         historyList.children[next]?.querySelector<HTMLElement>(".kebab-btn")?.focus({ preventScroll: true }); // the button has gone: go on from the first new row
       } }, "Show more") : null);
-      count.textContent = `Showing ${Math.min(shown, rows.length)} of ${rows.length}${n ? ` (of ${all.length} in total)` : ""}`;
+      const count = `Showing ${Math.min(shown, rows.length)} of ${rows.length}${n ? ` (of ${all.length} in total)` : ""}`;
+      if (historyCount.textContent !== count) historyCount.textContent = count;
+      if (historySaid.firstChild !== historyCount) historySaid.replaceChildren(historyCount);
     };
     historyList.replaceChildren(...rows.slice(0, shown).map(txnItem));
+    put(historyRows, historyList, historyFoot);
     foot();
-    put(historyHost, historyList, historyFoot, count);
   };
   /** The history of one card, or of all, with what is known of its rewards (display only: nothing is said when that cannot be read). */
   const readHistory = (card_id: string): Promise<[SilverTxn[], LedgerEntry[] | null]> => Promise.all([
@@ -1118,8 +1142,8 @@ function page(ctx: FrameCtx, { cards, merchants, cycles, mapped, rules }: Basis,
       importBtn),
     importPanel,
     h("div", { class: "txn-entry" },
-      h("section", { class: "panel band tone-spend" }, bandHead("Add a transaction", "New entry", "A purchase, a refund or a card fee."), f),
-      h("section", { class: "panel band tone-clear" }, bandHead("Record a card payment", TYPE_LABEL.PAYMENT, "Money you paid to the card."), pf,
+      h("section", { class: "panel band tone-spend" }, bandHead("Add a transaction", "New entry", "A purchase, a refund or a card fee.", "txn-add-title"), f),
+      h("section", { class: "panel band tone-clear" }, bandHead("Record a card payment", TYPE_LABEL.PAYMENT, "Money you paid to the card.", "txn-pay-title"), pf,
         h("p", { class: "muted" }, "To settle a whole statement in one go, use “Mark cleared” on a billed cycle in Overview."))),
     h("section", { class: "panel" },
       h("div", { class: "row between wrap history-head" }, h("h2", null, "Transaction history"),

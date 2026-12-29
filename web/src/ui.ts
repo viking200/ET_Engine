@@ -30,6 +30,23 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Attrs | 
 
 export const clear = (el: Element) => { while (el.firstChild) el.removeChild(el.firstChild); };
 
+let ids = 0;
+/** An id that nothing else on the page has: a page has many boxes, and two dialogs can be open at once. */
+export const freshId = (what: string): string => `${what}-${++ids}`;
+
+/** A line that stays on the page while its words change, so that they are read out: what came of a filter, say. Whoever draws that part anew
+ *  leaves the line alone, and the same words are not said again. It is there for the ear alone, or `shown` where nothing else says it. */
+export function spokenLine(): { el: HTMLElement; say(words: string, shown?: boolean): void } {
+  const el = h("p", { class: "sr-only", role: "status" });
+  return {
+    el,
+    say(words, shown = false) {
+      el.className = shown ? "muted" : "sr-only";
+      if (el.textContent !== words) el.textContent = words;
+    },
+  };
+}
+
 // --- the one foreground banner (validation, warnings, acknowledgements) ---------------------------
 // Only one shows at a time (banner.ts): a new one takes the old one's place. A modal dialog makes everything
 // outside it inert and covers it, so while one is open the banner lives inside it, and is a popover (top layer) so
@@ -40,32 +57,39 @@ const bannerParent = (): HTMLElement => [...document.querySelectorAll<HTMLElemen
 
 function raiseBanner(): void {
   const host = toastHost!;
-  const parent = bannerParent();
-  if (host.parentElement !== parent) parent.append(host);
+  const parent = bannerParent(), moves = host.parentElement !== parent;
+  if (moves) parent.append(host);
   if (typeof host.showPopover !== "function") return;  // no popover support: a plain fixed element
-  if (host.matches(":popover-open")) host.hidePopover();  // re-show: the latest top-layer entry is in front
+  const up = host.matches(":popover-open");
+  if (up && !moves && !document.querySelector(":popover-open:not(.toasts)")) return; // nothing is in front of it, and what is said in a place that stays is read out
+  if (up) host.hidePopover();  // re-show: the latest top-layer entry is in front
   host.showPopover();
 }
 
 function bannerHost(): HTMLElement {
   if (!toastHost) {
     toastHost = h("div", { class: "toasts", role: "status", "aria-live": "polite", popover: "manual" });
-    // dialogs are direct children of <body>: follow one that opens, and move out of one that is removed
+    // dialogs are direct children of <body>: follow one that opens, and move out of one that is removed (also while there is nothing to show)
     new MutationObserver(() => {
-      if (toastHost!.firstChild && toastHost!.parentElement !== bannerParent()) raiseBanner();
+      if ((toastHost!.firstChild || !toastHost!.isConnected) && toastHost!.parentElement !== bannerParent()) raiseBanner();
     }).observe(document.body, { childList: true });
   }
   return toastHost;
 }
 
+/** The place of the banner, on the page from the start: words that come together with their place may not be read out. */
+export function readyBanner(): void { bannerHost(); raiseBanner(); }
+
 const stillPage = (): boolean => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 const banner = createBannerSlot<HTMLElement>({
   mount(spec, dismiss, inTurn) {
-    const el: HTMLElement = h("div", { class: `toast ${spec.kind}${inTurn ? " in-turn" : ""}` },
+    const failed = spec.kind === "error"; // it speaks up by itself, at once; the place around it is quiet then, or it would be said twice
+    const el: HTMLElement = h("div", { class: `toast ${spec.kind}${inTurn ? " in-turn" : ""}`, role: failed ? "alert" : undefined },
       h("button", { class: "x", "aria-label": "Dismiss", onclick: () => dismiss(el) }, "×"),
       h("strong", null, spec.title),
       ...spec.lines.map((l) => h("div", null, l)));
+    bannerHost().setAttribute("aria-live", failed ? "off" : "polite");
     bannerHost().append(el);
     raiseBanner();
     return el;
@@ -190,15 +214,23 @@ export function closeBeside(dlg: HTMLDialogElement, close: () => void): void {
   dlg.addEventListener("click", (e) => { if (began && beside(e)) close(); });
 }
 
+/** Names a dialog by its heading. The ids are numbered: a question can be asked on top of another dialog. */
+export function nameDialog(dlg: HTMLDialogElement): void {
+  const heading = dlg.querySelector("h3")!;
+  if (!heading.id) heading.id = freshId("dialog-title");
+  dlg.setAttribute("aria-labelledby", heading.id);
+}
+
 /** A question. Cancel, Escape and a click beside it all mean no. */
 export function confirmDialog(title: string, body: string, okLabel = "Confirm", danger = false): Promise<boolean> {
   return new Promise((resolve) => {
-    const dlg = h("dialog", { class: "dlg" });
+    const says = h("p", { id: freshId("dialog-text") }, body), dlg = h("dialog", { class: "dlg", "aria-describedby": says.id }); // the focus goes to Cancel, past the words
     const done = (v: boolean) => { dlg.close(); dlg.remove(); resolve(v); };
-    dlg.append(h("h3", null, title), h("p", null, body),
+    dlg.append(h("h3", null, title), says,
       h("div", { class: "row end" },
         h("button", { class: "btn", onclick: () => done(false) }, "Cancel"),
         h("button", { class: `btn ${danger ? "danger" : "primary"}`, onclick: () => done(true) }, okLabel)));
+    nameDialog(dlg);
     dlg.addEventListener("cancel", () => done(false));
     closeBeside(dlg, () => done(false));
     document.body.append(dlg);
@@ -215,6 +247,7 @@ export function openModal(title: string, build: (close: () => void) => HTMLEleme
   dlg.addEventListener("input", () => { typed = true; });
   closeBeside(dlg, () => { if (!typed) close(); });
   dlg.append(h("div", { class: "row between" }, h("h3", null, title), h("button", { class: "btn ghost", "aria-label": "Close", onclick: close }, "×")), build(close));
+  nameDialog(dlg);
   dlg.addEventListener("cancel", close);  // Esc: closing it first gives the focus back to what opened it
   document.body.append(dlg);
   dlg.showModal();
@@ -245,8 +278,13 @@ export function openSlip(attrs: Attrs, build: (close: () => void) => HTMLElement
 // --- form helpers -------------------------------------------------------------------------------
 export interface FieldOpts { hint?: string; placeholder?: string; required?: boolean; disabled?: boolean; inputmode?: string; type?: string; maxLength?: number }
 
+/** A box inside its label. It is called by the words over it alone: the hint, and whatever else is put into the label, would be read out as a
+ *  part of its name. The hint describes it instead, beside what describes it already. */
 export function field(label: string, input: HTMLElement, hint?: string): HTMLElement {
-  return h("label", { class: "field" }, h("span", { class: "lbl" }, label), input, hint ? h("small", { class: "hint" }, hint) : null);
+  const words = h("span", { class: "lbl", id: freshId("lbl") }, label), more = hint ? h("small", { class: "hint", id: freshId("hint") }, hint) : null;
+  input.setAttribute("aria-labelledby", words.id);
+  if (more) input.setAttribute("aria-describedby", [input.getAttribute("aria-describedby"), more.id].filter(Boolean).join(" "));
+  return h("label", { class: "field" }, words, input, more);
 }
 
 export function textInput(name: string, value = "", o: FieldOpts = {}): HTMLInputElement {
@@ -308,7 +346,7 @@ function wireKebab(): void {
  *  keyboard it opens on its first item, the arrow keys, Home and End go through it, and tabbing on closes it. */
 export function kebab(label: string, actions: MenuAction[]): HTMLElement {
   wireKebab();
-  const list = h("div", { class: "kebab-list", role: "menu", hidden: true },
+  const list = h("div", { class: "kebab-list", role: "menu", "aria-label": label, hidden: true },
     actions.map((a) => h("button", {
       type: "button", role: "menuitem", class: `menu-item${a.danger ? " danger" : ""}`,
       // the ⋮ button takes the focus back first, so a dialog the action opens returns it there, not to a hidden item
@@ -389,7 +427,8 @@ export function combobox(name: string, options: ComboOption[], o: { placeholder?
     list.replaceChildren(...shown.map((x, i) => h("li", { id: `${id}-${i}`, role: "option", class: "combo-opt", "aria-selected": "false",
       onmousedown: (e: Event) => { e.preventDefault(); pick(x); } },
       h("span", { class: "combo-label" }, x.label), x.meta ? h("span", { class: "combo-meta" }, x.meta) : null)));
-    const was = list.hidden;
+    const was = list.hidden, called = input.getAttribute("aria-label") ?? input.labels?.[0]?.textContent; // as its box is, which can be renamed (a rule for a category)
+    if (called) list.setAttribute("aria-label", called);
     if (!shown.length) close(); else list.hidden = false;
     input.setAttribute("aria-expanded", String(!list.hidden));
     active = -1;
@@ -422,9 +461,10 @@ export function empty(msg: string, action?: HTMLElement): HTMLElement {
   return h("div", { class: "empty" }, h("p", null, msg), action ?? null);
 }
 
-export function table<T>(cols: { head: string; cell: (r: T) => Child | Child[]; cls?: string }[], rows: T[]): HTMLElement {
+/** `label` names it: a page can have several. */
+export function table<T>(label: string, cols: { head: string; cell: (r: T) => Child | Child[]; cls?: string }[], rows: T[]): HTMLElement {
   return h("div", { class: "tablewrap" },
-    h("table", null,
+    h("table", { "aria-label": label },
       h("thead", null, h("tr", null, cols.map((c) => h("th", { class: c.cls }, c.head)))),
       h("tbody", null, rows.map((r) => h("tr", null, cols.map((c) => h("td", { class: c.cls, "data-label": c.head }, c.cell(r))))))));
 }

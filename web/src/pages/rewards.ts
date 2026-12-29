@@ -13,7 +13,7 @@ import { keepArrowStep } from "../selectKeys";
 import { bone, pageFrame, skeleton } from "../skeleton";
 import type { Ctx, FrameCtx } from "../state";
 import type { CapUsage, Card, CycleSummary, LedgerRow } from "../types";
-import { empty, h, select, slideRoom, todayIso } from "../ui";
+import { empty, freshId, h, select, slideRoom, spokenLine, todayIso } from "../ui";
 
 /** Ledger entries shown at a time, as in the transaction history. */
 const PAGE = 25;
@@ -43,6 +43,7 @@ export async function renderRewards(ctx: Ctx): Promise<HTMLElement> {
 
   const strip = h("section", { class: "panel rw-strip", "aria-label": "Rewards at a glance" });
   const host = h("div"), place = placeIn<HTMLElement>(h, host, 4);
+  const found = spokenLine(); // what came of the choice, above the entries that take each other's place
   const filter = { card_id: "", entry_type: "" };
   const zeros = { open: false }; // closed to start with; as the user left it when a filter redraws the list
   let latest = 0;
@@ -51,10 +52,12 @@ export async function renderRewards(ctx: Ctx): Promise<HTMLElement> {
   const load = (): Promise<void> => {
     const turn = ++latest, whole = !filter.card_id && !filter.entry_type, known = first;
     first = null; // Retry, and every choice made later, asks anew
+    if (!known) found.say(""); // so that the same number is said again of another choice, and nothing of one that fails
     return loadInto<HTMLElement, LedgerRow[]>(h, { wait: place.wait, show: (n) => { if (turn === latest) place.show(n); } }, "The reward ledger",
       async () => (await (known ?? readAll((offset) => api.rewardLedger(uid, { ...filter, offset })))).reverse(), // the server lists the oldest first
       (rows) => {
         if (whole) strip.replaceChildren(...glance(cards, caps, ended, ledgerTotals(cards, rows))); // the strip is about everything, not the filters
+        if (turn === latest) found.say(...foundWords(rows));
         return ledger(cards, rows, zeros);
       });
   };
@@ -67,7 +70,7 @@ export async function renderRewards(ctx: Ctx): Promise<HTMLElement> {
       filterBar([
         { name: "card", label: "Card", options: cardOptions, set: (v) => { filter.card_id = v; } },
         { name: "type", label: "Entry type", options: [["", "All entries"], ["ACCRUAL", "Accruals"], ["CLAWBACK", "Reversals"]], set: (v) => { filter.entry_type = v; } },
-      ], () => void load()), host));
+      ], () => void load(), "Filter the reward ledger"), found.el, host));
   return root;
 }
 
@@ -87,8 +90,9 @@ export function rewardsFrame({ shape }: FrameCtx): HTMLElement {
 // --- filters ---------------------------------------------------------------------------------------------------------
 interface Picker { name: string; label: string; options: [string, string][]; set(value: string): void }
 
-/** The dropdowns of a section and, once any of them is set, a chip for each that takes it back (and a button for all). */
-function filterBar(pickers: Picker[], changed: () => void): HTMLElement {
+/** The dropdowns of a section and, once any of them is set, a chip for each that takes it back (and a button for all). `name`: of the group
+ *  they are. Both of the page have one for the card. */
+function filterBar(pickers: Picker[], changed: () => void, name: string): HTMLElement {
   const selects = pickers.map((p) => {
     const s = select(p.name, p.options, "");
     s.setAttribute("aria-label", p.label);
@@ -111,7 +115,7 @@ function filterBar(pickers: Picker[], changed: () => void): HTMLElement {
     selects[which[0]!]!.focus(); // the chip goes: on to the dropdown it was about
     update();
   };
-  return h("div", { class: "rw-filters" }, h("div", { class: "filter-grid" }, selects), chips.el);
+  return h("div", { class: "rw-filters", role: "group", "aria-label": name }, h("div", { class: "filter-grid" }, selects), chips.el);
 }
 
 // --- at a glance -----------------------------------------------------------------------------------------------------
@@ -156,18 +160,19 @@ function capItem(cards: Card[], c: CapUsage, ended: boolean, tagged: boolean): H
 
 /** `ended`: one of the periods listed first has, which is said only then. */
 const capLegend = (ended = false): HTMLElement => h("p", { class: "cap-legend" }, h("span", null, "The last period each cap was used in."),
-  dot("Under 75% used: plenty left", "clear"), dot("From 75%: near cap", "due"), dot("From 90%: almost or fully used", "late"), ended ? dot("Ended: nothing used since", "") : null);
+  dot("Under 75% used: plenty left", "clear"), dot("From 75%: near cap", "due"), dot("From 90%: almost or fully used", "late"), ended ? h("span", { class: "rw-dot ended" }, "Ended: nothing used since") : null);
 
 function capSection(cards: Card[], caps: CapUsage[], ended: ReadonlySet<CapUsage>, cardOptions: [string, string][]): HTMLElement {
   const sec = h("section", { class: "panel" }, h("h2", null, "Reward cap usage"));
   if (!caps.length) { sec.append(h("p", { class: "muted" }, "No capped reward rules have been used yet.")); return sec; }
   const capFilter: CapFilter = { card_id: "", merchant: "", category: "", window: "" };
-  const capHost = h("div");
+  const capHost = h("div"), found = spokenLine();
   const list = (rows: CapUsage[], cls: "latest" | "older") => h("ul", { class: `caps ${cls}` }, rows.map((c) => capItem(cards, c, ended.has(c), cls === "latest")));
   let olderOpen = false; // closed to start with; as the user left it when a filter redraws the list
   const show = () => {
     const { latest, older } = splitPeriods(filterCaps(caps, capFilter), ended);
-    capHost.replaceChildren(latest.length ? list(latest, "latest") : h("p", { class: "muted" }, "No caps match."));
+    capHost.replaceChildren(...(latest.length ? [list(latest, "latest")] : []));
+    if (latest.length) found.say(`${count(latest.length, "cap", "caps")}${older.length ? `, ${count(older.length, "older period", "older periods")}` : ""}`); else found.say("No caps match.", true);
     if (older.length) {
       capHost.append(h("details", { class: "disclosure show-all", open: olderOpen, ontoggle: (e: Event) => { olderOpen = (e.currentTarget as HTMLDetailsElement).open; } },
         h("summary", null, h("span", { class: "when-closed" }, `Show older periods (${older.length})`), h("span", { class: "when-open" }, "Hide older periods")),
@@ -184,7 +189,7 @@ function capSection(cards: Card[], caps: CapUsage[], ended: ReadonlySet<CapUsage
       picker("merchant", "Merchant", [["", "All merchants"], ...unique(caps.flatMap((c) => c.merchants), displayCase)]),
       picker("category", "Category", [["", "All categories"], ...unique(caps.flatMap((c) => c.categories))]),
       picker("window", "Window", [["", "All windows"], ...[...windows].sort((a, b) => b[0].localeCompare(a[0]))]),
-    ], show), capHost);
+    ], show, "Filter the caps"), found.el, capHost);
   show();
   return sec;
 }
@@ -199,11 +204,12 @@ function entryItem(cards: Card[], r: LedgerRow): HTMLLIElement {
     h("div", { class: "led-reward num" }, rewardText(cards, r)));
 }
 
-/** Entries a page at a time, with how many of them are on screen. */
+/** Entries a page at a time, with how many of them are on screen. "Show more" is there twice once the second list is unfolded: of which it is, is
+ *  in its description. */
 function pagedEntries(cards: Card[], rows: LedgerRow[], label: string): HTMLElement[] {
   let shown = 0;
-  const list = h("ul", { class: "led-list", "aria-label": label }), status = h("p", { class: "muted list-count" });
-  const more = h("button", { type: "button", class: "btn sm", onclick: () => {
+  const list = h("ul", { class: "led-list", id: freshId("entries"), "aria-label": label }), status = h("p", { class: "muted list-count" });
+  const more = h("button", { type: "button", class: "btn sm", "aria-describedby": list.id, onclick: () => {
     const next = list.children.length;
     showMore();
     if (!more.hidden) return;
@@ -221,9 +227,15 @@ function pagedEntries(cards: Card[], rows: LedgerRow[], label: string): HTMLElem
   return [list, h("div", { class: "row between led-foot" }, status, more)];
 }
 
+/** What a choice in the ledger comes to, for `spokenLine`: seen only where there is no entry to see. */
+function foundWords(rows: LedgerRow[]): [words: string, shown?: boolean] {
+  const { moving, zero } = splitEntries(rows);
+  return rows.length ? [`${count(moving.length, "entry", "entries")} with a reward, ${zero.length} at zero`] : ["No ledger entries match.", true];
+}
+
 /** What gave or took something back; what came to nothing is kept apart, folded away. */
 function ledger(cards: Card[], rows: LedgerRow[], zeros: { open: boolean }): HTMLElement {
-  if (!rows.length) return h("p", { class: "muted" }, "No ledger entries match.");
+  if (!rows.length) return h("div"); // `foundWords` says it
   const { moving, zero, capped } = splitEntries(rows);
   return h("div", null,
     moving.length ? pagedEntries(cards, moving, "Reward entries, newest first") : h("p", { class: "muted" }, "None of these entries earned or reversed a reward."),

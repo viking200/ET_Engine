@@ -33,12 +33,12 @@ export function cappedList<N>(h: MakeEl<N>, cls: string, items: N[], noun: strin
     list(items.slice(limit)))];
 }
 
-/** Under the warning: one offer per rule and code, each with its own button. */
+/** Under the warning: one offer per rule and code, each with its own button, described by its line: two rules can lack the same code. */
 export function fixOffers<N>(h: MakeEl<N>, offers: MccMismatch[], onFix: (m: MccMismatch, button: HTMLButtonElement) => void): N {
-  const rows = offers.map((m) => h("li", { class: "mcc-offer" },
-    h("p", null, `${m.merchant} on ${m.card_name}: ${m.purchases.length} ${m.purchases.length === 1 ? "purchase" : "purchases"} `
+  const rows = offers.map((m, i) => h("li", { class: "mcc-offer" },
+    h("p", { id: `mcc-offer-${i}` }, `${m.merchant} on ${m.card_name}: ${m.purchases.length} ${m.purchases.length === 1 ? "purchase" : "purchases"} `
       + `with MCC ${m.mcc_code}. Rule “${m.rule_name}” allows ${m.rule_mcc_code}.`),
-    h("button", { type: "button", class: "btn sm", onclick: (e: Event) => onFix(m, e.currentTarget as HTMLButtonElement) },
+    h("button", { type: "button", class: "btn sm", "aria-describedby": `mcc-offer-${i}`, onclick: (e: Event) => onFix(m, e.currentTarget as HTMLButtonElement) },
       `Add MCC ${m.mcc_code} to rule`)));
   return h("div", null, cappedList(h, "mcc-offers", rows, "mismatches"));
 }

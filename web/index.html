@@ -8,7 +8,7 @@
     <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
     <title>CardLedger</title>
     <script>
-      // apply the saved mode and dark level before first paint (no flash); the canvases are those of src/themes.ts
+      // apply the saved mode, dark level and text size before first paint (no flash); the canvases are those of src/themes.ts, the sizes of src/textSize.ts
       try {
         var canvas = { soft: "#171d2a", slate: "#0b0f19", pitch: "#000000" }, before = { dim: "soft", black: "pitch" }; // names of an earlier version
         var mode = localStorage.getItem("cc.theme"), level = localStorage.getItem("cc.darkLevel"), root = document.documentElement;
@@ -18,6 +18,8 @@
         root.dataset.theme = mode;
         root.dataset.dark = level;
         document.getElementById("theme-color-meta").content = mode === "dark" ? canvas[level] : "#f4f6f9";
+        var text = localStorage.getItem("cc.textSize");
+        if (text === "large" || text === "larger") root.dataset.text = text;
       } catch (e) {}
     </script>
   </head>
