@@ -1143,6 +1143,13 @@ dialog.layered::before { content: none; }
 .setup-page .field-error { margin-top: .1rem; padding: .2rem .55rem; line-height: 1.35; font-size: .85em; }
 .setup-page .setup-multi { position: relative; flex: none; gap: .4rem; min-height: 0; font-size: .88em; white-space: nowrap; cursor: pointer; } .setup-page .setup-multi input { width: 16px; height: 16px; margin: 0; } .setup-page .setup-multi::after { content: ""; position: absolute; inset: -16px -8px -6px; }
 .setup-page .setup-switch { padding: .2rem 0 .7rem; } .setup-page .setup-switch .check { width: fit-content; cursor: pointer; }
+/* a few choices, all of them there to see */
+.setup-page .setup-choice { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); overflow: hidden; border: 1px solid var(--field-border); border-radius: 8px; background: var(--bg); }
+.setup-page .setup-choice label { position: relative; display: flex; align-items: center; justify-content: center; min-height: 36px; padding: .3rem .5rem; line-height: 1.25; text-align: center; cursor: pointer; } .setup-page .setup-choice label + label { border-left: 1px solid var(--field-border); }
+.setup-page .setup-choice input { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; opacity: 0; cursor: pointer; }
+.setup-page .setup-choice label:has(:checked) { background: var(--tone-bg); color: var(--tone-text); font-weight: 600; box-shadow: inset 0 0 0 1.5px var(--tone); } .setup-page .setup-choice:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.setup-page .setup-make { padding: .55rem 1.25rem .6rem; border-top: 1px solid var(--border); } .setup-page .setup-make .check { width: fit-content; max-width: 100%; cursor: pointer; } .setup-page .setup-make span { min-width: 0; overflow-wrap: anywhere; }
+.setup-page .setup-form > .slide { flex: none; }
 .setup-page .setup-aside { margin: 1.4rem 0 0; padding: .45rem .75rem .5rem; border: 1px solid var(--border); border-radius: 8px; background: color-mix(in srgb, var(--off-bg) 55%, var(--panel)); color: var(--muted); font-size: .86em; line-height: 1.4; }
 .setup-page .setup-form .disclosure { margin-bottom: .5rem; } .setup-page .setup-form summary { flex-wrap: wrap; row-gap: 0; } .setup-page .setup-form summary .muted { font-weight: 500; } .setup-page .setup-form summary .tone-late { color: var(--late-text); font-weight: 600; }
 /* the list of a box that suggests: over what is below it, like the dropdowns, and not cut off where the form scrolls */
@@ -1150,6 +1157,8 @@ dialog.layered::before { content: none; }
   .setup-page .combo { anchor-name: --setup-box; anchor-scope: --setup-box; }
   .setup-page .combo-list { position: fixed; inset: auto; width: anchor-size(width); margin-block: 4px; position-anchor: --setup-box; position-area: block-end span-inline-end; position-try-fallbacks: flip-block, --setup-low; box-shadow: var(--pop-shadow); }
 }
+/* the form for a merchant: a list ends where the notice under it does, inside the part that scrolls, so it cannot lie over the buttons */
+.setup-page .setup-merchant .combo-list { position: absolute; position-area: none; inset: calc(100% + 4px) 0 auto; width: auto; margin-block: 0; max-height: 9rem; scroll-margin-block-end: -2.6rem; }
 @position-try --setup-low { max-height: calc(100% - 8px); }
 .setup-page select::picker(select) { position-try-order: normal; } /* under its box when it fits there */
 .setup-page .setup-row { transition: background-color var(--motion-fast); } .setup-page input:not([type=checkbox]) { transition: border-color var(--motion-fast), box-shadow var(--motion-fast); }
@@ -1167,6 +1176,7 @@ dialog.layered::before { content: none; }
 }
 @media (max-width: 640px) {
   .setup-page.setup-sheet { --top: .75rem; --edge: calc(.75rem + env(safe-area-inset-bottom, 0px)); } .setup-page .setup-grid { grid-template-columns: minmax(0, 1fr); } .setup-page .setup-right { grid-column: auto; } .setup-page .setup-aside { margin: 0 0 .7rem; }
+  .setup-page .setup-merchant .combo-list { position: static; margin-top: 4px; box-shadow: none; } .setup-page .setup-choice label { min-height: 44px; } /* one box under the other: a list moves the next one down */
   .setup-page .setup-heading { flex: 1 1 0; } .setup-page .setup-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } .setup-page .setup-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .setup-page .setup-foot { flex-wrap: wrap; } .setup-page .setup-state { flex: 1 0 100%; } .setup-page .setup-buttons { flex: 1; } .setup-page .setup-buttons .btn { flex: 1; }
 }

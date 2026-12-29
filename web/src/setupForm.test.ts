@@ -298,7 +298,7 @@ describe("what stands under a box", () => {
 describe("the page puts it together (source text)", () => {
   it("every box has one place for a hint or what is wrong, tied to it and read out once", () => {
     expect(pageSrc).toContain('h("div", { class: "setup-slot" }, words, bad)');
-    expect(pageSrc).toContain("input.setAttribute(\"aria-describedby\", `${id}-hint ${id}-error`);");
+    expect(pageSrc).toContain("told.setAttribute(\"aria-describedby\", `${id}-hint ${id}-error`);"); // the box itself, or the group of choices
     expect(pageSrc).toContain('if (bad.textContent !== (problem?.text ?? "")) bad.textContent = problem?.text ?? "";');
     const kinds = { card: ["display_name", "cycle_start_day", "due_days", "credit_limit", "fee_kind", "fee_flat", "fee_pct", "fee_min", "interest_pct", "tenures"], rule: ["rule_name", "card_id", "kind", "excl_by", "match_value", "mcc", "rate", "min_txn", "cap_amount", "cap_window"] } satisfies { card: (CardBox | "fee_kind")[]; rule: RuleBox[] };
     for (const key of [...kinds.card, ...kinds.rule]) expect(pageSrc.match(new RegExp(`= box\\("${key}",`, "g")), key).toHaveLength(1);

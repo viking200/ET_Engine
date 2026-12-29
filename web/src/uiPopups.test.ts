@@ -167,6 +167,50 @@ describe("a box with suggestions", () => {
     button("Next").focus(); fake(input).focus();
     expect(list.hidden).toBe(false);
   });
+
+  it("one that is told to wait lists them for a click, an arrow key or a letter, not because the focus came by", () => {
+    const { el, input } = ui.combobox("merchant", [{ value: "a", label: "A" }], { careful: true }), list = put(el).querySelector(".combo-list")!, next = button("Next");
+    const after = (ask: () => void): boolean[] => { next.focus(); fake(input).focus(); const before = list.hidden; ask(); const seen = [before, list.hidden]; fake(input).fire("blur"); return seen; };
+    expect([after(() => fake(input).fire("click")), after(() => { key("ArrowDown"); }), after(() => { fake(input).value = "a"; fake(input).fire("input"); })]).toEqual([[true, false], [true, false], [true, false]]);
+  });
+
+  const careful = (o = {}) => {
+    const { el, input } = ui.combobox("category", [{ value: "Dining", label: "Dining" }, { value: "Fuel", label: "Fuel" }], { careful: true, ...o }), box = fake(input), select = vi.fn();
+    Object.assign(box, { select, selectionStart: 0, selectionEnd: 0 });
+    return { box, select, list: put(el).querySelector(".combo-list")! };
+  };
+  it("such a box has its text selected after a pick and after a click into it, so that what is typed next is not added to its end; the next click sets the cursor", () => {
+    const { box, select, list } = careful(), click = () => { box.focus(); box.fire("click"); return select.mock.calls.length; };
+    expect([click(), click()]).toEqual([1, 1]);
+    list.querySelectorAll(".combo-opt")[0]!.fire("mousedown");
+    expect([box.value, list.hidden, select.mock.calls.length]).toEqual(["Dining", true, 2]);
+    expect([click(), click()]).toEqual([3, 3]);
+    button("Next").focus(); Object.assign(box, { selectionEnd: 3 });
+    expect(click()).toBe(3); // a part that was marked with the mouse stays marked
+    box.value = "Din"; box.fire("input"); Object.assign(box, { selectionEnd: 0 });
+    expect(click()).toBe(3); // nor in the middle of typing
+  });
+  it("its list stays while the mouse is down elsewhere, and goes once that click is over; with the keyboard it goes at once", async () => {
+    const { box, list } = careful(), next = button("Next");
+    box.focus(); box.fire("click");
+    next.fire("mousedown"); next.focus();
+    expect(list.hidden).toBe(false);
+    next.fire("mouseup"); expect(list.hidden).toBe(false);
+    await new Promise((go) => { setTimeout(go, 0); });
+    expect([list.hidden, box.getAttribute("aria-expanded")]).toEqual([true, "false"]);
+    box.focus(); box.fire("click"); expect(list.hidden).toBe(false);
+    next.focus(); expect(list.hidden).toBe(true);
+  });
+  it("two of them share nothing: what is picked or typed in one is not in the other, nor in its list", () => {
+    const one = careful(), two = ui.combobox("merchant_name", [{ value: "Bookmyshow", label: "Bookmyshow" }], { careful: true }), box = fake(two.input), list = put(two.el).querySelector(".combo-list")!;
+    Object.assign(box, { select: vi.fn() });
+    one.box.focus(); one.box.fire("click"); one.list.querySelectorAll(".combo-opt")[0]!.fire("mousedown");
+    box.focus(); box.fire("click"); list.querySelectorAll(".combo-opt")[0]!.fire("mousedown");
+    expect([one.box.value, box.value]).toEqual(["Dining", "Bookmyshow"]);
+    one.box.focus(); one.box.fire("click");
+    expect([one.list, list].map((l) => l.querySelectorAll(".combo-opt").map((o) => o.textContent))).toEqual([["Dining", "Fuel"], ["Bookmyshow"]]);
+    expect(one.box.getAttribute("aria-controls")).not.toBe(box.getAttribute("aria-controls"));
+  });
 });
 
 describe("the calendar", () => {

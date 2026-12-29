@@ -345,6 +345,12 @@ const merchant = (name: string, category: string, source: string): Row => ({ nam
 /** A merchant with a category, as the server keeps it. */
 const mapping = (map_id: string, match_kind: string, merchant_pattern: string, category: string, o: Row = {}): Row => ({ user_id: "u1", map_id, match_kind, merchant_pattern, canonical_merchant: merchant_pattern, category, mcc_code: null, priority: 10, is_active: true, ...o });
 const type = (el: FakeElement, name: string, value: string): void => { const b = box(el, name); b.value = value; b.fire("input"); };
+/** What a merchant's entry applies to: one of three that are all there to see. */
+const kinds = (d: FakeElement): FakeElement[] => d.querySelectorAll("input").filter((x) => x.name === "match_kind");
+const kindOf = (d: FakeElement): string => kinds(d).filter((x) => x.checked).map((x) => x.value).join();
+const setKind = (d: FakeElement, value: string): void => { for (const k of kinds(d)) k.checked = k.value === value; const on = kinds(d).find((k) => k.checked)!; on.fire("input"); on.fire("change"); };
+/** Ticks that the new category in the box is to be made, as it is asked once the box is left. */
+const makeIt = (d: FakeElement): string => { d.querySelector("form")!.fire("change"); const b = box(d, "make_category"); b.checked = true; b.fire("change"); return words(b.parentElement!); };
 /** The dialog on top, if there is one. */
 const dialog = (): FakeElement | undefined => page.body.querySelectorAll("dialog").at(-1);
 /** Presses Save and waits until the dialog has gone and the page is drawn anew. */
@@ -391,7 +397,7 @@ describe("the category a purchase will have (Transactions)", () => {
     expect(page.body.querySelectorAll(".combo-opt").map((o) => o.children.slice(1).map((x) => x.textContent))).toEqual([[], [], [], ["Reward rule"]]);
     vi.stubGlobal("fetch", vi.fn(answer));
     button(page.body, "Set category…")!.click(); for (let i = 0; i < 4; i++) await settle();
-    expect([box(dialog()!, "category").value, box(dialog()!, "match_kind").value]).toEqual(["Dining", "PREFIX"]); // the entry there is, not a second one
+    expect([box(dialog()!, "category").value, kindOf(dialog()!)]).toEqual(["Dining", "PREFIX"]); // the entry there is, not a second one
   });
 });
 
@@ -414,10 +420,10 @@ describe("Set category… (Transactions)", () => {
     const d = dialog()!, notice = d.querySelector(".banner")!;
     expect(words(d.querySelector("h3")!)).toBe("Set the category of Swiggy");
     expect([d.getAttribute("aria-labelledby"), d.getAttribute("aria-describedby"), notice.id]).toEqual(["setup-title", "setup-notice", "setup-notice"]); // read out as it opens: it cannot be tabbed to
-    expect(words(notice)).toBe("Saving recalculates past purchases, rewards and caps.1 past purchase gets this category, whatever the card: Swiggy.If you saved a Budget Plotter draft, it may ask you to confirm its priorities again.");
-    expect([d.querySelectorAll("option").map((o) => o.textContent), box(d, "match_text"), button(d, "Save category")!.disabled]).toEqual([["Exactly this name", "Names that start with", "Names that contain"], undefined, true]);
-    set(d, "match_kind", "CONTAINS"); d.querySelector("form")!.fire("input");
-    expect([box(d, "match_text").value, words(notice).includes("2 past purchases get this category, whatever the card: Swiggy and Swiggy Instamart.")]).toEqual(["Swiggy", true]);
+    expect(words(notice)).toBe("This category applies to past and future purchases, on all your cards.Covers 1 past purchase: Swiggy.Rewards and caps are recalculated. A saved Budget Plotter draft may ask for its priorities again.");
+    expect([kinds(d).map((k) => words(k.parentElement!)), box(d, "match_text"), button(d, "Save category")!.disabled]).toEqual([["Exactly this name", "Names that start with", "Names that contain"], undefined, true]);
+    setKind(d, "CONTAINS");
+    expect([box(d, "match_text").value, words(notice).includes("Covers 2 past purchases: Swiggy and Swiggy Instamart.")]).toEqual(["Swiggy", true]);
     type(d, "category", "Dining");
     expect([button(d, "Save category")!.disabled, words(d).includes("“Dining 5%” is for this category."), sent]).toEqual([false, true, []]);
   });
@@ -425,19 +431,116 @@ describe("Set category… (Transactions)", () => {
   it("saves it, says so, and the row has it on the page that is drawn from that", async () => {
     await action(await open("transactions"), 1, "Set category…");
     onRun = () => { db.transactions[1]!.category = "GROCERIES"; };
-    type(dialog()!, "category", "groceries");
+    type(dialog()!, "category", "groceries"); expect(makeIt(dialog()!)).toBe("Create “groceries” as a new category");
     const el = await save();
     expect(sent).toEqual([{ "POST /merchant-map": { map_id: "swiggy-instamart", match_kind: "EXACT", merchant_pattern: "SWIGGY INSTAMART", canonical_merchant: "SWIGGY INSTAMART", category: "GROCERIES", mcc_code: null, priority: 0, is_active: true } }]);
     expect([told, dialog(), el.querySelectorAll(".txn-tags").map(words)]).toEqual([[["The category of “Swiggy Instamart” is saved successfully.", null]], undefined, ["OTHER", "GROCERIES", "OTHER", "OTHER"]]);
   });
 
+  const wait = (ms: number): Promise<void> => new Promise((go) => { setTimeout(go, ms); });
+  const under = (what: string): string => dialog()!.querySelectorAll("small").filter((x) => x.id.startsWith(`setup-${what}-`) && !x.hidden).map((x) => x.textContent).join(" | ");
+  const canSave = (): boolean => !button(dialog()!, "Save category")!.disabled;
+
+  it("another merchant can be picked, and its name typed as the text: that is for that merchant, and nothing stands in the way", async () => {
+    db.merchants = [merchant("Swiggy", "OTHER", "HISTORY"), merchant("Cola Shop", "OTHER", "HISTORY")];
+    await action(await open("transactions"), 0, "Set category…");
+    const d = dialog()!, name = box(d, "merchant_name");
+    type(d, "category", "Snacks"); makeIt(d); setKind(d, "PREFIX");
+    name.fire("click");
+    name.closest(".combo")!.querySelectorAll(".combo-opt").find((o) => words(o) === "Cola Shop")!.fire("mousedown");
+    expect([name.value, box(d, "match_text").value, canSave(), under("merchant")]).toEqual(["Cola Shop", "Swiggy", true, "Its purchases then count as “Cola Shop”."]); // the text stays what was typed
+    type(d, "match_text", "cola"); await wait(750);
+    expect([canSave(), under("match_text"), d.querySelectorAll("[aria-invalid]").length]).toEqual([true, "“Swiggy” does not start with that, so it stays Other.", 0]);
+    expect(words(d.querySelector(".banner")!)).toContain("Covers 1 past purchase: Cola Shop.");
+    await save();
+    expect(sent.map((s) => Object.values(s)[0] as Row).map((b) => [b.match_kind, b.merchant_pattern, b.canonical_merchant, b.category])).toEqual([["PREFIX", "COLA", "COLA SHOP", "SNACKS"]]);
+  });
+
+  it("while a text is typed what is said stays, and Save too; a text that no purchase has is pointed out after it, in any letter case", async () => {
+    await action(await open("transactions"), 0, "Set category…");
+    const d = dialog()!, look = (): unknown[] => [under("match_text"), words(d.querySelector(".banner")!), canSave()];
+    type(d, "category", "Dining"); setKind(d, "PREFIX"); await wait(750);
+    const before = look();
+    expect(before).toEqual(["Also covers Swiggy Instam….", expect.stringContaining("Covers 2 past purchases:"), true]);
+    for (const part of ["s", "sw", "swi", "swig", "swigg", "swiggy", "swiggyy"]) { type(d, "match_text", part); expect(look(), part).toEqual(before); }
+    await wait(750);
+    expect(look()).toEqual(["“Swiggy” does not start with that, so it stays Other.", expect.stringContaining("Covers no past purchase yet."), true]);
+    type(d, "match_text", "  sWiGGy "); d.querySelector("form")!.fire("change"); // left: that is a pause too
+    expect(look()).toEqual(before);
+    type(d, "match_text", " "); await wait(750);
+    expect(canSave()).toBe(false); // no text at all covers nothing
+  });
+
+  it("its lists open when they are asked for, over the notice and not over another box", async () => {
+    db.merchants = [merchant("Cola Shop", "OTHER", "HISTORY")];
+    await action(await open("transactions"), 0, "Set category…");
+    const d = dialog()!, lists = (): boolean[] => d.querySelectorAll(".combo-list").map((l) => !l.hidden);
+    expect([d.querySelectorAll("select").length, d.querySelectorAll("input").map((x) => x.name)]).toEqual([0, [...Array(3).fill("match_kind"), "category", "merchant_name"]]); // the text comes second, when it is asked for
+    setKind(d, "PREFIX");
+    expect(d.querySelectorAll("input").map((x) => x.name)).toEqual([...Array(3).fill("match_kind"), "match_text", "category", "merchant_name"]);
+    box(d, "merchant_name").focus();
+    expect(lists()).toEqual([false, false]);
+    box(d, "merchant_name").fire("click");
+    expect(lists()).toEqual([false, true]);
+    box(d, "merchant_name").fire("blur"); type(d, "category", "din");
+    expect(lists()).toEqual([true, false]);
+  });
+
+  const options_ = (d: FakeElement, name: string): string[] => { box(d, name).fire("click"); const seen = box(d, name).closest(".combo")!.querySelectorAll(".combo-opt").map(words); box(d, name).fire("blur"); return seen; };
+  const pickOf = (d: FakeElement, name: string, what: string): void => { box(d, name).fire("click"); box(d, name).closest(".combo")!.querySelectorAll(".combo-opt").find((o) => words(o) === what)!.fire("mousedown"); };
+  it("a merchant that is picked or typed is in its own box only, and never among the categories", async () => {
+    db.merchants = [merchant("Swiggy", "OTHER", "HISTORY"), merchant("Bookmyshow", "ENTERTAINMENT", "HISTORY"), merchant("Amazon", "", "RULE")];
+    db.mappings = [mapping("old", "EXACT", "CINEMA", "DININGBOOKMYSHOW")]; // as it was saved once
+    await action(await open("transactions"), 0, "Set category…");
+    const d = dialog()!, both = (): string[] => ["category", "merchant_name"].map((n) => box(d, n).value), categories = ["Dining", "Entertainment", "Other"];
+    expect(options_(d, "category")).toEqual(categories);
+    pickOf(d, "category", "Dining"); pickOf(d, "merchant_name", "Bookmyshow");
+    expect(both()).toEqual(["Dining", "Bookmyshow"]);
+    type(d, "merchant_name", "Bookmyshow Live"); await wait(750);
+    expect([both(), options_(d, "category"), canSave()]).toEqual([["Dining", "Bookmyshow Live"], categories, true]);
+    type(d, "category", "Fuel"); type(d, "merchant_name", "");
+    expect(both()).toEqual(["Fuel", ""]);
+    pickOf(d, "category", "Dining"); await save();
+    expect((Object.values(sent[0]!)[0] as Row).category).toBe("DINING");
+  });
+
+  it("a category that there is not cannot be saved until it is ticked to be made; changed after that, it is asked again", async () => {
+    await action(await open("transactions"), 0, "Set category…");
+    const d = dialog()!, ask = (): string | null => { const b = box(d, "make_category"); return b ? `${words(b.parentElement!)} ${b.checked}` : null; }, left = (): void => { box(d, "category").fire("focusout", { relatedTarget: null }); };
+    type(d, "category", "Din");
+    expect([canSave(), ask(), under("category"), words(d.querySelector(".setup-state")!)]).toEqual([false, null, "Reward rules and the Budget Plotter go by it.", "Still needed: Category"]); // half a word is neither wrong nor asked about
+    type(d, "category", "Snacks"); left();
+    expect([canSave(), ask(), under("category"), box(d, "category").getAttribute("aria-invalid")]).toEqual([false, "Create “Snacks” as a new category false", "There is no such category yet. Pick one, or tick the box below.", "true"]);
+    makeIt(d);
+    expect([canSave(), under("category"), box(d, "category").getAttribute("aria-invalid")]).toEqual([true, "New category: no rule or purchase has it yet.", null]);
+    type(d, "category", "Snacksx");
+    expect([canSave(), ask()]).toEqual([false, "Create “Snacks” as a new category false"]);
+    left(); expect(ask()).toBe("Create “Snacksx” as a new category false");
+    type(d, "category", "dining"); left();
+    expect(canSave()).toBe(true);
+    await wait(300); expect(ask()).toBeNull(); // it slides out
+    expect(sent).toEqual([]);
+  });
+
+  it("one with a merchant's name on its end cannot be saved at all: it says what ran together, at once", async () => {
+    db.merchants = [merchant("Bookmyshow", "ENTERTAINMENT", "HISTORY")];
+    await action(await open("transactions"), 0, "Set category…");
+    const d = dialog()!;
+    type(d, "category", "DiningBookmyshow");
+    const seen = (): unknown[] => [canSave(), box(d, "make_category"), under("category"), words(d.querySelector(".setup-state")!)], wrong = [false, undefined, "“Dining” and “Bookmyshow” ran together: keep one.", "To fix: Category"];
+    expect(seen()).toEqual(wrong);
+    await wait(750); expect(seen()).toEqual(wrong);
+    d.querySelector("form")!.fire("submit"); await settle(); expect(sent).toEqual([]);
+    type(d, "category", "Dining"); expect(canSave()).toBe(true);
+  });
+
   it("where an entry covers the purchase already, that one is changed, and an exception is one more", async () => {
     db.mappings = [mapping("m1", "CONTAINS", "SWIGGY", "DINING", { mcc_code: "5814" })];
     await action(await open("transactions"), 1, "Set category…");
-    expect(["category", "merchant_name", "match_kind", "match_text"].map((n) => box(dialog()!, n).value)).toEqual(["Dining", "Swiggy", "CONTAINS", "Swiggy"]);
-    type(dialog()!, "category", "Food");
+    expect([...["category", "merchant_name", "match_text"].map((n) => box(dialog()!, n).value), kindOf(dialog()!)]).toEqual(["Dining", "Swiggy", "Swiggy", "CONTAINS"]);
+    type(dialog()!, "category", "Food"); makeIt(dialog()!);
     await action(await save(), 1, "Set category…");
-    type(dialog()!, "category", "Groceries"); set(dialog()!, "match_kind", "EXACT"); dialog()!.querySelector("form")!.fire("input");
+    type(dialog()!, "category", "Groceries"); makeIt(dialog()!); setKind(dialog()!, "EXACT");
     await save();
     expect(sent.map((s) => Object.entries(s)[0]!).map(([to, b]) => [to, (b as Row).category, (b as Row).canonical_merchant, (b as Row).mcc_code])).toEqual([["PUT /merchant-map/m1", "FOOD", "SWIGGY", "5814"], ["POST /merchant-map", "GROCERIES", "SWIGGY", null]]);
   });
@@ -472,6 +575,30 @@ describe("Set category… (Transactions)", () => {
       form.fire("submit"); for (let i = 0; i < 6; i++) await settle();
     }
     expect(bought).toEqual(["Corner Bakery", "AMAZON PAY INDIA"]); // one that is there keeps the text of its statement
+  });
+
+  it("a linked refund has the category of its purchase, so that is the one to set, whatever the refund calls the merchant", async () => {
+    db.transactions = [purchase("one", 1, "Phone Company"), { ...purchase("one", 2, "Phone Co Reversal"), txn_type: "REFUND", ref_txn_id: purchase("one", 1).txn_id }, { ...purchase("one", 3, "Phone Co Reversal"), txn_type: "REFUND", is_unlinked_refund: true }];
+    const el = await open("transactions");
+    await action(el, 1, "Set category…");
+    expect(words(dialog()!.querySelector("h3")!)).toBe("Set the category of Phone Company");
+    button(dialog()!, "Cancel")!.click(); await wait(220);
+    await action(el, 2, "Set category…");
+    expect(words(dialog()!.querySelector("h3")!)).toBe("Set the category of Phone Co Reversal"); // an unlinked one has its own
+  });
+
+  it("a refund that is being entered says the category of the purchase it is of, not what its merchant's name would give", async () => {
+    db.mappings = [mapping("m", "CONTAINS", "REVERSAL", "FEES")];
+    db.transactions = [{ ...purchase("one", 3, "Phone Company"), category: "UTILITIES" }];
+    const el = await open("transactions"), said = (): string => words(box(el, "merchant").closest(".field")!.querySelectorAll(".hint")[0]!);
+    set(el, "txn_type", "REFUND"); await settle(); await settle();
+    expect(said()).toBe("");
+    set(el, "ref_txn_id", "ref-one-3"); await settle();
+    expect(said()).toBe("Category Utilities, as its purchase");
+    type(el, "merchant", "Phone Co Reversal");
+    expect(said()).toBe("Category Utilities, as its purchase");
+    set(el, "txn_type", "PURCHASE"); type(el, "merchant", "Phone Co Reversal");
+    expect(said()).toContain("category Fees");
   });
 
   it("a refund that is being entered keeps the purchase it is of", async () => {
@@ -523,9 +650,9 @@ describe("Merchants (Setup)", () => {
     const el = await open("setup");
     await action(el, kebabOf(el, "Amazon"), "Edit");
     const d = dialog()!;
-    expect([words(d.querySelector("h3")!), ["category", "merchant_name", "match_kind", "match_text"].map((n) => box(d, n).value), box(d, "is_active").checked]).toEqual(["Edit Amazon", ["Shopping", "Amazon", "EXACT", "Amzn Mktp"], false]);
-    expect(words(d.querySelector(".banner")!)).toMatch(/^Saving recalculates past purchases, rewards and caps\.Switched off, it covers nothing\./);
-    box(d, "is_active").checked = true; type(d, "match_text", "amzn"); set(d, "match_kind", "PREFIX"); type(d, "category", "Online shopping");
+    expect([words(d.querySelector("h3")!), ["category", "merchant_name", "match_text"].map((n) => box(d, n).value), kindOf(d), box(d, "is_active").checked]).toEqual(["Edit Amazon", ["Shopping", "Amazon", "Amzn Mktp"], "EXACT", false]);
+    expect(words(d.querySelector(".banner")!)).toMatch(/^Switched off, it covers no purchases\./);
+    box(d, "is_active").checked = true; type(d, "match_text", "amzn"); setKind(d, "PREFIX"); type(d, "category", "Online shopping"); makeIt(d);
     await save();
     expect(sent).toEqual([{ "PUT /merchant-map/m2": { map_id: "m2", match_kind: "PREFIX", merchant_pattern: "AMZN", canonical_merchant: "AMAZON", category: "ONLINE SHOPPING", mcc_code: null, priority: 332, is_active: true } }]);
   });

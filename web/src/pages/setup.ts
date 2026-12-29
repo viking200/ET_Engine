@@ -6,8 +6,8 @@ import { healthCard } from "../healthCard";
 import { setupChecks } from "../healthWarnings";
 import { mccChoices, mccDraft, type MccDraft, mccSuggestions, merchantsSharingMcc, pickMcc, toggleMultiple, undoMccClear } from "../mcc";
 import {
-  asksText, categoryOptions, changedEntry, DRAFT_NOTE, MATCH_KINDS, merchantBody, type MerchantBox, type MerchantEntry, merchantNotes, merchantProblems, type MerchantSubject, type MerchantValues,
-  merchantValues, type NamedPurchases, ofEntry, reachText, RECALCULATES, TEXT_LABEL,
+  asksText, categoryToMake, changedEntry, MATCH_KINDS, merchantBody, type MerchantBox, type MerchantEntry, merchantNotes, merchantProblems, type MerchantSubject, type MerchantValues,
+  merchantValues, type NamedPurchases, ofEntry, sameName, saveNotice, TEXT_LABEL,
 } from "../merchantMap";
 import { ruleNameSuggestions } from "../ruleNames";
 import { keepArrowStep } from "../selectKeys";
@@ -37,11 +37,13 @@ interface Box<K extends string> {
 }
 
 function box<K extends string>(key: K, label: string, input: HTMLInputElement | HTMLSelectElement,
-  o: { name?: string; control?: HTMLElement; beside?: HTMLElement; undo?: () => void } = {}): Box<K> {
-  const id = `setup-${key}`, caption = h("label", { class: "lbl", for: id }, label);
+  o: { name?: string; control?: HTMLElement; /** One of several that are chosen between: `control` holds them all. */ group?: boolean; beside?: HTMLElement; undo?: () => void } = {}): Box<K> {
+  const id = `setup-${key}`, caption = h(o.group ? "span" : "label", { class: "lbl", id: `${id}-label`, for: o.group ? undefined : id }, label);
   const words = h("small", { class: "hint", id: `${id}-hint` }), bad = h("small", { class: "field-error", id: `${id}-error`, role: "alert", hidden: true });
   input.id = id;
-  input.setAttribute("aria-describedby", `${id}-hint ${id}-error`);
+  const told = o.group ? o.control! : input;
+  told.setAttribute("aria-describedby", `${id}-hint ${id}-error`);
+  if (o.group) told.setAttribute("aria-labelledby", `${id}-label`);
   let said = "", example = "";
   return {
     key, input, name: o.name ?? label,
@@ -51,7 +53,7 @@ function box<K extends string>(key: K, label: string, input: HTMLInputElement | 
       if (bad.textContent !== (problem?.text ?? "")) bad.textContent = problem?.text ?? ""; // the same words are not read out again
       bad.hidden = !problem;
       words.hidden = !!problem;
-      if (problem) input.setAttribute("aria-invalid", "true"); else input.removeAttribute("aria-invalid");
+      if (problem) told.setAttribute("aria-invalid", "true"); else told.removeAttribute("aria-invalid");
       if (input instanceof HTMLInputElement) { example = input.placeholder || example; input.placeholder = exampleFor(example, problem); }
       const now = JSON.stringify(note);
       if (now === said) return;
@@ -65,10 +67,12 @@ function box<K extends string>(key: K, label: string, input: HTMLInputElement | 
 interface SetupForm<K extends string> {
   tag: string; title: string; tone: "spend" | "reward"; save: string;
   boxes: Box<K>[]; fields: HTMLElement[];
-  /** Shows and hides what the choices ask for; runs before every look. */
-  arrange(): void;
+  /** What is asked right above the buttons: it stays in view with them. */
+  last?: HTMLElement;
+  /** Shows and hides what the choices ask for; runs before every look. `typing`: someone is in the middle of a word. */
+  arrange(typing: boolean): void;
   /** `changed`: whether saving would change what is stored; null for something new. */
-  look(): { problems: Problems<K>; notes: Record<K, Note>; changed: boolean | null };
+  look(typing: boolean): { problems: Problems<K>; notes: Record<K, Note>; changed: boolean | null };
   /** Sends it, and returns what is left to do once the dialog has closed. */
   send(): Promise<() => Promise<void>>;
   /** The box to start in. Left out: the title, so that no list opens and no keyboard comes up by itself. */
@@ -88,13 +92,13 @@ function openForm<K extends string>(make: (sync: () => void, attempt: ReturnType
     const form = h("form", { class: "setup-form", autocomplete: "off", noValidate: true },
       h("div", { class: "slip-head" }, h("div", { class: "slip-title" }, h("span", { class: "badge tone-badge" }, f.tag), title),
         h("button", { type: "button", class: "btn ghost slip-close", "aria-label": "Close", onclick: close }, "×")),
-      h("div", { class: "setup-fields" }, f.fields),
+      h("div", { class: "setup-fields" }, f.fields), f.last ?? null,
       h("div", { class: "setup-foot" }, state, h("div", { class: "setup-buttons" }, h("button", { type: "button", class: "btn slip-cancel", onclick: close }, "Cancel"), save)));
     /** To the box the line names first, with everything that is wrong said. */
     const goTo = (): void => {
       attempt.leave(...f.boxes.map((b) => b.key));
       sync();
-      const { problems } = f.look(), first = firstToFix(f.boxes, (b) => problems[b.key]);
+      const { problems } = f.look(false), first = firstToFix(f.boxes, (b) => problems[b.key]);
       if (!first) return;
       const folded = first.input.closest("details");
       if (folded) folded.open = true;
@@ -113,8 +117,8 @@ function openForm<K extends string>(make: (sync: () => void, attempt: ReturnType
       state.replaceChildren(s.ready || s.text === START_NOTE ? s.text : h("button", { type: "button", class: "setup-inline", onclick: goTo }, s.text));
     };
     sync = () => {
-      f.arrange();
-      const { problems, notes, changed } = f.look();
+      f.arrange(typing.on());
+      const { problems, notes, changed } = f.look(typing.on());
       for (const b of f.boxes) b.say(notes[b.key], isSaid(problems[b.key], attempt.hasLeft(b.key)) ? problems[b.key]! : null);
       const s = saveState(f.boxes.flatMap((b) => (problems[b.key] ? [{ label: b.name, problem: problems[b.key]! }] : [])), changed, typing.on(), attempt.begun());
       tell(s);
@@ -122,7 +126,7 @@ function openForm<K extends string>(make: (sync: () => void, attempt: ReturnType
     };
     form.addEventListener("input", (e) => { // on the way down, so before a box with a list looks at itself
       attempt.begin();
-      if (e.target instanceof HTMLInputElement && e.target.type !== "checkbox") typing.typed();
+      if (e.target instanceof HTMLInputElement && e.target.type !== "checkbox" && e.target.type !== "radio") typing.typed();
     }, true);
     form.addEventListener("input", () => sync());
     form.addEventListener("change", typing.settle);
@@ -376,48 +380,68 @@ const savedAnyway = (run: RunPayload | null): ToastNote | null => (run?.status =
 /** The form for the category of a merchant: of an entry in the list below, or of a purchase on Transactions, which opens it too. `names`: the
  *  purchases there are, as soon as they are known. */
 export function openMerchant(ctx: Pick<FrameCtx, "user" | "afterWrite">, about: MerchantSubject, merchants: KnownMerchant[], names?: Promise<NamedPurchases[] | null>): void {
-  const was = merchantValues(about), known = categoryOptions(merchants, about), title = displayCase(about.name ?? about.entry!.canonical_merchant);
+  const was = merchantValues(about), title = displayCase(about.name ?? about.entry!.canonical_merchant);
   openForm<MerchantBox>((sync, attempt) => {
     let picked = false, counted: NamedPurchases[] | null = null;
     const changed = (): void => { attempt.begin(); sync(); }; // a pick from a list comes without an event of its own
-    const categoryIn = combobox("category", known, {
-      placeholder: known.length ? "Choose or type a category" : "e.g. Dining",
+    const categoryIn = combobox("category", [...about.categories], {
+      placeholder: about.categories.length ? "Choose or type a category" : "e.g. Dining", careful: true,
       merge: (_typed, value) => { picked = true; return displayCase(value); },
       onChange: () => { if (picked) { picked = false; attempt.leave("category"); } changed(); },
     });
-    const merchantIn = combobox("merchant_name", ruleTargetOptions("MERCHANT", merchants, [...about.rules]), { merge: (_typed, value) => displayCase(value), onChange: changed });
+    const merchantIn = combobox("merchant_name", ruleTargetOptions("MERCHANT", merchants, [...about.rules]), { careful: true, merge: (_typed, value) => displayCase(value), onChange: changed });
     const category = box("category", "Category", categoryIn.input, { control: categoryIn.el });
     const merchant = box("merchant", "Merchant name (optional)", merchantIn.input, { name: "Merchant name", control: merchantIn.el });
-    const kindIn = select("match_kind", MATCH_KINDS, was.match_kind), kind = box("match_kind", "Applies to", kindIn);
+    // all three are there to see: a list that opens would lie over the category
+    const kinds = MATCH_KINDS.map(([value]) => h("input", { type: "radio", name: "match_kind", value, checked: value === was.match_kind }));
+    const kindIn = h("div", { class: "setup-choice", role: "radiogroup" }, MATCH_KINDS.map(([, words], i) => h("label", null, kinds[i]!, h("span", null, words))));
+    const kind = box("match_kind", "Applies to", kinds[0]!, { control: kindIn, group: true });
+    kind.el.classList.add("span2");
     const text = box("match_text", TEXT_LABEL[was.match_kind], textInput("match_text", was.match_text, { required: true }));
     const active = check("is_active", was.is_active, "Active"), activeIn = active.querySelector("input")!;
     categoryIn.input.value = was.category;
     merchantIn.input.value = was.merchant;
     categoryIn.input.required = true;
-    const textRoom = slideRoom(), reach = h("div");
-    let asked: boolean | null = null;
-    const read = (): MerchantValues => ({ category: categoryIn.input.value, merchant: merchantIn.input.value, match_kind: kindIn.value as MatchKind, match_text: text.input.value, is_active: activeIn.checked });
+    const textRoom = slideRoom(), makeRoom = slideRoom(), notice = [h("strong"), h("div"), h("div")];
+    textRoom.el.classList.add("span2");
+    const make = h("div", { class: "setup-make" }, check("make_category", false, "")), makeIn = make.querySelector("input")!, makeSays = make.querySelector("span")!;
+    let asked: boolean | null = null, rested = was.match_text, offered = "";
+    const read = (): MerchantValues => ({ category: categoryIn.input.value, merchant: merchantIn.input.value, match_kind: kinds.find((k) => k.checked)!.value as MatchKind, match_text: text.input.value, is_active: activeIn.checked, make: makeIn.checked ? offered : "" });
+    /** What is said goes by the text as it was before the word that is being typed: half a word covers other purchases than the whole. */
+    const settled = (typing: boolean): MerchantValues => { const v = read(); if (!typing) rested = v.match_text; return { ...v, match_text: rested }; };
+    /** Asks whether a category that is not there yet is to be made. A tick is for the name it was set for. */
+    const offer = (typing: boolean): void => {
+      const now = categoryToMake(read(), about);
+      if (now && sameName(now, offered)) return;
+      makeIn.checked = false;
+      if (typing || now === offered) return; // half a word is not asked about
+      if (now) makeSays.textContent = `Create “${now}” as a new category`;
+      if (!now || !offered) makeRoom.replaceChildren(...(now ? [make] : []));
+      offered = now;
+    };
     void names?.then((n) => { counted = n; sync(); });
     return {
       tag: "Merchant", title: about.name === null ? `Edit ${title}` : `Set the category of ${title}`, tone: "spend", save: "Save category",
-      boxes: [category, merchant, kind, text],
-      fields: [
-        h("div", { class: "setup-grid" }, category.el, merchant.el, kind.el, textRoom.el),
-        h("div", { class: "banner warn", role: "note", id: "setup-notice" }, h("strong", null, RECALCULATES), reach, h("div", null, DRAFT_NOTE)),
+      boxes: [kind, text, category, merchant],
+      fields: [ // the two with a list are last, so that it opens over the notice and not over another box
+        h("div", { class: "setup-grid setup-merchant" }, kind.el, textRoom.el, category.el, merchant.el),
+        h("div", { class: "banner warn", role: "note", id: "setup-notice" }, notice),
         ...(about.name === null ? [h("div", { class: "setup-switch" }, active)] : []),
       ],
+      last: makeRoom.el,
       notice: "setup-notice",
-      arrange() {
-        const v = read(), asks = asksText(v, about), says = reachText(v, about, counted);
+      arrange(typing) {
+        offer(typing);
+        const v = settled(typing), asks = asksText(v, about);
         text.rename(TEXT_LABEL[v.match_kind]);
-        if (reach.textContent !== says) reach.textContent = says;
+        saveNotice(v, about, counted).forEach((says, i) => { if (notice[i]!.textContent !== says) notice[i]!.textContent = says; });
         if (asks === asked) return; // putting it in again would take the focus off it
         asked = asks;
         textRoom.replaceChildren(...(asks ? [text.el] : []));
       },
-      look() {
+      look(typing) {
         const v = read(), problems = merchantProblems(v, about), stored = changedEntry(v, about), fine = Object.keys(problems).length === 0;
-        return { problems, notes: merchantNotes(v, about, { known, named: attempt.hasLeft("category"), names: counted }), changed: stored && (!fine || isChanged(merchantBody(v, about), stored)) };
+        return { problems, notes: merchantNotes(settled(typing), about, { named: attempt.hasLeft("category"), names: counted }), changed: stored && (!fine || isChanged(merchantBody(v, about), stored)) };
       },
       async send() {
         const v = read(), body = merchantBody(v, about), uid = ctx.user.user_id;
@@ -477,7 +501,7 @@ export async function renderSetup(ctx: Ctx): Promise<HTMLElement> {
     { label: "Delete…", danger: true, run: () => deleteRule(ctx, r, nameOf(r.card_id)) },
   ]);
   const merchantMenu = (e: MerchantEntry) => kebab(`Actions for ${displayCase(e.canonical_merchant)}`, [
-    { label: "Edit", run: () => openMerchant(ctx, ofEntry(e, entries!, rules), merchants) },
+    { label: "Edit", run: () => openMerchant(ctx, ofEntry(e, entries!, rules, merchants), merchants) },
     { label: "Remove…", danger: true, run: () => removeMerchant(ctx, e) },
   ]);
 

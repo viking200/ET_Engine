@@ -357,8 +357,11 @@ export function focusQuietly(el: HTMLElement): void {
 /** Free-text input with a suggestion list (ARIA combobox). Focus, click and ArrowDown list every option; typing
  *  narrows it; picks on click or Enter. The typed text is kept as the value when nothing is picked. No hover
  *  behaviour. A box with its own idea of what to list passes `suggest` (`typing` is false for focus / click), and
- *  one whose pick does not replace the whole value passes `merge`. */
-export function combobox(name: string, options: ComboOption[], o: { placeholder?: string; maxLength?: number; inputMode?: string; onChange?: (v: string, picked: ComboOption | null) => void; suggest?: (text: string, typing: boolean) => ComboOption[]; merge?: (text: string, value: string) => string } = {}): { el: HTMLElement; input: HTMLInputElement; setOptions(opts: ComboOption[]): void } {
+ *  one whose pick does not replace the whole value passes `merge`.
+ *  `careful` is for one of several boxes in a form. Nothing opens merely because the focus came by: that takes a click, a key or a
+ *  letter. The list is scrolled into view, and while the mouse is down elsewhere it stays, so that what is pressed does not move away.
+ *  After a click into the box or a pick its text is selected: what is typed next takes its place and is not added to its end. */
+export function combobox(name: string, options: ComboOption[], o: { placeholder?: string; maxLength?: number; inputMode?: string; onChange?: (v: string, picked: ComboOption | null) => void; suggest?: (text: string, typing: boolean) => ComboOption[]; merge?: (text: string, value: string) => string; careful?: boolean } = {}): { el: HTMLElement; input: HTMLInputElement; setOptions(opts: ComboOption[]): void } {
   const id = `combo-${++comboSeq}`;
   const input = h("input", { name, type: "text", placeholder: o.placeholder, maxLength: o.maxLength, inputMode: o.inputMode, autocomplete: "off",
     role: "combobox", "aria-autocomplete": "list", "aria-expanded": "false", "aria-controls": id });
@@ -366,26 +369,42 @@ export function combobox(name: string, options: ComboOption[], o: { placeholder?
   let opts = options, shown: ComboOption[] = [], active = -1;
   const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
   const exact = (text: string) => opts.find((x) => norm(x.value) === norm(text) || norm(x.label) === norm(text)) ?? null;
-  const close = () => { list.hidden = true; input.setAttribute("aria-expanded", "false"); input.removeAttribute("aria-activedescendant"); active = -1; };
+  let pressed = false, whole = false; // `whole`: a click selects all of the text
+  const press = () => {
+    pressed = true;
+    document.addEventListener("mouseup", () => setTimeout(() => { pressed = false; if (document.activeElement !== input) close(); }), { once: true, capture: true }); // after the click
+  };
+  const close = () => {
+    list.hidden = true; input.setAttribute("aria-expanded", "false"); input.removeAttribute("aria-activedescendant"); active = -1;
+    if (o.careful) document.removeEventListener("mousedown", press, true);
+  };
   const setActive = (i: number) => {
     active = i;
     [...list.children].forEach((li, n) => { li.classList.toggle("active", n === i); li.setAttribute("aria-selected", String(n === i)); });
     if (i >= 0) { input.setAttribute("aria-activedescendant", `${id}-${i}`); (list.children[i] as HTMLElement).scrollIntoView({ block: "nearest" }); }
   };
-  const pick = (opt: ComboOption) => { input.value = o.merge ? o.merge(input.value, opt.value) : opt.value; close(); o.onChange?.(input.value, opt); };
+  const pick = (opt: ComboOption) => { input.value = o.merge ? o.merge(input.value, opt.value) : opt.value; close(); o.onChange?.(input.value, opt); if (o.careful) { input.select(); whole = true; } };
   const open = (typing = false) => {
     shown = o.suggest ? o.suggest(input.value, typing) : comboMatches(opts, typing ? input.value : "");
     list.replaceChildren(...shown.map((x, i) => h("li", { id: `${id}-${i}`, role: "option", class: "combo-opt", "aria-selected": "false",
       onmousedown: (e: Event) => { e.preventDefault(); pick(x); } },
       h("span", { class: "combo-label" }, x.label), x.meta ? h("span", { class: "combo-meta" }, x.meta) : null)));
-    list.hidden = shown.length === 0;
+    const was = list.hidden;
+    if (!shown.length) close(); else list.hidden = false;
     input.setAttribute("aria-expanded", String(!list.hidden));
     active = -1;
+    if (!o.careful || !was || list.hidden) return;
+    document.addEventListener("mousedown", press, true);
+    setTimeout(() => { if (!list.hidden) list.scrollIntoView({ block: "nearest" }); }); // once another list that was open has gone
   };
-  input.addEventListener("input", () => { open(true); o.onChange?.(input.value, exact(input.value)); });
-  input.addEventListener("focus", () => { if (!quietly) open(); });
-  input.addEventListener("click", () => { if (list.hidden) open(); });  // already focused: after a pick or Escape
-  input.addEventListener("blur", close);
+  input.addEventListener("input", () => { whole = false; open(true); o.onChange?.(input.value, exact(input.value)); });
+  input.addEventListener("focus", () => { whole = true; if (!quietly && !o.careful) open(); });
+  input.addEventListener("click", () => {
+    if (o.careful && whole && input.selectionStart === input.selectionEnd) input.select(); // the next click sets the cursor, as ever
+    whole = false;
+    if (list.hidden) open();  // already focused: after a pick or Escape
+  });
+  input.addEventListener("blur", () => { if (!pressed) close(); });
   list.addEventListener("mousedown", (e) => e.preventDefault());        // scrolling the list must not blur the box
   input.addEventListener("keydown", (e) => {
     if (e.key === "ArrowDown") { e.preventDefault(); if (list.hidden) open(); setActive(Math.min(active + 1, shown.length - 1)); }

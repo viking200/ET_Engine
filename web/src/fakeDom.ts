@@ -6,10 +6,11 @@ export interface FakeEvent { type: string; target: FakeElement; defaultPrevented
 type Hear = (e: FakeEvent) => void;
 
 class Listeners {
-  private heard = new Map<string, { fn: Hear; once: boolean }[]>();
-  addEventListener(type: string, fn: Hear, o?: { once?: boolean } | boolean): void { this.heard.set(type, [...(this.heard.get(type) ?? []), { fn, once: typeof o === "object" && !!o.once }]); }
+  private heard = new Map<string, { fn: Hear; once: boolean; capture: boolean }[]>();
+  addEventListener(type: string, fn: Hear, o?: { once?: boolean; capture?: boolean } | boolean): void { this.heard.set(type, [...(this.heard.get(type) ?? []), { fn, once: typeof o === "object" && !!o.once, capture: typeof o === "object" ? !!o.capture : !!o }]); }
   removeEventListener(type: string, fn: Hear): void { this.heard.set(type, (this.heard.get(type) ?? []).filter((l) => l.fn !== fn)); }
-  tell(e: FakeEvent): void { for (const l of [...(this.heard.get(e.type) ?? [])]) { if (l.once) this.removeEventListener(e.type, l.fn); l.fn(e); } }
+  /** `capture`: only those who listen on the way down, or only the others; everyone when it is left out. */
+  tell(e: FakeEvent, capture?: boolean): void { for (const l of [...(this.heard.get(e.type) ?? [])]) { if (capture !== undefined && l.capture !== capture) continue; if (l.once) this.removeEventListener(e.type, l.fn); l.fn(e); } }
 }
 
 export class FakeNode extends Listeners {
@@ -107,15 +108,18 @@ export class FakeElement extends FakeNode {
   /** Of a form: its boxes by name. */
   get elements(): { namedItem(name: string): FakeElement | null } { return { namedItem: (name) => this.querySelectorAll("input, select").find((x) => x.name === name) ?? null }; }
   scrollIntoView(): void { /* nothing scrolls here */ }
+  select(): void { /* no text is marked here */ }
   focus(): void { this.page.focusOn(this); }
   showModal(): void { this.open = true; }
   close(): void { if (this.open) { this.open = false; this.fire("close"); } }
-  /** An event on this element, which goes up to the document and the window. Returns it. */
+  /** An event on this element: down from the window to those who capture it, then up again. Returns it. */
   fire(type: string, more: Record<string, unknown> = {}): FakeEvent {
     const e: FakeEvent = { type, target: this, defaultPrevented: false, preventDefault() { e.defaultPrevented = true; }, ...more };
-    for (let at: FakeElement | null = this; at; at = at.parentNode) at.tell(e);
-    this.page.document.tell(e);
-    this.page.window.tell(e);
+    const way: Listeners[] = [];
+    for (let at: FakeElement | null = this; at; at = at.parentNode) way.push(at);
+    way.push(this.page.document, this.page.window);
+    for (const at of [...way].reverse()) at.tell(e, true);
+    for (const at of way) at.tell(e, false);
     return e;
   }
   dispatchEvent(e: { type: string }): void { this.fire(e.type); }

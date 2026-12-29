@@ -100,9 +100,9 @@ export const TEXT_LABEL: Record<MatchKind, string> = { EXACT: "Name", PREFIX: "S
 export const entryWords = (e: Pick<MerchantEntry, "match_kind" | "merchant_pattern">): string =>
   `${{ EXACT: "Exactly", PREFIX: "Starts with", CONTAINS: "Contains" }[e.match_kind]} “${displayCase(e.merchant_pattern)}”`;
 
-/** The boxes as typed. */
-export interface MerchantValues { category: string; merchant: string; match_kind: MatchKind; match_text: string; is_active: boolean }
-export type MerchantBox = Exclude<keyof MerchantValues, "is_active">;
+/** The boxes as typed. `make`: the new category that was ticked to be made, "" when none was. It stands for that name only. */
+export interface MerchantValues { match_kind: MatchKind; match_text: string; category: string; merchant: string; is_active: boolean; make: string }
+export type MerchantBox = Exclude<keyof MerchantValues, "is_active" | "make">;
 
 /** What the form is about. */
 export interface MerchantSubject {
@@ -112,24 +112,51 @@ export interface MerchantSubject {
   entry: MerchantEntry | null;
   /** The category the purchase has now. */
   category: string;
-  /** Every entry there is, and every reward rule. */
+  /** Every entry there is, every reward rule, and every merchant that is known. */
   entries: readonly MerchantEntry[];
   rules: readonly Rule[];
+  merchants: readonly KnownMerchant[];
+  /** The categories there are, to choose from. */
+  categories: readonly ComboOption[];
 }
-export const ofEntry = (entry: MerchantEntry, entries: readonly MerchantEntry[], rules: readonly Rule[]): MerchantSubject => ({ name: null, entry, category: entry.category, entries, rules });
-export const ofPurchase = (name: string, category: string, entries: readonly MerchantEntry[], rules: readonly Rule[]): MerchantSubject => {
+
+/** A category and the name of a merchant with nothing between them ("DiningBookmyshow"): what comes of typing on in the wrong box. Short names
+ *  are left out, since a word may well end in one. Null when `text` is no such thing. */
+function runTogether(text: string, categories: readonly string[], names: Iterable<string>): { category: string; merchant: string } | null {
+  const typed = storedName(text), all = new Set([...names].map(storedName).filter((n) => size(n) > 3));
+  for (const c of categories) {
+    const category = storedName(c), rest = typed.slice(category.length);
+    if (category && typed.startsWith(category) && all.has(rest)) return { category: c, merchant: rest };
+  }
+  return null;
+}
+const namesOf = (merchants: readonly KnownMerchant[]): string[] => merchants.flatMap((m) => [m.name, m.entry_text]);
+
+/** The categories in use, to choose from: of purchases, of entries, those the reward rules name, and `now`, the one it has. One that was once
+ *  saved run together with a merchant's name is none. */
+export function categoryOptions(merchants: readonly KnownMerchant[], { entries, rules }: Pick<MerchantSubject, "entries" | "rules">, now = ""): ComboOption[] {
+  const more = [...entries.map((e) => e.category), now].map((category) => ({ name: "", category }) as KnownMerchant);
+  const all = ruleTargetOptions("CATEGORY", [...merchants, ...more], [...rules]), values = all.map((o) => o.value), names = namesOf(merchants);
+  return all.filter((o) => !runTogether(o.value, values, names));
+}
+
+export const ofEntry = (entry: MerchantEntry, entries: readonly MerchantEntry[], rules: readonly Rule[], merchants: readonly KnownMerchant[]): MerchantSubject =>
+  ({ name: null, entry, category: entry.category, entries, rules, merchants, categories: categoryOptions(merchants, { entries, rules }) });
+export const ofPurchase = (name: string, category: string, entries: readonly MerchantEntry[], rules: readonly Rule[], merchants: readonly KnownMerchant[]): MerchantSubject => {
   const entry = merchantLookup(entries)(name);
-  return { name, entry, category: entry?.category ?? category, entries, rules };
+  return { name, entry, category: entry?.category ?? category, entries, rules, merchants, categories: categoryOptions(merchants, { entries, rules }, category) };
 };
 
 /** It starts with the entry there is. A new one starts with this name only, the choice that changes least. */
 export const merchantValues = ({ name, entry, category }: MerchantSubject): MerchantValues => (entry
-  ? { category: displayCase(entry.category), merchant: displayCase(entry.canonical_merchant), match_kind: entry.match_kind, match_text: displayCase(entry.merchant_pattern), is_active: entry.is_active }
-  : { category: sameName(category, OTHER) ? "" : displayCase(category), merchant: "", match_kind: "EXACT", match_text: displayCase(name ?? ""), is_active: true });
+  ? { category: displayCase(entry.category), merchant: displayCase(entry.canonical_merchant), match_kind: entry.match_kind, match_text: displayCase(entry.merchant_pattern), is_active: entry.is_active, make: "" }
+  : { category: sameName(category, OTHER) ? "" : displayCase(category), merchant: "", match_kind: "EXACT", match_text: displayCase(name ?? ""), is_active: true, make: "" });
 
 /** From a purchase, "exactly this name" is the name it has: nothing is asked for then. */
 export const asksText = (v: Pick<MerchantValues, "match_kind">, s: Pick<MerchantSubject, "name">): boolean => s.name === null || v.match_kind !== "EXACT";
 const textOf = (v: MerchantValues, s: MerchantSubject): string => (asksText(v, s) ? v.match_text : s.name!);
+/** Whether it has to do with the purchase it was opened from. It need not: a text for another merchant is as good, and is only pointed out. */
+const coversIt = (v: MerchantValues, s: MerchantSubject): boolean => s.name === null || has(v.match_kind, nameOf(s.name), nameOf(textOf(v, s)));
 const covering = (e: MerchantEntry, kind: MatchKind, text: string): boolean => e.match_kind === kind && storedName(e.merchant_pattern) === storedName(text);
 
 /** The entry that a save changes; null: it makes a new one. From a purchase, another text or kind is one more entry, and the one that covers
@@ -145,17 +172,28 @@ const tooLong = (text: string): Problem | null => (size(text) > NAME_MAX ? wrong
 /** A long name is cut in a remark, never in its box. */
 const clip = (name: string, most = 14): string => { const shown = [...displayCase(name)]; return shown.length > most ? `${shown.slice(0, most - 1).join("").trimEnd()}…` : shown.join(""); };
 
+const isCategory = (text: string, s: MerchantSubject): boolean => sameName(text, OTHER) || s.categories.some((o) => sameName(o.value, text));
+/** What is wrong with a category that is none of those there are. A new one is fine once it was ticked: a slip is not to become one unseen. */
+function unknownCategory(v: MerchantValues, s: MerchantSubject): Problem | null {
+  if (isCategory(v.category, s)) return null;
+  const two = runTogether(v.category, s.categories.map((o) => o.value), [...namesOf(s.merchants), s.name ?? "", v.merchant]);
+  if (two) return wrong(`“${clip(two.category)}” and “${clip(two.merchant)}” ran together: keep one.`);
+  return sameName(v.make, v.category) ? null : missing("There is no such category yet. Pick one, or tick the box below.");
+}
+/** The category that would have to be made for a save, as typed: that is asked for in a box of its own. "" when there is no question of it. */
+export const categoryToMake = (v: MerchantValues, s: MerchantSubject): string =>
+  (storedName(v.category) && !tooLong(v.category) && !isCategory(v.category, s) && !merchantProblems({ ...v, make: v.category }, s).category ? v.category.trim() : "");
+
 /** What is wrong, in the order of the boxes. */
 export function merchantProblems(v: MerchantValues, s: MerchantSubject): Problems<MerchantBox> {
   const kind = v.match_kind, text = textOf(v, s), own = changedEntry(v, s), asked = asksText(v, s);
   const twin = v.is_active && s.entries.some((e) => e.is_active && e.map_id !== own?.map_id && covering(e, kind, text));
   const all: Record<MerchantBox, Problem | null> = {
-    category: storedName(v.category) ? tooLong(v.category) : missing("Choose or type a category"),
-    merchant: tooLong(v.merchant),
     match_kind: !asked && tooLong(text) ? wrong("This name is too long for that: use a part of it") : null,
     match_text: !asked ? null : !storedName(text) ? missing(kind === "EXACT" ? "Type the name" : "Type the part to look for") : tooLong(text)
-      ?? (s.name !== null && !has(kind, nameOf(s.name), nameOf(text)) ? wrong(`This purchase’s name does not ${kind === "PREFIX" ? "start with" : "contain"} that`)
-        : twin ? later(s.name === null ? "Another entry covers this already" : "There is an entry for that: change it in Setup") : null),
+      ?? (twin ? later(s.name === null ? "Another entry covers this already" : "There is an entry for that: change it in Setup") : null),
+    category: storedName(v.category) ? tooLong(v.category) ?? unknownCategory(v, s) : missing("Choose or type a category"),
+    merchant: tooLong(v.merchant),
   };
   return Object.fromEntries(Object.entries(all).filter(([, p]) => p)) as Problems<MerchantBox>;
 }
@@ -183,7 +221,7 @@ export function merchantBody(v: MerchantValues, s: MerchantSubject): MerchantEnt
     match_kind: kind, merchant_pattern: storedName(text), canonical_merchant: storedName(v.merchant) || storedName(text), category: storedName(v.category),
     mcc_code: own?.mcc_code ?? null, priority: same ? own.priority : rank(kind, text), is_active: s.name === null ? v.is_active : true,
   };
-  return same || !body.is_active ? body : { ...body, priority: inFront(body, nameOf(s.name ?? text), s.entries) };
+  return same || !body.is_active ? body : { ...body, priority: inFront(body, nameOf(s.name !== null && coversIt(v, s) ? s.name : text), s.entries) };
 }
 
 /** The same before a category is chosen, for what can be said without one; null while something else is wrong. */
@@ -191,10 +229,6 @@ function draftOf(v: MerchantValues, s: MerchantSubject): MerchantEntry | null {
   const { category, ...rest } = merchantProblems(v, s);
   return Object.keys(rest).length ? null : merchantBody(category ? { ...v, category: OTHER } : v, s);
 }
-
-/** The categories in use, to choose from: of purchases, of entries, and those the reward rules name. */
-export const categoryOptions = (merchants: readonly KnownMerchant[], { entries, rules }: Pick<MerchantSubject, "entries" | "rules">): ComboOption[] =>
-  ruleTargetOptions("CATEGORY", [...merchants, ...entries.map((e) => ({ name: e.canonical_merchant, category: e.category }) as KnownMerchant)], [...rules]);
 
 // --- what is said ------------------------------------------------------------------------------------------------------------
 /** Which reward rules are for a merchant or a category that changes from `was` to `now`; null when none has to do with it. Whether one applies
@@ -215,37 +249,38 @@ const listed = (names: readonly NamedPurchases[], most?: number): string => {
   return more.length ? `${a}, ${b} and ${more.length} more` : b ? `${a} and ${b}` : a ?? "";
 };
 
-/** `known`: the categories to choose from. `named`: the box for the category was left, so what is in it is no longer on its way to a longer
+/** `named`: the box for the category was left, so what is in it is no longer on its way to a longer
  *  name. `names`: the purchases there are; null while, or where, that is not known. */
-export function merchantNotes(v: MerchantValues, s: MerchantSubject, o: { known: readonly ComboOption[]; named: boolean; names: readonly NamedPurchases[] | null }): Record<MerchantBox, Note> {
+export function merchantNotes(v: MerchantValues, s: MerchantSubject, o: { named: boolean; names: readonly NamedPurchases[] | null }): Record<MerchantBox, Note> {
   const kind = v.match_kind, text = textOf(v, s), own = changedEntry(v, s), called = v.merchant.trim() || text, typed = storedName(v.category);
-  const body = draftOf(v, s), first = body?.is_active && s.name !== null ? merchantLookup(withEntry(s.entries, body))(s.name) : null;
-  const isNew = typed !== "" && !o.known.some((k) => (o.named ? sameName(k.value, typed) : storedName(k.value).includes(typed)));
+  const covers = coversIt(v, s), body = draftOf(v, s), first = body?.is_active && s.name !== null && covers ? merchantLookup(withEntry(s.entries, body))(s.name) : null;
+  const isNew = typed !== "" && !isCategory(typed, s) && (o.named || !s.categories.some((k) => storedName(k.value).includes(typed)));
   const others = body?.is_active && o.names ? reachOf(body, s.entries, o.names).filter((n) => s.name === null || n.stored !== storedName(s.name)) : null;
   const hint = (words: string): Note => ({ text: words, tone: "" });
   return {
-    category: (typed && ruleNote("CATEGORY", s.category, typed, s.rules)) || (isNew ? { text: "New category: no rule or purchase has it yet.", tone: "now" } : hint("Reward rules and the Budget Plotter go by it.")),
-    merchant: (text.trim() && ruleNote("MERCHANT", s.entry?.canonical_merchant ?? s.name ?? "", called, s.rules))
-      || hint(v.merchant.trim() || !text.trim() ? "Reward rules for one merchant go by it." : kind === "EXACT" ? `Empty: it stays “${clip(storedName(text))}”.` : `Empty: all of them are called “${clip(storedName(text))}”.`),
+    category: (typed && ruleNote("CATEGORY", covers ? s.category : "", typed, s.rules)) || (isNew ? { text: "New category: no rule or purchase has it yet.", tone: "now" } : hint("Reward rules and the Budget Plotter go by it.")),
+    merchant: (text.trim() && ruleNote("MERCHANT", covers ? s.entry?.canonical_merchant ?? s.name ?? "" : "", called, s.rules))
+      || hint(text.trim() && v.merchant.trim() && !sameName(v.merchant, text) ? `Its purchases then count as “${clip(storedName(v.merchant))}”.` : v.merchant.trim() || !text.trim() ? "Reward rules for one merchant go by it." : kind === "EXACT" ? `Empty: it stays “${clip(storedName(text))}”.` : `Empty: all of them are called “${clip(storedName(text))}”.`),
     match_kind: first && first.map_id !== body!.map_id ? { text: `This one stays ${clip(first.category)}: “${clip(first.merchant_pattern)}” goes first.`, tone: "due" }
-      : s.name !== null && s.entry && !own ? { text: `An exception: “${clip(s.entry.merchant_pattern)}” stays as it is.`, tone: "now" }
+      : s.name !== null && s.entry && !own && covers ? { text: `An exception: “${clip(s.entry.merchant_pattern)}” stays as it is.`, tone: "now" }
         : hint(s.name !== null && own && kind !== "EXACT" ? "Only for this one? Pick “Exactly this name”." : KIND_NOTE[kind]),
     match_text: kind === "EXACT" ? hint("As on the statement, in any letter case.")
+      : !covers && text.trim() ? { text: `“${clip(s.name!)}” does not ${kind === "PREFIX" ? "start with" : "contain"} that, so it stays ${clip(s.category)}.`, tone: "due" }
       : size(text) > 0 && size(text) < 3 ? { text: "Very short: it may cover other merchants too.", tone: "due" }
         : hint(!others ? "The part its names have in common." : others.length ? `Also covers ${listed(others)}.` : "Covers no other name so far."),
   };
 }
 
-/** What a save does besides: said in the form itself, always. */
-export const RECALCULATES = "Saving recalculates past purchases, rewards and caps.";
-export const DRAFT_NOTE = "If you saved a Budget Plotter draft, it may ask you to confirm its priorities again.";
+/** A saved plan keeps its own priorities until its owner has looked at them again. */
+export const DRAFT_NOTE = "A saved Budget Plotter draft may ask for its priorities again.";
 /** What becomes of the purchases of an entry that is switched off or removed. */
 export const FALLS_BACK = "Its purchases then go by another entry that covers them, by the category of their statement, or are “Other”.";
-/** Which purchases that is about. `names` as for the notes. */
-export function reachText(v: MerchantValues, s: MerchantSubject, names: readonly NamedPurchases[] | null): string {
-  if (s.name === null && !v.is_active) return `Switched off, it covers nothing. ${FALLS_BACK}`;
-  const body = names && draftOf(v, s);
-  if (!body) return "Every purchase it covers gets this category, on every card.";
-  const reach = reachOf(body, s.entries, names), n = reach.reduce((sum, x) => sum + x.purchases, 0);
-  return n ? `${n.toLocaleString("en-IN")} past purchase${n === 1 ? "" : "s"} get${n === 1 ? "s" : ""} this category, whatever the card: ${listed(reach, 28)}.` : "No past purchase has such a name yet.";
+/** What a save does, said in the form itself, always: what it is for, which purchases there are of those, and what is worked out anew.
+ *  `names` as for the notes. */
+export function saveNotice(v: MerchantValues, s: MerchantSubject, names: readonly NamedPurchases[] | null): [string, string, string] {
+  const after = `Rewards and caps are recalculated. ${DRAFT_NOTE}`;
+  if (s.name === null && !v.is_active) return ["Switched off, it covers no purchases.", FALLS_BACK, after];
+  const body = names && draftOf(v, s), reach = body && reachOf(body, s.entries, names), n = reach ? reach.reduce((sum, x) => sum + x.purchases, 0) : 0;
+  return ["This category applies to past and future purchases, on all your cards.",
+    !reach ? "Covers every purchase with such a name." : n ? `Covers ${n.toLocaleString("en-IN")} past purchase${n === 1 ? "" : "s"}: ${listed(reach, 28)}.` : "Covers no past purchase yet.", after];
 }

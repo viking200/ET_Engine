@@ -215,7 +215,7 @@ function page(ctx: FrameCtx, { cards, merchants, cycles, mapped, rules }: Basis,
       const now = readTyped();
       if (JSON.stringify(now) !== JSON.stringify(NOTHING_TYPED)) ctx.desk.set("typed", now);
       return ctx.afterWrite(...saved);
-    } }, ofPurchase(name, category, known, rules), merchants, coming?.history.then(([every]) => purchasesByName(every), () => null));
+    } }, ofPurchase(name, category, known, rules, merchants), merchants, coming?.history.then(([every]) => purchasesByName(every), () => null));
   };
 
   // every purchase of a card, for refund pickers (cached for this render; every write re-renders the page): of a part of them it could not be
@@ -286,8 +286,9 @@ function page(ctx: FrameCtx, { cards, merchants, cycles, mapped, rules }: Basis,
     void setCategory(name, before?.category || OTHER).catch(toastError);
   } }, "Set category…");
   const showCategory = () => {
-    const name = merchantSent(), offer = type.value === "PURCHASE" && storedName(name) !== ""; // a refund has the merchant of its purchase
-    catHint.textContent = preview(name);
+    const name = merchantSent(), offer = type.value === "PURCHASE" && storedName(name) !== ""; // a refund has the category of its purchase, whatever its merchant is called
+    const orig = pickedOriginal();
+    catHint.textContent = type.value === "REFUND" ? (orig ? `Category ${displayCase(orig.category)}, as its purchase` : "") : preview(name);
     if (offer && !catButton.parentElement) catLine.append(catButton); else if (!offer) catButton.remove();
   };
   const merchant = combobox("merchant", mOptions, {
@@ -971,9 +972,10 @@ function page(ctx: FrameCtx, { cards, merchants, cycles, mapped, rules }: Basis,
       else if (open) void emiDetail(t, (n) => { content = h("div", { class: "emi-detail" }, n); showDetail(); }).catch(() => { content = null; });
     });
     const amount = signed(t), category = categoryOf(t), mcc = mccBadge<HTMLElement>(h, t as TxnRow);
+    const named = () => (t.ref_txn_id ? all.find((p) => p.txn_id === t.ref_txn_id) : null) ?? t; // a linked refund has the category of its purchase, so that is the one to set
     const menu: HTMLElement = kebab(`Actions for ${label(t)} on ${shortDate(t.txn_date)}`, [
       { label: "View Details", run: () => showDetails(t, menu.querySelector<HTMLElement>(".kebab-btn")) },
-      ...(category && storedName(t.merchant_raw ?? "") ? [{ label: "Set category…", run: () => setCategory(t.merchant_raw!, category) }] : []), // it goes by the name
+      ...(category && storedName(named().merchant_raw ?? "") ? [{ label: "Set category…", run: () => setCategory(named().merchant_raw!, category) }] : []), // it goes by the name
       { label: "Delete…", danger: true, run: () => deleteTxn(t, menu.querySelector<HTMLElement>(".kebab-btn")) }]);
     return h("li", { class: `item txn-item tone-${txnTone(t)}` },
       h("div", { class: "item-main" },

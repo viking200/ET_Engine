@@ -157,7 +157,7 @@ describe("the question before a delete", () => {
   it("of a merchant's category says that the purchases stay, what they fall back to, and what is worked out again", () => {
     const view = deleteView<El>(h, removeMerchantCopy(merchant("a", { canonical_merchant: "SWIGGY", merchant_pattern: "SWIG", match_kind: "CONTAINS" })), () => {}, () => {});
     expect(text(view)).toBe("Remove this category?SwiggyDining · Contains “Swig”No purchase is deleted. Its purchases then go by another entry that covers them, by the category of their statement, or are “Other”."
-      + "Past rewards and caps are recalculated. If you saved a Budget Plotter draft, it may ask you to confirm its priorities again.CancelRemove");
+      + "Past rewards and caps are recalculated. A saved Budget Plotter draft may ask for its priorities again.CancelRemove");
   });
 });
 
@@ -197,7 +197,7 @@ describe("the dialogs (source text)", () => {
     expect(pageSrc).toContain("`slip setup-page setup-sheet layered tone-${f.tone}`");
     expect(pageSrc).toContain('class: "slip setup-page layered tone-late", role: "alertdialog"');
     expect(pageSrc).toContain("keepArrowStep(form);");
-    expect([...pageSrc.matchAll(/select\("(\w+)"/g)].map((m) => m[1]).sort()).toEqual(["cap_window", "card_id", "excl_by", "fee_kind", "kind", "match_kind"]);
+    expect([...pageSrc.matchAll(/select\("(\w+)"/g)].map((m) => m[1]).sort()).toEqual(["cap_window", "card_id", "excl_by", "fee_kind", "kind"]);
   });
   it("what a choice asks for slides in and out", () => {
     expect(pageSrc).toContain("const feeRoom = slideRoom(), minRoom = slideRoom();");
@@ -257,6 +257,18 @@ describe("Setup styling (style.css)", () => {
     expect(plain).toMatch(/@supports \(anchor-scope: --setup-box\) \{\s*\.setup-page \.combo \{ anchor-name: --setup-box; anchor-scope: --setup-box; \}\s*\.setup-page \.combo-list \{ position: fixed;/);
     expect(plain).toContain(".setup-page select::picker(select) { position-try-order: normal; }");
     expect(plain).not.toMatch(/appearance/); // no look of its own: the shared one
+  });
+  it("in the form for a merchant a list lies over the notice only: it belongs to the part that scrolls, which cuts it off above the buttons", () => {
+    const rule = cssRule(".setup-page .setup-merchant .combo-list");
+    expect(rule).toMatch(/position: absolute; position-area: none; inset: calc\(100% \+ 4px\) 0 auto; .*max-height: 9rem;/);
+    expect(plain.indexOf(".setup-page .setup-merchant .combo-list {")).toBeGreaterThan(plain.indexOf(".setup-page .combo-list { position: fixed;")); // after the one it changes
+    // one box under the other: it takes its own place there, and the next box moves down instead of lying under it
+    expect(plain).toMatch(/@media \(max-width: 640px\) \{[\s\S]*?\.setup-page \.setup-merchant \.combo-list \{ position: static; margin-top: 4px; box-shadow: none; \}/);
+  });
+  it("the box that asks for a new category stays in view with the buttons, outside of the part that scrolls and that lists lie over", () => {
+    expect(pageSrc).toContain('h("div", { class: "setup-fields" }, f.fields), f.last ?? null,');
+    expect(pageSrc).toContain("last: makeRoom.el,");
+    expect(plain).toContain(".setup-page .setup-form > .slide { flex: none; }");
   });
   it("on a phone the button of a list stays at the end of its heading; how many there are goes under the name where both do not fit", () => {
     expect(plain).toMatch(/@media \(max-width: 640px\) \{[\s\S]*?\.setup-page \.setup-heading \{ flex: 1 1 0; \}/);

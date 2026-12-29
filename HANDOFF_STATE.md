@@ -26,7 +26,25 @@ before their commit; all of that work is on `main`.
   that alert may go out again.
 - **Commit title:** `01dbf6b` (V3-6) keeps its original remote subject, `<commit-message>`. Deferred to PR/merge cleanup.
 
-## Pass B: merchants with a category (2026-12-28, uncommitted)
+## "Set category…" patch (2026-12-29, uncommitted, on top of the section below)
+**805/805 pytest** (no change), **2087/2087 vitest** (2076 + 11, 62 files), typecheck and web build green (74 modules). Frontend only.
+- **"DiningBookmyshow"** came from typing on after a pick, and on one column from a click on "Merchant name" that hit the Category list lying over it. The boxes never shared state.
+  `careful: true` in `combobox` (it replaces `onFocus: false`): a pick, or the first click into the box, selects its text, so typing replaces it. The list stays until a click elsewhere is over.
+- **No list lies over a box or a button.** "Applies to" is three radio buttons (`setup-choice`), not a dropdown. The two lists belong to the part that scrolls (`.setup-merchant .combo-list`): over the notice
+  in two columns, and in one column (640px and less) they take their own place and move the next box down.
+- **An unknown category cannot be saved until "Create “…” as a new category" is ticked** (`make` in `MerchantValues`, for that name only; the box stands above the buttons). One that is a known category with a
+  merchant's name on its end, nothing between them, is refused (`runTogether`) and left out of the list. The dialog for a reward rule still takes any category as typed.
+- `fakeDom.ts` now has a capture phase, as a browser has.
+
+## Fixes after testing Passes A and B (2026-12-29, uncommitted)
+**805/805 pytest** (804 + 1), **2076/2076 vitest** (2066 + 10, 62 files), typecheck and web build green (74 modules). No SQL, config, contract, silver or gold change.
+- **A linked refund is shown in the category of its purchase** (`_TXN_COLUMNS` in `api.py`): in `GET /silver/transactions` and in the answer to a save, as the rewards ledger and the
+  Budget Plotter had it already. `silver_transactions.category` of the refund stays its own (OTHER when entered by hand): **read it through the API, not from the table.** Linked clawbacks no
+  longer add a category or merchant to a cap's list. An unlinked refund keeps its own category, and rewards are worked out as before.
+- **"Set category…"**: the text under "Starts with" / "Contains" may be for another merchant than the purchase it was opened from. That is remarked on, not refused. Remarks and
+  the notice follow the text after a pause in typing. The two boxes with a list are in the last row, and their lists (`careful` in `combobox`) open for a click, a key or a letter only.
+
+## Pass B: merchants with a category (2026-12-28, committed `e066867`)
 From the same audit (F1). **804/804 pytest** (770 + 34), **2066/2066 vitest** (1999 + 67, 62 files), typecheck and web build green (74 modules). No SQL, contract,
 API or `style.css` change. Checked in headless Edge and Chrome on scratch data; Overview, Rewards, Budget Plotter, System Health and Quarantine are the same as before, word for word and box for box.
 - **Was:** a purchase entered by hand was always OTHER, and no screen could change that. The mapping API had been without one since Stage 3A.

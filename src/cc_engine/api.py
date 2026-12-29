@@ -594,7 +594,7 @@ def _record_transaction(store: Store, con: duckdb.DuckDBPyConnection, uid: str, 
     path, created = _write_inbox_csv(store, uid, "manual", [[row_by_col[c] for c in ALL_COLUMNS]])
     payload, code = _execute_new_file(store, con, uid, path, created, t.as_of)
     payload["txn_ref"] = txn_ref
-    tx = _rows(con, "SELECT * FROM silver_transactions WHERE user_id = ? AND card_id = ? AND source_txn_ref = ?",
+    tx = _rows(con, f"SELECT {_TXN_SHOWN} WHERE t.user_id = ? AND t.card_id = ? AND t.source_txn_ref = ?",
                [uid, t.card_id, txn_ref])
     payload["transaction"] = tx[0] if tx else None  # None: rejected in silver (see dq_results / silver_rejects)
     return payload, code
@@ -632,6 +632,14 @@ def _dump(model: Any) -> dict[str, Any]:
     return model.model_dump(mode="json")
 
 
+# A transaction as it is shown. A linked refund is in the category of the purchase it reverses, as in the rewards ledger
+# (_add_ledger_names) and the Budget Plotter: its own row has none when it was entered by hand, and may name the merchant
+# another way. Only the reading does this, so refunds recorded before need no rebuild, and nothing gold works with changes.
+_ITS_PURCHASE = "LEFT JOIN silver_transactions o ON o.user_id = t.user_id AND o.txn_id = t.ref_txn_id"
+_TXN_COLUMNS = "t.* REPLACE (COALESCE(o.category, t.category) AS category)"
+_TXN_SHOWN = f"{_TXN_COLUMNS} FROM silver_transactions t {_ITS_PURCHASE}"
+
+
 def _add_ledger_names(con: duckdb.DuckDBPyConnection, uid: str, rows: list[dict[str, Any]]) -> None:
     """Human-readable attribution per ledger row. A clawback names the merchant/category of the purchase it
     reverses; date and amount are its own transaction (the refund). ``mcc_code`` is the purchase's own: the code
@@ -650,13 +658,13 @@ def _add_ledger_names(con: duckdb.DuckDBPyConnection, uid: str, rows: list[dict[
 
 def _add_cap_names(con: duckdb.DuckDBPyConnection, uid: str, rows: list[dict[str, Any]]) -> None:
     """Per cap bucket: the names of the rules sharing it, and the merchants / categories it covers (rule targets
-    plus what was actually spent against this window)."""
+    plus what was actually spent against this window; a linked refund only gives back what its purchase took)."""
     rules = _rows(con, "SELECT card_id, cap_group, rule_name, match_type, match_value FROM cfg_reward_rules"
                        " WHERE user_id = ? AND is_capped ORDER BY rule_name", [uid])
     spent = _rows(con, "SELECT l.card_id, l.cap_group, l.cap_window_key, t.merchant_key, t.category"
                        " FROM gold_reward_ledger l JOIN silver_transactions t"
                        " ON t.user_id = l.user_id AND t.txn_id = l.txn_id"
-                       " WHERE l.user_id = ? AND l.cap_group IS NOT NULL", [uid])
+                       " WHERE l.user_id = ? AND l.cap_group IS NOT NULL AND l.ref_txn_id IS NULL", [uid])
     for row in rows:
         bucket = (row["card_id"], row["cap_group"])
         mine = [r for r in rules if (r["card_id"], r["cap_group"]) == bucket]
@@ -1159,7 +1167,8 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 (flat route table)
         row is the newest). Both come from the first landed copy, so rebuilds and re-imports never reshuffle.
 
         Each row adds its EMI plan (``emi_id``, ``emi_status`` OPEN/CLOSED, ``emi_installments_posted``),
-        ``refund_count`` (refunds pointing at it: a purchase with refunds cannot be deleted before them), the
+        ``refund_count`` (refunds pointing at it: a purchase with refunds cannot be deleted before them), for a linked
+        refund the ``category`` of its purchase, the
         ``description`` the row was landed with (bronze free text, NULL when blank; the refund form pre-fills it)
         and, for purchases, ``refunded_paise`` / ``refundable_paise`` (amount minus refunds recorded against it)."""
         with store.session() as con:
@@ -1181,12 +1190,13 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 (flat route table)
                            min(strftime(ingested_at, '%Y-%m-%d %H:%M:%S.%f')) AS landed_at,
                            arg_min(source_row_number, (ingested_at, file_hash, source_row_number)) AS landed_row
                     FROM bronze_transactions WHERE user_id = ? GROUP BY row_hash)
-                SELECT t.*, d.description, d.landed_at, d.landed_row, p.emi_id, p.plan_status AS emi_status, p.installments_posted AS emi_installments_posted,
+                SELECT {_TXN_COLUMNS}, d.description, d.landed_at, d.landed_row, p.emi_id, p.plan_status AS emi_status, p.installments_posted AS emi_installments_posted,
                        COALESCE(r.n, 0) AS refund_count,
                        CASE WHEN t.txn_type = 'PURCHASE' THEN COALESCE(r.refunded, 0) END AS refunded_paise,
                        CASE WHEN t.txn_type = 'PURCHASE'
                             THEN GREATEST(t.amount_paise - COALESCE(r.refunded, 0), 0) END AS refundable_paise
                 FROM silver_transactions t
+                {_ITS_PURCHASE}
                 LEFT JOIN silver_emi_plans p ON p.user_id = t.user_id AND p.txn_id = t.txn_id
                 LEFT JOIN r ON r.ref_txn_id = t.txn_id
                 LEFT JOIN d ON d.row_hash = t.row_hash
