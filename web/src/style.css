@@ -185,7 +185,7 @@ html.nav-open .top { margin-right: calc(-1 * var(--scrollbar, 0px)); padding-rig
 .rail-count.late { border-radius: 3px; background: var(--late-text); } .rail-count:empty { display: none; }
 .rail-toggle { display: none; }
 .rail-tip { position: absolute; left: calc(100% + .5rem); translate: 0 -50%; padding: .3rem .65rem; border: 1px solid var(--pop-edge, var(--rail-edge)); border-radius: 7px; background: var(--panel); color: var(--text); box-shadow: var(--pop-shadow); font-size: .86rem; font-weight: 600; line-height: 1.35; white-space: nowrap; pointer-events: none; animation: skeleton-in var(--motion-fast) backwards; }
-.rail-foot { flex: none; padding: .5rem; border-top: 1px solid var(--border); }
+.rail-foot { flex: none; padding: .5rem; border-top: 1px solid var(--border); } .rail-foot > .rail-item { width: 100%; margin-bottom: .2rem; }
 @media (min-width: 1240px) {
   .shell { display: flex; align-items: flex-start; } .work { flex: 1 1 0; min-width: 0; }
   .scrim, .rail-head, .top .menu-btn { display: none; }
@@ -273,7 +273,7 @@ button.menu-item:focus-visible, button.menu-item:active { background: var(--off-
 .entry .entry-grid { width: 100%; min-width: 0; display: grid; gap: 1.25rem; grid-template-columns: minmax(0, 1fr); grid-template-areas: "card" "motif" "features"; }
 .entry-motif { grid-area: motif; display: block; width: min(100%, 340px); justify-self: center; animation: card-float 3600ms ease-in-out 1; will-change: transform; }
 .entry-features { grid-area: features; list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .6rem; min-width: 0; }
-.entry-card { grid-area: card; min-width: 0; }
+.entry-card { grid-area: card; min-width: 0; } .entry-card .disclosure { font-size: .92em; } .entry-card .disclosure p { margin: 0; color: var(--muted); }
 .entry .panel { animation: none; padding: 1.25rem; box-shadow: var(--entry-lift); } /* the stage animates as one unit */
 @media (min-width: 860px) {
   .entry .entry-stage { max-width: 960px; }
@@ -507,6 +507,22 @@ dialog.slip.open::backdrop { opacity: 1; }
 /* Delete is the filled one; Cancel is outlined, as wide, and has the focus first */
 .txn-page.slip .row.end { gap: .6rem; } .txn-page.slip .row.end .btn { min-width: 6.5rem; border-color: var(--muted); font-weight: 600; }
 .txn-page.slip .row.end .del-btn { border-color: var(--danger-cta); background: var(--danger-cta); color: var(--danger-cta-text); box-shadow: 0 6px 16px -8px var(--danger-cta); }
+
+/* Help (helpView.ts): answers that unfold, then where each thing is found. It is longer than a screen, so its head stays and the rest scrolls;
+   it hangs from the top, so an answer that unfolds moves only its lower edge (as the forms of Setup do). */
+.slip.help { --tone: var(--accent); --top: clamp(.75rem, 6vh, 3.5rem); width: min(620px, calc(100vw - 1.5rem)); max-height: none; margin-block: var(--top) auto; }
+.help-card { display: flex; flex-direction: column; max-height: calc(100vh - var(--top) - 1.25rem - 2px); max-height: calc(100dvh - var(--top) - 1.25rem - 2px); overflow: clip; border-radius: calc(var(--radius) - 1px); } /* 2px: the edge of the dialog. Clipped, or the scrollbar would stick out of its corner */
+.help-card .slip-head { flex: none; align-items: center; padding: .7rem .8rem .6rem 1.25rem; border-bottom: 1px solid var(--border); } .help-card h3 { margin: 0; }
+.help-body { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: .75rem 1.25rem 1.1rem; }
+.help-body p { margin: 0 0 .5rem; max-width: 62ch; text-wrap: pretty; } .help-body h4 { margin: 1.1rem 0 .15rem; font-size: 1rem; }
+.help-body h5 { margin: .8rem 0 .1rem; color: var(--muted); font-size: .84em; font-weight: 700; } .help-body h4 + h5 { margin-top: .3rem; } .help-body ul { list-style: none; margin: 0; padding: 0; }
+/* an entry: what someone is after, and the control it is done with. All of the row can be pressed, so the ring is around all of it */
+.help-row { position: relative; display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); align-items: center; gap: 0 1rem; margin-inline: -.5rem; padding: .32rem .5rem; border-radius: 8px; overflow-wrap: anywhere; line-height: 1.35; }
+.help-go { justify-self: start; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-weight: 600; line-height: inherit; text-align: left; text-decoration: none; cursor: pointer; } .help-go::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+.help-go:focus-visible { outline: none; } .help-go:focus-visible::after { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 8px; } .help-at { color: var(--muted); font-size: .92em; }
+@media (hover: hover) { .help-row:hover { background: color-mix(in srgb, var(--off-bg) 60%, transparent); } }
+@media (max-width: 480px) { .help-row { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 720px), (pointer: coarse) { .help-row { min-height: 44px; } }
 
 /* FOCUS CUE, start. To take it out: delete down to "FOCUS CUE, end" and the class `focus-cue` in pages/transactions.ts.
    The box in use gets an underline, a soft glow and a tinted label. Never on an amount, nor over a warning. Colour only:
@@ -959,8 +975,9 @@ html.theme-revealing, html.theme-revealing *, html.theme-revealing *::before, ht
   .skeleton, .bone, .callout-room { animation: skeleton-in 1ms var(--wait, var(--bars-after)) backwards !important; }
   .layered [aria-busy="true"]:not(:has(.skeleton)) { transition: opacity 1ms var(--bars-after) !important; }
   .layered .disclosure::details-content { transition: none !important; } /* `*` does not reach this pseudo-element */
-  .layered select::picker(select) { transition: none !important; } /* nor these two */
+  .layered select::picker(select) { transition: none !important; } /* nor these three */
   .layered select::picker-icon { transition: none !important; }
+  dialog.slip::backdrop { transition: none !important; } /* the dimming behind a small dialog */
 }
 
 /* System Health / Setup checks: one plain-English finding per row */
@@ -992,7 +1009,7 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; text
 /* Quarantine: the rows an import left out. A rail and a pill in the tone of the row (amber: to correct in the file; grey: deleted by the
    user before), and the row as it stands in the file set apart from what is said about it: one line of it in the list, a few in the dialog. */
 dialog.layered::before { content: none; }
-.quarantine-page h1 + p { margin: .25rem 0 0; } .quarantine-page .items { margin: 0; }
+.quarantine-page h1 ~ p { margin: .25rem 0 0; } .quarantine-page .items { margin: 0; }
 .quarantine-page .q-row { position: relative; gap: .5rem 1rem; padding: .75rem .25rem .8rem 1rem; }
 .quarantine-page .q-row::before { content: ""; position: absolute; left: 0; top: .8rem; bottom: .8rem; width: 3px; border-radius: 3px; background: var(--tone); }
 .quarantine-page .q-raw, .quarantine-page .q-line { border: 1px solid var(--border); border-radius: 6px; background: color-mix(in srgb, var(--off-bg) 55%, var(--panel)); font-family: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace; font-size: .85em; }

@@ -8,6 +8,8 @@ import { createHealthFeed, healthCard, type HealthReading } from "./healthCard";
 import { forgetDismissals, setupChecks } from "./healthWarnings";
 import { BRAND_FIRST, BRAND_SECOND, CARD_MOTIF_SVG, ENTRY_FEATURES, ENTRY_TAGLINE, FEATURE_ICONS } from "./entry";
 import { createIntroGate, introStart } from "./entryIntro";
+import { ENTRY_HELP } from "./help";
+import { HELP_TITLE, openHelp } from "./helpView";
 import { createDirtyTracker, createHomeClick, createLeaveGuard, discardCopy, isModifiedClick, leaveCopy } from "./homeGuard";
 import { forgetOverviewAlerts } from "./overviewAlerts";
 import { keepFolds, sameControl } from "./pageKeep";
@@ -19,7 +21,7 @@ import { menuStep, profileMenu } from "./profileMenu";
 import {
   dedupeProfiles, duplicateWarning, findProfileByName, renameConflict, renameTakenMessage, takenProfile,
 } from "./profiles";
-import { CLOSE_ICON, createShellNav, DOCK_QUERY, MENU_ICON, NAV_ICONS, RAIL_ICON } from "./shellNav";
+import { CLOSE_ICON, createShellNav, DOCK_QUERY, HELP_ICON, MENU_ICON, NAV_ICONS, RAIL_ICON } from "./shellNav";
 import "./style.css";
 import { ApiError, api, describeError, isPublicDemo } from "./api";
 import { budgetFrame, renderBudget } from "./pages/budget";
@@ -36,7 +38,7 @@ import { type Ctx, type FrameCtx, theme, users } from "./state";
 import { setTextSize, type TextSize, textSizeOf } from "./textSize";
 import { type DarkLevel, levelChoice, modeButtonText } from "./themes";
 import type { User } from "./types";
-import { busy, closeBeside, confirmDialog, field, focusQuietly, h, lastFocused, nameDialog, openModal, readyBanner, showTransition, textInput, toast, toastError, toastRun, todayIso } from "./ui";
+import { busy, closeBeside, confirmDialog, disclosure, field, focusQuietly, h, lastFocused, nameDialog, openModal, openSlip, readyBanner, showTransition, textInput, toast, toastError, toastRun, todayIso } from "./ui";
 
 type Page = (c: Ctx) => Promise<HTMLElement>;
 
@@ -205,7 +207,8 @@ function welcome(known: User[], apiError?: unknown): void {
               h("p", { class: "muted" }, "Track card spend, EMIs and rewards. Everything is stored locally and scoped to the profile you pick."),
               known.length ? h("div", { class: "stack tight" }, known.map((u) => h("button", { class: "btn block", onclick: () => switchTo(u) }, u.display_name))) : null,
               h("h3", null, known.length ? "Or create another profile" : "New profile"),
-              registerForm(() => void boot())))))));
+              registerForm(() => void boot()),
+              disclosure(ENTRY_HELP.title, ...ENTRY_HELP.text.map((p) => h("p", null, p)))))))));
   app.replaceChildren(main);
   // The opening plays once per page load, on the first screen only: the wordmark starts big at the centre of the
   // viewport (measured here, before the animation class is on) and settles up into the hero spot.
@@ -405,12 +408,13 @@ function workspace(user: User): (confirmed: User) => Promise<void> {
   const railLabel = h("span", { class: "rail-label" }, "Collapse");
   const railToggle = h("button", { type: "button", class: "rail-item rail-toggle", "aria-controls": "rail", onclick: () => nav.toggleRail() }, svgArt(RAIL_ICON, "rail-icon"), railLabel);
   const opener = h("button", { type: "button", class: "btn ghost menu-btn", "aria-label": "Open menu", "aria-haspopup": "dialog", "aria-controls": "rail", onclick: () => nav.show() }, svgArt(MENU_ICON, "rail-icon"));
+  const help = h("button", { type: "button", class: "rail-item", "aria-haspopup": "dialog", onclick: () => showHelp() }, svgArt(HELP_ICON, "rail-icon"), h("span", { class: "rail-label" }, "Help"));
   const tip = h("div", { class: "rail-tip", "aria-hidden": "true", hidden: true }); // for the eye: every control has its name anyway
   const rail = h("div", { class: "rail", id: "rail" },
     h("div", { class: "rail-head" }, // the drawer's: over the top bar, with the mark in the same place
       h("button", { type: "button", class: "btn ghost menu-btn", "aria-label": "Close menu", onclick: () => nav.close() }, svgArt(CLOSE_ICON, "rail-icon")),
       h("span", { class: "brand" }, ...wordmark())),
-    railToggle, links, h("div", { class: "rail-foot" }, menuHost), tip);
+    railToggle, links, h("div", { class: "rail-foot" }, help, menuHost), tip);
   const scrim = h("div", { class: "scrim", onclick: () => nav.close() });
   const work = h("div", { class: "work" }, calloutHost, content, cardHost);
   work.prepend(heading);
@@ -469,6 +473,19 @@ function workspace(user: User): (confirmed: User) => Promise<void> {
     refresh: (): Promise<void> => stage.draw("save"),
     afterWrite: async (what: string, run: Parameters<Ctx["afterWrite"]>[1], note?: Parameters<Ctx["afterWrite"]>[2]): Promise<void> => { toastRun(run, what, note); await stage.draw("save"); },
   };
+
+  /** Help, about the page that is open. What is picked in it is gone to as with any link, so unsaved edits are asked about. */
+  const showHelp = (): void => openHelp<HTMLElement>({
+    h, route: currentRoute, names: PAGE_NAMES,
+    closeDrawer: () => nav.close(),
+    open: (build, closed) => openSlip({ class: "slip help layered", "aria-labelledby": HELP_TITLE }, build, closed),
+    goTo: (page) => { if (page === currentRoute()) window.scrollTo({ top: 0 }); else shared.go(page); },
+    openMenu: (spot) => {
+      nav.show(); // in a narrow window the profile is in the drawer
+      menuHost.querySelector<HTMLElement>('.menu-trigger[aria-expanded="false"]')?.click();
+      if (spot === "size") menuHost.querySelector<HTMLElement>('.size-pick[aria-checked="true"]')?.focus();
+    },
+  });
 
   // Unsaved edits: real (trusted) typing / choosing inside a form or the CSV import panel of the current page, but for a
   // choice that the page keeps by itself (data-stays). Reset whenever a page is rendered or cleared. Whatever leads to

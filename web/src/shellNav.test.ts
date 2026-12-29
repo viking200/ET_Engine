@@ -98,7 +98,7 @@ describe("the rail (a wide window)", () => {
 describe("one panel (main.ts)", () => {
   it("holds the page links and the profile in a single element, used docked and as a drawer", () => {
     expect(mainSrc.match(/class: "rail"/g)).toHaveLength(1);
-    expect(mainSrc).toContain('railToggle, links, h("div", { class: "rail-foot" }, menuHost), tip);');
+    expect(mainSrc).toContain('railToggle, links, h("div", { class: "rail-foot" }, help, menuHost), tip);'); // and Help over the profile, for all three
     expect(mainSrc).toContain('h("div", { class: "top-actions" }, themeButton())'); // the profile is not in the top bar as well
   });
 

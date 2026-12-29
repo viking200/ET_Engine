@@ -1,4 +1,5 @@
 import { api } from "../api";
+import { QUARANTINE_NOTE } from "../help";
 import { createPager, DETAIL_TITLE, quarantineDetail, quarantineList, reasonTone } from "../quarantineView";
 import { pageFrame, skeleton } from "../skeleton";
 import type { Ctx, FrameCtx } from "../state";
@@ -7,7 +8,8 @@ import { busy, h, openSlip } from "../ui";
 const head = (): HTMLElement => h("div", null,
   h("a", { class: "back-link", href: "#/health" }, "System Health"),
   h("h1", null, "Quarantine"),
-  h("p", { class: "muted" }, "Rows left out when a file was imported; they are not in your figures. To add one, correct it in your file and import the file again."));
+  h("p", { class: "muted" }, "Rows left out when a file was imported; they are not in your figures. To add one, correct it in your file and import the file again."),
+  h("p", { class: "muted" }, QUARANTINE_NOTE));
 /** What stands there until the rows have come. */
 export const quarantineFrame = ({ shape }: FrameCtx): HTMLElement => pageFrame<HTMLElement>(h, "quarantine-page", head(), h("section", { class: "panel" }, skeleton<HTMLElement>(h, shape.count("quarantine", 4, 8))));
 

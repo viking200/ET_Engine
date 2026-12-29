@@ -26,7 +26,19 @@ before their commit; all of that work is on `main`.
   that alert may go out again.
 - **Commit title:** `01dbf6b` (V3-6) keeps its original remote subject, `<commit-message>`. Deferred to PR/merge cleanup.
 
-## Accessibility (A1 to A9, 2026-12-29)
+## Help and "Where do I find…?" (H1 to H7, 2026-12-29)
+From the same matrix as Accessibility below. **2241/2241 vitest** (2207 + 34, 67 files), typecheck and web build green; **187/187 pytest** in the four files that read web sources (the full suite was not run).
+Frontend only: no SQL, config, contract or service worker change. **Next:** a round by hand with a screen reader (NVDA) and on a phone, then a pull request to `main`.
+- **"Help" stands at the foot of the panel, over the profile** (`helpView.ts`). It is a button and no page: no address, no icon in `NAV_ICONS`. It opens a dialog on the page that is open: folded answers, then
+  31 entries, each with one place to go to. It remembers nothing.
+- **The words are plain data in `help.ts`, and `help.test.ts` holds them to the app:** a name in “quotes” has to be a whole string in the source, the control of an entry has to be on the page it leads to, and the numbers
+  (7 days, 80%, 75%, 90%, 10 rules, 1,000 rows, 5 MB) are compared with the code. Whoever renames a control or changes one of these corrects the text with it.
+- **What is picked is gone to once the dialog has closed, not before** (`openHelp`): while one is open, `createLeaveGuard` asks nobody about unsaved edits and the way there ends without a word. In a narrow window the drawer closes first.
+- **Never load it lazily:** the service worker keeps only the files that `index.html` names.
+- The entry screen has no panel, so "Your profile is not listed?" is folded under its form. Quarantine says under its title that a corrected row stays in the list.
+- With reduced motion the dimming behind a small dialog no longer fades either; behind View Details and a Quarantine row it still did.
+
+## Accessibility (A1 to A9, 2026-12-29, committed `9d32e99`)
 From `.claude_reports/accessibility_coverage_matrix.md`. **2207/2207 vitest** (2135 + 72, 66 files), typecheck and web build green; **187/187 pytest** in the four files that read web sources
 (the full suite was not run). Frontend only: no SQL, config, contract or service worker change. No screen reader, Safari or Firefox was tried.
 - **Text size** (`textSize.ts`): Default, Large and Larger in the profile menu, kept as `cc.textSize`, on `<html>` as `data-text` (set by `index.html` before the first paint). The root size is
