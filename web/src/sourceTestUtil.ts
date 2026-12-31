@@ -18,11 +18,11 @@ export const PAGES = [...mainSrc.matchAll(/^ {2}\[(\w+|"\w+"), "([^"]+)", (\w+)\
 /** The page that another one is reached from. */
 const UNDER: Readonly<Record<string, string>> = { Quarantine: "System Health" };
 
-/** A file and all it is made of. */
+/** A file and all it is made of. A type alone brings nothing to a page. */
 export function madeOf(file: string, seen = new Set<string>()): Set<string> {
   if (seen.has(file) || !SOURCES[file]) return seen;
   seen.add(file);
-  for (const m of SOURCES[file]!.matchAll(/from "(\.{1,2}\/[^"]+)"/g)) madeOf(`.${new URL(m[1]!, `http://x/${file.slice(2)}`).pathname}.ts`, seen);
+  for (const m of SOURCES[file]!.matchAll(/^(?!import type ).*from "(\.{1,2}\/[^"]+)"/gm)) madeOf(`.${new URL(m[1]!, `http://x/${file.slice(2)}`).pathname}.ts`, seen);
   return seen;
 }
 
@@ -31,6 +31,18 @@ export const uses = (files: Iterable<string>, name: string): boolean => {
   const whole = new RegExp(`(["\`])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?::? ?\\1| \\(\\$\\{)`);
   return [...files].some((f) => whole.test(SOURCES[f]!)) || name === displayCase(OTHER); // the category a purchase has without one
 };
+
+/** Whether this page has the name. One file can hold the words of two pages, as budgetText.ts does for what the reminders of both say: so a constant counts
+ *  only where some part of the page uses it. */
+export function onPage(page: (typeof PAGES)[number], name: string): boolean {
+  const files = [...madeOf(page.file)], asConstant = new RegExp(`\\b(\\w+)(?:: [\\w<>|. ]+)? = (["\`])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\2`);
+  const times = (file: string, word: string): number => SOURCES[file]!.match(new RegExp(`\\b${word}\\b`, "g"))?.length ?? 0;
+  return files.some((f) => {
+    if (!uses([f], name)) return false;
+    const constant = asConstant.exec(SOURCES[f]!)?.[1];
+    return !constant || files.some((g) => times(g, constant) > (g === f ? 1 : 0)); // more than where it is defined
+  });
+}
 
 /** The names in “quotes”. */
 export const quoted = (words: string): string[] => [...words.matchAll(/“([^”]+)”/g)].map((m) => m[1]!);

@@ -37,10 +37,11 @@ export function cardPlace(on: Box, card: Size, view: View): { left: number; top:
   return free(on, card, view) ?? { left: Math.max(GAP, Math.min(on.left, view.width - GAP - card.width)), top: Math.max(view.top + GAP, view.height - GAP - card.height) };
 }
 
-/** How far down the ring goes: to the end of its part, or so far that the card lies clear of it where the part is too high for both. */
+/** How far down the ring goes: to the end of its part, or so far that the card lies clear of it where there is no room for both: also where the card at the
+ *  foot of the window just misses the part. */
 export function ringEnd(on: Box, at: { left: number; top: number }, card: Size): number {
-  const end = on.top + on.height + ROOM, over = at.top < end && at.top + card.height > on.top && at.left < on.left + on.width && at.left + card.width > on.left;
-  return over ? Math.max(on.top + 40, at.top - (NEAR - ROOM)) : end;
+  const end = on.top + on.height + ROOM, clear = at.top - (NEAR - ROOM), over = clear < end && at.top + card.height > on.top && at.left < on.left + on.width && at.left + card.width > on.left;
+  return over ? Math.max(on.top + 40, clear) : end;
 }
 
 /** How far the page has to scroll for a part: not at all while all of it can be seen with the card clear of it, else until it stands right under the bar. */
@@ -69,15 +70,17 @@ export function runTour(o: { page: HTMLElement; bar: Element; slices: readonly S
   let at = 0, on: HTMLElement | null = null, how: TourEnd = "skipped", close = (): void => undefined;
 
   const count = h("p", { class: "tour-count" }), title = h("h3", { id: TITLE }), text = h("p", { id: TEXT }), note = h("p", { class: "tour-note", id: NOTE });
-  const skip = h("button", { type: "button", class: "btn", onclick: () => close() }, "Skip"), go = h("button", { type: "button", class: "btn primary", autofocus: true, onclick: () => next() }, "Next");
+  const steps = h("div", { class: "tour-steps", "aria-hidden": "true" }, parts.map(() => h("i", null))); // a bar for each part: the count beside them says the same in words
+  const skip = h("button", { type: "button", class: "btn ghost", onclick: () => close() }, "Skip"), go = h("button", { type: "button", class: "btn primary", autofocus: true, onclick: () => next() }, "Next");
   const ring = h("div", { class: "tour-ring", "aria-hidden": "true" });
   // the words are read out as they change; the focus stays on the button, so that it can be pressed again
-  const card = h("div", { class: "tour-card" }, h("div", { role: "status" }, count, title, text, note), h("div", { class: "row end" }, skip, go));
+  const card = h("div", { class: "tour-card" }, h("div", { role: "status" }, h("div", { class: "tour-top" }, steps, count), title, text, note), h("div", { class: "row" }, skip, go));
 
   const tell = (): void => {
     const s = parts[at]!, last = at === parts.length - 1;
     if (last) how = "seen";
     count.textContent = `${at + 1} of ${parts.length}`;
+    [...steps.children].forEach((bar, i) => { bar.classList.toggle("on", i <= at); });
     title.textContent = s.title; text.textContent = s.text;
     note.replaceChildren(...bold<HTMLElement>(h, s.note ?? "")); note.hidden = !s.note;
     skip.hidden = last; go.textContent = last ? "Done" : "Next";

@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import { describe, expect, it, vi } from "vitest";
 import indexHtml from "../index.html?raw";
-import { css, rule, THEME_RULES } from "./cssTestUtil";
+import { contrast, css, hex, mix, rule, THEME_RULES } from "./cssTestUtil";
 import type { KeyValueStore } from "./dismissals";
 import { all, type El, h, press, tags, text } from "./fakeEl";
 import mainSrc from "./main.ts?raw";
@@ -119,8 +119,16 @@ describe("its row in the profile menu", () => {
     expect(onPick.mock.calls).toEqual([["larger"], ["small"], ["default"]]);
   });
 
-  it("shows which is on by more than a colour: a ring, also where the system draws the colours", () => {
-    expect(css).toContain('.size-pick[aria-checked="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }');
+  it("shows which is on by more than a colour: an edge that stands out from the groove in every look, and a heavier name; also where the system draws the colours", () => {
+    expect(css).toContain('.level-pick[aria-checked="true"], .size-pick[aria-checked="true"] { border-color: var(--accent); box-shadow: 0 1px 3px rgba(2, 6, 23, .16); font-weight: 600; }');
+    expect(rule(".level-row")).toContain("background: color-mix(in srgb, var(--rail-edge) 16%, var(--off-bg));");
+    expect(rule('.size-pick[aria-checked="true"]')).toBe(" background: color-mix(in srgb, var(--accent) 12%, var(--panel)); color: var(--spend-text); ");
+    for (const [look, tokens] of THEME_RULES) {
+      const c = (name: string): string => hex(tokens, name), groove = mix(c("rail-edge"), 16, c("off-bg"));
+      expect(contrast(c("accent"), groove), `${look}: its edge`).toBeGreaterThanOrEqual(3);
+      expect(contrast(c("spend-text"), mix(c("accent"), 12, c("panel"))), `${look}: its name`).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(c("text"), groove), `${look}: the names of the others`).toBeGreaterThanOrEqual(4.5);
+    }
     expect(css).toMatch(/@media \(forced-colors: active\) \{ [^{}]*\.size-pick\[aria-checked="true"\] \{ outline: 2px solid Highlight; \} \}/);
   });
 });

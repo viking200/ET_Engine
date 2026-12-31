@@ -8,7 +8,7 @@ import { createHealthFeed, healthCard, type HealthReading } from "./healthCard";
 import { forgetDismissals, setupChecks } from "./healthWarnings";
 import { BRAND_FIRST, BRAND_SECOND, CARD_MOTIF_SVG, ENTRY_FEATURES, ENTRY_TAGLINE, FEATURE_ICONS } from "./entry";
 import { createIntroGate, introStart } from "./entryIntro";
-import { ENTRY_HELP } from "./help";
+import { ENTRY_HELP, TOPICS } from "./help";
 import { HELP_TITLE, openHelp } from "./helpView";
 import { createDirtyTracker, createHomeClick, createLeaveGuard, discardCopy, isModifiedClick, leaveCopy } from "./homeGuard";
 import { forgetOverviewAlerts } from "./overviewAlerts";
@@ -492,9 +492,9 @@ function workspace(user: User): (confirmed: User) => Promise<void> {
     tourHost.replaceChildren(tourOffer<HTMLElement>(h, PAGE_NAMES[route]!, { start: startTour, no: () => { tours.keep(route, "skipped"); tourHost.replaceChildren(); backToPage(); } }));
   };
 
-  /** Help, with the tour of the page that is open. */
+  /** Help, about the page that is open: its tour and its questions. */
   const showHelp = (): void => openHelp<HTMLElement>({
-    h, page: () => PAGE_NAMES[currentRoute()]!, canTour: () => parts(currentRoute()) > 0,
+    h, page: () => PAGE_NAMES[currentRoute()]!, topics: () => TOPICS[currentRoute()]!, canTour: () => parts(currentRoute()) > 0,
     closeDrawer: () => nav.close(),
     open: (build, closed) => openSlip({ class: "slip help layered", "aria-labelledby": HELP_TITLE }, build, closed),
     startTour,

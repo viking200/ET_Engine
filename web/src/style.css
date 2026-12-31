@@ -209,25 +209,26 @@ html.nav-open .top { margin-right: calc(-1 * var(--scrollbar, 0px)); padding-rig
 .menu-caret { flex: none; color: var(--muted); font-size: 1.15em; }
 /* Low and compact: every group is one row, or a list that scrolls by itself when it is long. In the drawer the menu is as wide as the
    chip; beside a docked rail it may be wider. */
-.menu-list { position: absolute; left: 0; bottom: calc(100% + .4rem); width: 100%; max-height: calc(100vh - var(--bar) - var(--notice, 0px) - 5rem); max-height: calc(100dvh - var(--bar) - var(--notice, 0px) - 5rem); overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: thin; z-index: 20; padding: .5rem; background: var(--panel); border: 1px solid var(--pop-edge, var(--rail-edge)); border-radius: 12px; box-shadow: var(--pop-shadow); }
-.menu-label { padding: .1rem .4rem .3rem; color: var(--muted); font-size: .74rem; font-weight: 600; letter-spacing: .02em; line-height: 1.3; }
+.menu-list { position: absolute; left: 0; bottom: calc(100% + .4rem); width: 100%; max-height: calc(100vh - var(--bar) - var(--notice, 0px) - 5rem); max-height: calc(100dvh - var(--bar) - var(--notice, 0px) - 5rem); overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: thin; z-index: 20; --pad: .6rem; padding: var(--pad); background: var(--panel); border: 1px solid var(--pop-edge, var(--rail-edge)); border-radius: 14px; box-shadow: var(--pop-shadow); }
+.menu-label { padding: .1rem .4rem .35rem; color: var(--muted); font-size: .78rem; font-weight: 600; line-height: 1.3; }
 .menu-profiles { max-height: min(9.6rem, 30vh); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .menu-profiles .menu-item, .menu-actions .menu-item { min-height: 2.1rem; padding: .25rem .4rem; } .menu-actions .menu-item { line-height: 1.3; } /* on two lines where a narrow drawer and a large text leave no other way */
 .menu-who { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; line-height: 1.3; }
 .menu-profile { display: flex; align-items: center; gap: .6rem; width: 100%; } .menu-profile .avatar { width: 1.75rem; height: 1.75rem; font-size: .72rem; }
 .menu-tick { flex: none; color: var(--accent); }
 .menu-list .menu-item:focus-visible { outline-offset: -2px; } /* a list that scrolls would cut it off */
-/* each level in its own canvas and text, so the row itself goes from the lightest dark to black; the picked one has a ring. In Light
-   the menu has none of it (themes.ts). The text sizes are a row like it, in the colours of the menu (textSize.ts) */
-.level-row { display: flex; gap: .35rem; }
-/* how it looks: one row for each setting, its name beside the choices, or over them where a narrow drawer or a large text leaves no room; both rows
-   break at the same width. The line over it reaches from edge to edge */
-.menu-display { display: grid; gap: .55rem; margin: .5rem -.5rem 0; padding: .7rem .9rem .4rem; border-top: 1px solid var(--border); } .menu-level:empty { display: none; }
-.menu-display .menu-group { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .6rem; } .menu-display .menu-label { flex: 0 0 4.4rem; padding: 0; font-size: .78rem; } .menu-display .level-row { flex: 1 1 11rem; min-width: 0; }
-.level-pick, .size-pick { flex: 1 1 0; min-height: 1.95rem; padding: 0 .35rem; border: 1px solid var(--rail-edge); border-radius: 7px; background: var(--own-canvas, none); color: var(--own-ink, inherit); font: inherit; font-size: .78rem; font-weight: 600; white-space: nowrap; cursor: pointer; }
-.level-pick:not([aria-checked="true"]) { background: color-mix(in srgb, var(--own-canvas) var(--level-tint, 100%), var(--panel)); } /* on Pitch the navy of the other two would glow, so little of it is left there */
-.level-pick[aria-checked="true"], .size-pick[aria-checked="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
-.menu-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .1rem; margin: .4rem .4rem 0; padding-top: .4rem; border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); } .menu-actions .menu-item { margin-inline: -.4rem 0; padding-inline-end: 0; }
+/* how it looks: a tray of its own at the foot of the menu, under a line from edge to edge. One row for each setting, its name beside the choices, or over
+   them where a narrow drawer or a large text leaves no room; both rows break at the same width */
+.menu-display { display: grid; gap: .6rem; margin: .6rem calc(-1 * var(--pad)) calc(-1 * var(--pad)); padding: .8rem calc(var(--pad) + .4rem) .85rem; border-top: 1px solid var(--hair); background: var(--soft); } .menu-level:empty { display: none; }
+.menu-display .menu-group { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .6rem; } .menu-display .menu-label { flex: 0 0 4.4rem; padding: 0; } .menu-display .level-row { flex: 1 1 11rem; min-width: 0; }
+/* a setting is one control of three parts: a groove, and in it the one that is on, raised and with an edge in the accent. Each level is in its own canvas
+   and text, so its row goes from the lightest dark to black; in Light the menu has none of it (themes.ts). The text sizes are a row like it, in the
+   colours of the menu (textSize.ts) */
+.level-row { display: flex; gap: 3px; padding: 3px; border-radius: 10px; background: color-mix(in srgb, var(--rail-edge) 16%, var(--off-bg)); box-shadow: inset 0 0 0 1px var(--hair); }
+.level-pick, .size-pick { flex: 1 1 0; min-height: 1.75rem; padding: 0 .3rem; border: 1px solid transparent; border-radius: 7px; background: var(--own-canvas, none); color: var(--own-ink, inherit); font: inherit; font-size: .8rem; font-weight: 500; white-space: nowrap; cursor: pointer; }
+.level-pick:not([aria-checked="true"]) { background: color-mix(in srgb, var(--own-canvas) var(--level-tint, 100%), var(--panel)); border-color: var(--rail-edge); } /* on Pitch the navy of the other two would glow, so little of it is left there */
+.level-pick[aria-checked="true"], .size-pick[aria-checked="true"] { border-color: var(--accent); box-shadow: 0 1px 3px rgba(2, 6, 23, .16); font-weight: 600; } .size-pick[aria-checked="true"] { background: color-mix(in srgb, var(--accent) 12%, var(--panel)); color: var(--spend-text); }
+.menu-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .1rem; margin: .45rem .4rem 0; padding-top: .45rem; border-top: 1px solid var(--hair); } .menu-actions .menu-item { margin-inline: -.4rem 0; padding-inline-end: 0; font-size: .94em; }
 @media (min-width: 1240px) { .menu-list { width: 20.5rem; } }
 /* the badge of a profile (avatars.ts): its initials, a crisp edge in the accent and, on the profile that is on, one soft halo (--halo, set
    for each look). It stands still. The halo reaches no further than the free room around the badge, on the chip as in a row of the menu,
@@ -249,7 +250,7 @@ html.nav-open .top { margin-right: calc(-1 * var(--scrollbar, 0px)); padding-rig
 .confirm-panel.danger .confirm-points li:last-child { font-weight: 600; }
 .confirm-actions { flex-wrap: wrap; }
 .btn.danger-solid { background: var(--err); border-color: var(--err); color: var(--err-ink); font-weight: 600; }
-.menu-item { font: inherit; text-align: left; padding: .45rem .6rem; border: 0; border-radius: 6px; background: none; color: var(--text); cursor: pointer; }
+.menu-item { font: inherit; text-align: left; padding: .45rem .6rem; border: 0; border-radius: 8px; background: none; color: var(--text); cursor: pointer; }
 button.menu-item:focus-visible, button.menu-item:active { background: var(--off-bg); }
 .menu-item.current { font-weight: 600; cursor: default; }
 
@@ -513,27 +514,55 @@ dialog.slip.open::backdrop { opacity: 1; }
 .txn-page.slip .row.end { gap: .6rem; } .txn-page.slip .row.end .btn { min-width: 6.5rem; border-color: var(--muted); font-weight: 600; }
 .txn-page.slip .row.end .del-btn { border-color: var(--danger-cta); background: var(--danger-cta); color: var(--danger-cta-text); box-shadow: 0 6px 16px -8px var(--danger-cta); }
 
+/* The quiet surfaces: Help, the tour and its offer, the profile menu. A hairline around them and a fainter one inside, a tint for what belongs together,
+   and depth from a shadow (on Pitch from the brighter edge): no heavy rail, because nothing here is a warning or a figure. All of it is mixed from the
+   colours of the look, so there is nothing to say about one level alone. */
+.slip.help, .tour-card, .tour-offer, .menu-list { --hair: color-mix(in srgb, var(--rail-edge) 68%, var(--panel)); --soft: color-mix(in srgb, var(--off-bg) 52%, var(--panel)); --glow: color-mix(in srgb, var(--accent) 6%, var(--panel)); --glow-line: color-mix(in srgb, var(--accent) 24%, var(--panel)); }
+/* the mark of Help, on its sheet and on the line that offers a tour */
+.help-card .slip-title::before, .tour-offer::before { content: "?"; content: "?" / ""; flex: none; display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: 10px; background: color-mix(in srgb, var(--accent) 13%, var(--panel)); color: var(--accent); font: 700 1.05rem/1 var(--font-display); }
+
 /* Help (helpView.ts): the way to the tour of the page, then answers that unfold. With those open it is longer than a phone, so its head stays and the
    rest scrolls; it hangs from the top, so an answer that unfolds moves only its lower edge (as the forms of Setup do). */
-.slip.help { --tone: var(--accent); --top: clamp(.75rem, 6vh, 3.5rem); width: min(620px, calc(100vw - 1.5rem)); max-height: none; margin-block: var(--top) auto; }
-.help-card { display: flex; flex-direction: column; max-height: calc(100vh - var(--top) - 1.25rem - 2px); max-height: calc(100dvh - var(--top) - 1.25rem - 2px); overflow: clip; border-radius: calc(var(--radius) - 1px); } /* 2px: the edge of the dialog. Clipped, or the scrollbar would stick out of its corner */
-.help-card .slip-head { flex: none; align-items: center; padding: .7rem .8rem .6rem 1.25rem; border-bottom: 1px solid var(--border); } .help-card h3 { margin: 0; }
-.help-body { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: .75rem 1.25rem 1.1rem; }
-.help-body p { margin: 0 0 .5rem; max-width: 62ch; text-wrap: pretty; } .help-body h4 { margin: 1.1rem 0 .15rem; font-size: 1rem; } .help-body h4:first-child { margin-top: 0; }
-.help-tour { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; } .help-tour p { flex: 1 1 14rem; min-width: 0; margin: 0; }
+.slip.help { --top: clamp(.75rem, 7vh, 4rem); width: min(560px, calc(100vw - 1.5rem)); max-height: none; margin-block: var(--top) auto; border-color: var(--pop-edge, var(--rail-edge)); border-radius: 16px; box-shadow: var(--pop-shadow), 0 28px 64px -24px rgba(2, 6, 23, .5); }
+.help-card { display: flex; flex-direction: column; max-height: calc(100vh - var(--top) - 1.25rem - 2px); max-height: calc(100dvh - var(--top) - 1.25rem - 2px); overflow: clip; border-radius: 15px; } /* 2px: the edge of the dialog. Clipped, or the scrollbar would stick out of its corner */
+.help-card .slip-head { flex: none; align-items: center; padding: .85rem .8rem .8rem 1.25rem; border-bottom: 1px solid var(--hair); } .help-card .slip-title { display: flex; align-items: center; gap: .7rem; }
+.help-card h3 { margin: 0; font-size: 1.2rem; letter-spacing: -.012em; } .help-card .slip-close { width: 2.35rem; padding: 0; border-radius: 9px; color: var(--muted); }
+.help-body { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 1.1rem 1.25rem 1.3rem; }
+.help-kicker { display: block; color: var(--muted); font-family: inherit; font-size: .84rem; font-weight: 600; line-height: 1.4; letter-spacing: 0; } .help-body > .help-kicker { margin: 1.45rem .1rem .55rem; } .help-colon { opacity: 0; } /* for the ear: beside a small label over a name none is needed */
+/* what can be done here and now: the page by its name, and one button */
+.help-tour { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .8rem 1.25rem; padding: .95rem 1rem 1rem 1.1rem; border: 1px solid var(--glow-line); border-radius: 12px; background: var(--glow); }
+.help-tour > div { flex: 1 1 13rem; min-width: 0; } .help-tour h4 { margin: 0; font: 700 1.12rem/1.3 var(--font-display); letter-spacing: -.01em; overflow-wrap: anywhere; } .help-tour .help-kicker { margin-bottom: .1rem; color: var(--spend-text); }
+.help-tour p { margin: .2rem 0 0; color: var(--muted); font-size: .94em; text-wrap: balance; } .help-tour .btn { border-radius: 9px; }
+/* the answers: one list, a line between two of them, the chevron at the end of the row */
+.help-topics { border: 1px solid var(--hair); border-radius: 12px; overflow: clip; } .help-topics .disclosure + .disclosure { border-top: 1px solid var(--hair); } .help-topics .disclosure[open] { background: var(--soft); }
+.slip.help .disclosure > summary { width: auto; margin: 0; padding: .8rem 1.05rem .8rem 1.1rem; border-radius: 0; color: var(--text); line-height: 1.4; } .slip.help .disclosure > summary:focus-visible { outline-offset: -3px; border-radius: 12px; }
+.slip.help .disclosure > summary::before { order: 1; margin-left: auto; color: var(--muted); transform: translateY(-.12rem) rotate(45deg); } .slip.help .disclosure[open] > summary::before { color: var(--accent); transform: translateY(.12rem) rotate(-135deg); }
+.slip.help .disclosure-body::before { height: 0; } .slip.help .disclosure-body p { margin: 0 1.1rem .6rem; max-width: 62ch; font-size: .95em; line-height: 1.55; text-wrap: pretty; } .slip.help .disclosure-body p:last-child { margin-bottom: 1.05rem; } .help-body strong { font-weight: 650; }
 
 /* The tour of a page (tour.ts, tourView.ts). It is offered in one quiet line over the page, which goes with the answer */
 .tour-host { max-width: 1280px; margin: 0 auto; padding: 1rem 1rem 0; } .tour-host::before { content: none; } .tour-host:empty { display: none; }
-.tour-offer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem 1rem; padding: .45rem .5rem .45rem 1rem; border: 1px dashed var(--border-hover); border-radius: var(--radius); background: color-mix(in srgb, var(--panel) 72%, transparent); }
-.tour-offer p { flex: 1 1 17rem; min-width: 0; margin: 0; font-size: .95em; text-wrap: pretty; }
+.tour-offer { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .6rem .9rem; padding: .6rem .75rem .6rem .85rem; border: 1px solid var(--glow-line); border-radius: 12px; background: var(--glow); }
+.tour-offer p { min-width: 0; margin: 0; color: var(--muted); font-size: .92em; line-height: 1.45; text-wrap: pretty; } .tour-offer strong { display: block; color: var(--text); font-size: 1.08em; font-weight: 650; }
+.tour-offer .btn { border-radius: 9px; } .tour-offer .btn.outlined { border-color: color-mix(in srgb, var(--accent) 42%, var(--panel)); color: var(--spend-text); } .tour-offer .btn.ghost, .tour-card .btn.ghost { color: var(--muted); font-weight: 600; }
 /* The tour itself lies over all of the window and lets the page be seen: only a ring is drawn around the part that is spoken of, and the rest is
    dimmed by the shadow of that ring. The card says what it is; tourView.ts puts both in their places. */
 dialog.tour { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; overflow: hidden; background: none; color: var(--text); opacity: 0; transition: opacity var(--slip-ms) ease-out; }
 dialog.tour.open { opacity: 1; } dialog.tour::backdrop { background: none; }
-.tour-ring { position: absolute; border-radius: 12px; outline: 3px solid var(--accent); box-shadow: 0 0 0 200vmax var(--behind, rgba(2, 6, 23, .5)); }
-.tour-card { position: absolute; width: min(27rem, calc(100% - 28px)); max-height: calc(100% - 28px); overflow-y: auto; padding: .8rem 1rem .9rem 1.2rem; border: 1px solid var(--pop-edge, var(--rail-edge)); border-radius: 12px; background: var(--panel); box-shadow: inset 3px 0 0 var(--accent), var(--pop-shadow); overflow-wrap: anywhere; }
-.tour-card :is(h3, p) { margin: 0; text-wrap: pretty; } .tour-card h3 { margin-block: .1rem .3rem; font-size: 1.1rem; } .tour-card .tour-count { color: var(--muted); font-size: .84em; font-weight: 600; } .tour-card .row { margin-top: .85rem; }
-.tour-card .tour-note { margin-top: .55rem; padding-top: .5rem; border-top: 1px solid var(--border); color: var(--muted); font-size: .9em; } .tour-note strong { color: var(--text); }
+.tour-ring { position: absolute; border-radius: 15px; outline: 2px solid var(--accent); box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 28%, transparent), 0 0 0 200vmax var(--behind, rgba(2, 6, 23, .5)); } /* the corners of a card, as far out as it stands; a halo, so that a thin line is seen on any page */
+.tour-card { position: absolute; width: min(27rem, calc(100% - 28px)); max-height: calc(100% - 28px); overflow-y: auto; padding: .95rem 1.15rem .9rem; border: 1px solid var(--pop-edge, var(--rail-edge)); border-radius: 14px; background: var(--panel); box-shadow: var(--pop-shadow), 0 24px 56px -20px rgba(2, 6, 23, .55); overflow-wrap: anywhere; }
+/* how far along: a bar for each part, filled up to this one, and the same in words */
+.tour-top { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: .5rem; } .tour-steps { display: flex; gap: .25rem; } .tour-steps i { width: 1.3rem; height: .25rem; border-radius: 1rem; background: var(--hair); transition: background-color var(--motion-base); } .tour-steps .on { background: var(--accent); }
+.tour-card :is(h3, p) { margin: 0; text-wrap: pretty; } .tour-card h3 { margin-bottom: .25rem; font-size: 1.15rem; letter-spacing: -.012em; } .tour-card .tour-count { color: var(--muted); font-size: .82em; font-weight: 600; white-space: nowrap; }
+.tour-card .tour-note { margin: .6rem -.6rem 0; padding: .45rem .6rem; border-radius: 9px; background: var(--soft); color: var(--muted); font-size: .9em; } .tour-note strong { color: var(--text); font-weight: 650; }
+.tour-card .row { justify-content: space-between; margin-top: .75rem; } .tour-card .btn { border-radius: 9px; } .tour-card .btn.ghost { margin-left: -.8rem; } .tour-card .btn.primary { min-width: 5.5rem; margin-left: auto; }
+/* on a phone, upright or on its side: less room at the edges for the same words, so that the card is no higher than it has to be and more of the page is seen */
+@media (max-width: 639px), (max-height: 480px) {
+  .help-body { padding: .9rem .85rem 1rem; } .help-body > .help-kicker { margin-top: 1.15rem; } .help-tour { padding: .8rem .85rem .9rem; } .slip.help .disclosure > summary { padding-inline: .85rem; } .slip.help .disclosure-body p { margin-inline: .85rem; }
+  .tour-card { padding: .75rem 1rem; } .tour-top { margin-bottom: .35rem; } .tour-card h3 { margin-bottom: .15rem; font-size: 1.1rem; } .tour-card .tour-note { margin: .5rem -.5rem 0; padding: .35rem .5rem; } .tour-card .row { margin-top: .6rem; }
+}
+@media (max-width: 639px) { .tour-offer { grid-template-columns: auto minmax(0, 1fr); } .tour-offer .row { grid-column: 1 / -1; } .tour-offer .btn { flex: 1 1 auto; white-space: nowrap; } }
+@media (max-height: 480px) { .tour-card { width: min(36rem, calc(100% - 28px)); } } /* wider there, and so lower still */
+@media (max-width: 359px) { .tour-offer { grid-template-columns: minmax(0, 1fr); } .tour-offer::before { content: none; } .menu-list { --pad: .4rem; } .menu-display { gap: .45rem; padding-block: .6rem; } } /* no room for the mark beside the words */
 
 /* FOCUS CUE, start. To take it out: delete down to "FOCUS CUE, end" and the class `focus-cue` in pages/transactions.ts.
    The box in use gets an underline, a soft glow and a tinted label. Never on an amount, nor over a warning. Colour only:
@@ -884,7 +913,7 @@ dialog.tour.open { opacity: 1; } dialog.tour::backdrop { background: none; }
    transition, so a theme switch repaints at once. Panels never transform on hover: a transformed ancestor would
    mis-place the fixed ⋮ menu inside them. Reveals use `backwards` fill so no transform is left behind. */
 .btn { transition: transform var(--ease-ui), border-color var(--ease-ui), opacity var(--ease-ui); }
-.rail-item { transition: color var(--motion-fast), background-color var(--motion-fast); } .level-pick, .size-pick { transition: border-color var(--motion-fast), box-shadow var(--motion-fast); }
+.rail-item { transition: color var(--motion-fast), background-color var(--motion-fast); } .level-pick, .size-pick { transition: border-color var(--motion-fast), background-color var(--motion-fast), color var(--motion-fast), box-shadow var(--motion-fast); }
 input:not([type=checkbox]), select, .panel, .kpi-grid .kpi { transition: border-color var(--ease-ui); }
 button.menu-item, .combo-opt { transition: background-color var(--ease-ui); }
 /* Layered pages (motion tokens): states in --motion-fast, turns and fades in --motion-base, space in --motion-slow */
@@ -1261,7 +1290,7 @@ dialog.layered::before { content: none; }
   .disclosure > summary, .banner summary { padding-block: .65rem; }
   .toast .x { min-width: 40px; min-height: 40px; top: 0; right: 0; }
   .toast { padding-right: 2.75rem; min-height: 44px; }
-  .callout .callout-hide { width: 44px; height: 44px; } .back-link { min-height: 44px; }
+  .callout .callout-hide { width: 44px; height: 44px; } .help-card .slip-close { width: 44px; } .back-link { min-height: 44px; }
   .demo-notice .x { min-width: 40px; min-height: 40px; }
 }
 
@@ -1272,7 +1301,8 @@ dialog.layered::before { content: none; }
   .txn-page .cal-day[aria-current="date"] { border: 2px solid CanvasText; }
   .txn-page .cal-day[aria-selected="true"], .setup-page .setup-choice label:has(:checked) { forced-color-adjust: none; border-color: Highlight; background: Highlight; color: HighlightText; }
   .rewards-page .cap-fill { forced-color-adjust: none; background: Highlight; }
-  .tour-ring { outline-color: Highlight; } /* the page is not dimmed there, so the ring alone says which part it is */
+  .tour-ring { outline-color: Highlight; outline-width: 3px; } /* the page is not dimmed there, so the ring alone says which part it is */
+  .tour-steps i { forced-color-adjust: none; background: GrayText; } .tour-steps .on { background: Highlight; }
   /* the marks keep their shapes, in the colour of the words */
   :is(.layered, .txn-page, .budget-page) .tone-badge::before, .overview .cycle .badge::before, .budget-page .budget-order li::before, .setup-page .setup-state[class*="tone-"]::before { forced-color-adjust: none; background: CanvasText !important; }
   .rewards-page .rw-dot::before { forced-color-adjust: none; background: CanvasText !important; }

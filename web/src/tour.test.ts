@@ -120,12 +120,14 @@ describe("where the card stands, and how far the page scrolls (tourView.ts)", ()
   });
 
   it("the ring is clear of the card, and of what stands beside it: where the card has to lie on the part, the ring ends above it", () => {
-    expect(NEAR - ROOM).toBeGreaterThanOrEqual(16);
+    expect(NEAR - ROOM).toBe(18);
+    expect(Number(/box-shadow: 0 0 0 (\d+)px/.exec(rule(".tour-ring"))![1])).toBeLessThanOrEqual((NEAR - ROOM) / 3); // the halo takes no more than a third of it
     for (const part of [on(100, 80), on(560, 100), on(64, 600), on(64, 600, 20, 960), on(64, 2000, 20, 960)]) {
       const at = cardPlace(part, card, view), end = ringEnd(part, at, card), beside = at.left >= part.left + part.width + NEAR || at.left + card.width <= part.left - NEAR;
       expect(beside || at.top - end >= NEAR - ROOM || at.top + card.height <= part.top - NEAR, JSON.stringify([part, at, end])).toBe(true);
     }
     expect(ringEnd(on(64, 600), cardPlace(on(64, 600), card, view), card)).toBe(664 + ROOM); // all of it, with the card beside it
+    for (let high = 380; high < 460; high++) { const wide = on(64, high, 20, 960), at = cardPlace(wide, card, view); expect(at.top - ringEnd(wide, at, card), `a part ${high}px high`).toBeGreaterThanOrEqual(NEAR - ROOM); } // also where the two only just do not touch
   });
 
   it("goes beside a tall part a little narrower, where that is all the room there is; not so narrow that it cannot be read", () => {
@@ -199,6 +201,15 @@ describe("going through a page (runTour)", () => {
     expect([said(), !!button("Skip"), !!button("Next")]).toEqual([["3 of 3", "Three", "The third.", ""], false, false]); // the second place it names is the one that is there
     button("Done")!.click(); await settle();
     expect([page.body.querySelectorAll("dialog").length, ended]).toEqual([0, ["seen"]]);
+  });
+
+  it("a bar for each part that is there, filled up to the one it is at: for the eye only, the count beside them says it", () => {
+    run();
+    const bars = (): boolean[] => dialog()!.querySelectorAll(".tour-steps i").map((i) => i.classList.contains("on")), live = dialog()!.querySelector('[role="status"]')!;
+    expect([bars(), dialog()!.querySelector(".tour-steps")!.getAttribute("aria-hidden"), dialog()!.querySelector(".tour-steps")!.textContent]).toEqual([[true, false, false], "true", ""]);
+    button("Next")!.click(); expect([bars(), said()[0]]).toEqual([[true, true, false], "2 of 3"]);
+    main.querySelector(".three")!.remove(); put("three", box(1800)); button("Next")!.click(); expect([bars(), said()[0]]).toEqual([[true, true, true], "3 of 3"]);
+    expect(live.textContent).toBe("3 of 3ThreeThe third."); // what is read out has nothing of them
   });
 
   it("is a dialog called by the part it is at and described by its words; those are read out as they change, the buttons are not", () => {
@@ -317,7 +328,7 @@ describe("how it looks (style.css)", () => {
   it("lies over all of the window and dims it with the shadow of the ring alone, so that the part inside is as bright as ever", () => {
     expect(rule("dialog.tour")).toMatch(/position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none;.*overflow: hidden; background: none;/);
     expect(rule("dialog.tour::backdrop")).toContain("background: none");
-    expect(rule(".tour-ring")).toMatch(/outline: 3px solid var\(--accent\); box-shadow: 0 0 0 200vmax var\(--behind, rgba\(2, 6, 23, \.5\)\);/);
+    expect(rule(".tour-ring")).toMatch(/outline: 2px solid var\(--accent\); box-shadow: 0 0 0 5px color-mix\(in srgb, var\(--accent\) 28%, transparent\), 0 0 0 200vmax var\(--behind, rgba\(2, 6, 23, \.5\)\);/); // a thin line with a halo
     expect(rule(".tour-ring")).not.toContain("background");
   });
 
@@ -331,8 +342,24 @@ describe("how it looks (style.css)", () => {
     expect(rule(".tour-ring") + rule(".tour-card")).not.toMatch(/transition|animation/); // they jump with the part: anything slower would lag behind a page that scrolls
   });
 
-  it("in high contrast, where no shadow is drawn, the ring is in the system's own colour", () => {
-    expect(ruleIn(media("(forced-colors: active)", css.indexOf("/* High contrast:")), ".tour-ring")).toContain("outline-color: Highlight");
+  it("in high contrast, where no shadow and no fill is drawn, the ring is in the system's own colour and as strong as ever, and so are the bars", () => {
+    const body = media("(forced-colors: active)", css.indexOf("/* High contrast:"));
+    expect(ruleIn(body, ".tour-ring")).toContain("outline-color: Highlight; outline-width: 3px;");
+    expect([ruleIn(body, ".tour-steps i"), ruleIn(body, ".tour-steps .on")]).toEqual([" forced-color-adjust: none; background: GrayText; ", " background: Highlight; "]);
+  });
+
+  it("one button leads on; Skip and “No thanks” are words beside it, at the other end of the card", () => {
+    expect(rule(".tour-offer .btn.ghost, .tour-card .btn.ghost")).toContain("color: var(--muted)");
+    expect(rule(".tour-card .row")).toContain("justify-content: space-between");
+    expect(rule(".tour-card .btn.primary")).toContain("margin-left: auto"); // “Done” stands alone, where “Next” was
+  });
+
+  it("on a phone the card has less room at its edges, not smaller words", () => {
+    const phone = media("(max-width: 639px), (max-height: 480px)");
+    expect(ruleIn(phone, ".tour-card")).toBe(" padding: .75rem 1rem; ");
+    expect(phone).not.toMatch(/\.tour-card (p|\.tour-note|\.tour-count) \{[^}]*font-size/);
+    expect(ruleIn(media("(max-width: 639px)"), ".tour-offer .row")).toContain("grid-column: 1 / -1");
+    expect(ruleIn(media("(max-height: 480px)"), ".tour-card")).toBe(` width: min(36rem, calc(100% - ${2 * GAP}px)); `); // on its side: wider, and so lower
   });
 
   it("the offer has the look of the pages, their edges, and no washes of its own", () => {
@@ -341,10 +368,11 @@ describe("how it looks (style.css)", () => {
     expect([rule(".tour-host"), rule(".callout-host")].map((r) => /max-width: \d+px; margin: 0 auto; padding: 1rem 1rem 0;/.test(r))).toEqual([true, true]);
   });
 
-  it.each(THEME_RULES)("%s: the words of the offer and of the card reach 4.5:1, the ring 3:1 on the page", (theme, tokens) => {
-    const c = onStrongPage(theme, tokens), canvas = theme === "light" ? c("canvas") : c("bg"), offer = mix(c("panel"), 72, canvas);
-    expect(contrast(c("text"), offer)).toBeGreaterThanOrEqual(4.5);
-    for (const ink of ["text", "muted"]) expect(contrast(c(ink), c("panel")), ink).toBeGreaterThanOrEqual(4.5);
+  it.each(THEME_RULES)("%s: the words of the offer, of the card and of its note reach 4.5:1, the ring 3:1 on the page, a bar that is filled 3:1 beside one that is not", (theme, tokens) => {
+    const c = onStrongPage(theme, tokens), canvas = theme === "light" ? c("canvas") : c("bg"), offer = mix(c("accent"), 6, c("panel")), note = mix(c("off-bg"), 52, c("panel")), empty = mix(c("rail-edge"), 68, c("panel"));
+    expect([rule(".tour-offer"), rule(".tour-card .tour-note"), rule(".tour-steps i")].map((r) => /background: var\(--(\w+)\)/.exec(r)![1])).toEqual(["glow", "soft", "hair"]);
+    for (const ink of ["text", "muted"]) for (const on of [offer, note, c("panel")]) expect(contrast(c(ink), on), `${ink} on ${on}`).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(c("accent"), empty)).toBeGreaterThanOrEqual(3);
     for (const on of [canvas, c("panel")]) expect(contrast(c("accent"), on)).toBeGreaterThanOrEqual(3);
   });
 });
