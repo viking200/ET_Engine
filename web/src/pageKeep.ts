@@ -15,7 +15,8 @@ const CONTROLS = "a[href], button, input, select, textarea, summary, [tabindex]"
 /** Numbers are left out: "Show 3 older statements" is still the same when there are 4. */
 const words = (e: Element): string => (e.getAttribute("aria-label") ?? e.textContent ?? "").replace(/\d+/g, "#").trim();
 const controlName = (e: Element): string => (e.matches("input, select, textarea") ? `${e.tagName} ${e.getAttribute("name") ?? e.id}` : `${e.tagName} ${words(e)}`);
-const foldName = (e: Element): string => words(e.querySelector("summary") ?? e);
+/** A fold whose words come and go with what is in it ("…, 1 overdue") has a name of its own for this (`data-keep`). */
+const foldName = (e: Element): string => e.getAttribute("data-keep") ?? words(e.querySelector("summary") ?? e);
 
 /** The same control of `now` as `on` was of `old`, or null. */
 export function sameControl(old: ParentNode, on: Element | null, now: ParentNode): HTMLElement | null {

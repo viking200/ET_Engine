@@ -98,7 +98,7 @@ describe("the rail (a wide window)", () => {
 describe("one panel (main.ts)", () => {
   it("holds the page links and the profile in a single element, used docked and as a drawer", () => {
     expect(mainSrc.match(/class: "rail"/g)).toHaveLength(1);
-    expect(mainSrc).toContain('railToggle, links, h("div", { class: "rail-foot" }, menuHost), tip);');
+    expect(mainSrc).toContain('railToggle, links, h("div", { class: "rail-foot" }, help, menuHost), tip);'); // and Help over the profile, for all three
     expect(mainSrc).toContain('h("div", { class: "top-actions" }, themeButton())'); // the profile is not in the top bar as well
   });
 
@@ -156,9 +156,31 @@ describe("one panel (main.ts)", () => {
 
   it("the link of System Health has the number of open warnings, in words too; a slim panel shows it on the icon", () => {
     expect(mainSrc).toContain('const healthCount = h("span", { class: "rail-count", "aria-hidden": "true" });');
-    expect(mainSrc).toContain('link.setAttribute("aria-label", `System Health, ${open} open`); else link.removeAttribute("aria-label");');
+    expect(mainSrc).toContain('link.setAttribute("aria-label", `System Health, ${openWords(reading, checks)}`); else link.removeAttribute("aria-label");'); // errors apart from warnings: healthCallout.test.ts
     expect(css).toContain(".rail-count:empty { display: none; }");
     expect(ruleIn(media(DOCK_QUERY), ".rail.slim .rail-count")).toContain("position: absolute");
+  });
+
+  it("an error among them is a square, warnings alone are round: not by the colour alone, and in a slim panel too", () => {
+    expect(rule(".rail-count")).toContain("border-radius: 999px");
+    expect(rule(".rail-count.late")).toMatch(/border-radius: [0-4]px; background: var\(--late-text\);/);
+    expect(ruleIn(media(DOCK_QUERY), ".rail.slim .rail-count")).not.toContain("border-radius");
+  });
+
+  it("the first stop of the Tab key goes past it to the page; it is a button, because an address with # is a page of the app", () => {
+    expect(mainSrc).toContain('const skip = h("button", { type: "button", class: "btn skip", onclick: () => content.focus() }, "Skip to content");');
+    expect(mainSrc).toContain('h("header", { class: "top" }, skip, opener, brandLink,'); // with the bar it is out of reach behind an open drawer
+    expect(mainSrc).toContain('h("main", { class: "content", id: "content", tabIndex: -1 })');
+    expect(css).toMatch(/\.skip:not\(:focus\) \{[^}]*clip-path: inset\(50%\)/); // seen once it has the focus
+    expect(rule(".skip")).toContain("position: fixed"); // it takes no room in the bar
+  });
+
+  it("every page has one main heading: the one of the shell is heard only where the page shows none, whatever the reason", () => {
+    expect(mainSrc).toContain('const heading = h("h1", { class: "sr-only" });');
+    expect(mainSrc).toContain('heading.textContent = PAGE_NAMES[route] ?? "";');
+    expect(mainSrc).toContain('const oneHeading = (): void => { heading.hidden = !!content.querySelector("h1"); };');
+    expect(mainSrc.match(/content\.replaceChildren\([^;]+;\n\s+oneHeading\(\);/g)).toHaveLength(mainSrc.match(/content\.replaceChildren\(/g)!.length); // after everything that goes up
+    expect(css).toContain("[hidden] { display: none !important; }");
   });
 
   it("puts everything behind an open drawer out of reach, and lets go of it before another view comes", () => {

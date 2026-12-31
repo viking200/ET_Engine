@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { contrast, css, media, mix, onStrongPage, rule, THEME_RULES } from "./cssTestUtil";
 import { all, type El, h, press, tags, text } from "./fakeEl";
-import { type Callout, calloutFor, calloutView, openCount, WARNINGS_NAMED } from "./healthCallout";
+import { type Callout, calloutFor, calloutView, openCount, openWords, WARNINGS_NAMED } from "./healthCallout";
 import type { HealthReading } from "./healthCard";
 import mainSrc from "./main.ts?raw";
 import { NO_BASE_CHECK } from "./setupView";
@@ -61,6 +61,14 @@ describe("when there is a callout", () => {
 
   it("the count on the panel's link is everything open", () => {
     expect([openCount(reading("DQ_FAILED", { failing: [dupes], warnings: [mcc, rejects] }), [setup("a")]), openCount(reading("FAILED"), []), openCount(DOWN, [setup("a")])]).toEqual([4, 1, 1]);
+  });
+
+  it("in words it tells errors from warnings, which the number does only by its colour and shape, and says that an update failed", () => {
+    const said = (r: HealthReading, checks: ConfigCheck[] = []): string => openWords(r, checks);
+    expect([said(reading("DQ_FAILED", { failing: [dupes], warnings: [mcc] }), [setup("a")]), said(reading("DQ_FAILED", { failing: [dupes, refunds] })), said(reading("WARN", { warnings: [mcc] })), said(reading(null), [setup("a"), setup("b")]), said(DOWN, [setup("a")])])
+      .toEqual(["1 error, 2 warnings open", "2 errors open", "1 warning open", "2 warnings open", "1 warning open"]);
+    expect([said(reading("FAILED")), said(reading("FAILED"), [setup("a")])]).toEqual(["update failed", "update failed, 1 warning open"]);
+    for (const r of [reading("SUCCESS"), reading(null), DOWN]) expect([said(r), openCount(r, [])]).toEqual(["", 0]); // nothing is said where there is no number
   });
 });
 

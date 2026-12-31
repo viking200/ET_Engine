@@ -84,6 +84,8 @@ export const NAV_ICONS: Record<string, string> = {
   setup: icon('<path d="M4 7.5h8.5M17.5 7.5H20M4 16.5h2.5M11.5 16.5H20"/><circle cx="15" cy="7.5" r="2.5"/><circle cx="9" cy="16.5" r="2.5"/>'),
   health: icon('<path d="M12 3.5l7.5 2.8v5.4c0 4.3-3 7.5-7.5 8.8-4.5-1.3-7.5-4.5-7.5-8.8V6.3z"/><path d="M7.8 12h2.2l1.3-2.8 1.8 5.2L14.4 12h1.8"/>'),
 };
+/** Help is no page: a button at the foot, over the profile. */
+export const HELP_ICON = icon('<circle cx="12" cy="12" r="8.5"/><path d="M9.5 9.6a2.6 2.6 0 1 1 3.8 2.3c-.85.45-1.3 1-1.3 1.95"/><path d="M12 16.6v.05"/>');
 export const MENU_ICON = icon('<path d="M4 7h16M4 12h16M4 17h16"/>');
 export const CLOSE_ICON = icon('<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>');
 /** A panel with its left part marked, and an arrow that points the way the panel will go (turned round while slim). */

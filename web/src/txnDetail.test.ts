@@ -1,12 +1,19 @@
+/// <reference types="vite/client" />
 import { describe, expect, it } from "vitest";
-import { all, h, press, tags, text } from "./fakeEl";
+import apiSrc from "../../src/cc_engine/api.py?raw";
+import { all, type El, h, press, tags, text } from "./fakeEl";
 import css from "./style.css?raw";
 import pageSrc from "./pages/transactions.ts?raw";
+import { RULE_KINDS } from "./setupForm";
+import { inBold, placeOf } from "./sourceTestUtil";
 import detailSrc from "./txnDetail.ts?raw";
 import {
-  DELETE_LINE, deleteView, dialogTone, type LedgerEntry, ledgerByTxn, mccBadge, mccBadgeText, READ_MORE, SHOW_LESS, slipFor, slipView, type TxnRow,
+  deleteLine, deleteView, dialogTone, isFromFile, type LedgerEntry, ledgerByTxn, mccBadge, mccBadgeText, NO_RULE_WHY, READ_MORE, SHOW_LESS, slipFor, slipView, type TxnRow, TYPED_REF,
   wireReadMore,
 } from "./txnDetail";
+
+/** As it is read: the arrow of a place is kept on the line of its page. */
+const words = (n: El): string => text(n).replaceAll("\u00a0", " ");
 
 const txn = (o: Partial<TxnRow> = {}): TxnRow => ({
   txn_id: "txn_9f3a1c7e2b4d5a6f8c0d1e2f", card_id: "f-axis", txn_date: "2026-12-10", posted_date: "2026-12-11", billing_cycle: "2026-12",
@@ -16,7 +23,7 @@ const txn = (o: Partial<TxnRow> = {}): TxnRow => ({
   txn_mcc_code: "5311", mcc_code: null, ...o,
 });
 const entry = (o: Partial<LedgerEntry> = {}): LedgerEntry => ({
-  txn_id: "txn_9f3a1c7e2b4d5a6f8c0d1e2f", entry_type: "ACCRUAL", rule_name: "Grocery 5%", cap_status: "APPLIED", signed_reward_paise: 6_172,
+  txn_id: "txn_9f3a1c7e2b4d5a6f8c0d1e2f", entry_type: "ACCRUAL", match_type: "CATEGORY", rule_name: "Grocery 5%", cap_status: "APPLIED", signed_reward_paise: 6_172,
   settlement_status: "UNSETTLED", ...o,
 });
 const opts = { title: "BigBasket", date: "10 Dec 2026", cardName: "F_AXIS" };
@@ -114,6 +121,32 @@ describe("receipt slip content", () => {
     expect(slip(txn(), []).rewardStatus).toBe("No reward for this transaction");
     expect(slipFor(txn(), opts, undefined, false).rewardStatus).toBe("The rewards could not be loaded");
     expect(text(view(slip(txn(), [])))).toContain("No reward for this transaction");
+  });
+  describe("no rule matched", () => {
+    /** What the server has for it: an entry of nothing, "applied" in full, and no rule (gold.py). */
+    const none = (o: Partial<LedgerEntry> = {}): LedgerEntry => entry({ match_type: "NONE", rule_name: null, cap_status: "APPLIED", signed_reward_paise: 0, ...o });
+
+    it("a purchase says so, instead of “Applied in full”, and which rule would change it and where", () => {
+      const s = slip(txn(), [none()]), v = view(s);
+      expect([s.rewardStatus, s.rewards]).toEqual(["No rule matched", [{ label: "Matched rule", value: "None" }, { label: "Reward earned", value: "₹0.00" }]]);
+      expect(words(v)).not.toMatch(/Applied in full|settled|—/i);
+      expect(words(all(v, (x) => x.attrs.class === "slip-why muted")[0]!)).toBe("No active rule of this card covers it, so it earns nothing. A “Base / Default (everything else)” rule would: Setup → Reward rules.");
+      expect(NO_RULE_WHY.ACCRUAL).toContain(`“${RULE_KINDS.find(([kind]) => kind === "DEFAULT")![1]}”`);
+      expect(inBold(NO_RULE_WHY.ACCRUAL).map((b) => placeOf(b)?.name)).toEqual(["Setup"]);
+    });
+
+    it("a refund of such a purchase has nothing to take back, and asks for no rule", () => {
+      const s = slip(txn({ txn_type: "REFUND", ref_txn_id: "p" }), [none({ entry_type: "CLAWBACK" })]);
+      expect([s.rewardStatus, s.why]).toEqual(["No rule matched", "No rule gave a reward for it, so there is nothing to take back."]);
+    });
+
+    it("any other entry has no such line, also one that came to nothing: an exclusion and a used-up cap are rules that matched", () => {
+      for (const e of [entry(), entry({ cap_status: "EXCLUDED", rule_name: "Fuel", signed_reward_paise: 0 }), entry({ cap_status: "CAPPED", signed_reward_paise: 0 })]) {
+        const s = slip(txn(), [e]);
+        expect([s.why, all(view(s), (x) => String(x.attrs.class).includes("slip-why")).length, s.rewards[0]!.value]).toEqual(["", 0, e.rule_name]);
+      }
+      expect([slip(txn(), []).why, slipFor(txn(), opts, undefined, false).why]).toEqual(["", ""]);
+    });
   });
   it("category is left out where it means nothing (a card payment)", () => {
     expect(slip(txn({ txn_type: "PAYMENT" })).category).toBe("");
@@ -216,15 +249,28 @@ describe("slip: type, tone and the label / value grid", () => {
 });
 
 describe("the question before a delete", () => {
-  const row = { type: "Purchase", name: "BigBasket", amount: "₹1,234.50", date: "10 Dec 2026", emiMonths: null as number | null };
+  const row = { type: "Purchase", name: "BigBasket", amount: "₹1,234.50", date: "10 Dec 2026", emiMonths: null as number | null, fromFile: false };
   const ask = (o = {}, log: string[] = []) => deleteView(h, { ...row, ...o }, () => log.push("cancel"), () => log.push("delete"));
+  const line = (v: El): string => words(all(v, (x) => x.attrs.id === "delete-line")[0]!);
   it("is a title, the target, one line and two buttons", () => {
     const v = ask();
     expect(text(tags(v, "h3")[0]!)).toBe("Delete this purchase?");
     expect(all(v, (x) => x.attrs.class === "del-target")[0]!.kids.map((k) => text(k))).toEqual(["BigBasket", "₹1,234.50", "10 Dec 2026"]);
-    expect(DELETE_LINE).toBe("Cannot be undone. Updates rewards and balances.");
-    expect(tags(v, "p").map(text).filter((t) => t === DELETE_LINE)).toHaveLength(1);
+    expect(line(v)).toBe("Cannot be undone. Changes the balances in Overview and the rewards in Rewards.");
+    expect(tags(v, "p").filter((p) => p.attrs.id === "delete-line")).toHaveLength(1);
     expect(tags(v, "button").map(text)).toEqual(["Cancel", "Delete"]);
+  });
+  it("a row of a file comes back when the file is imported again, so of that it does not say that it cannot be undone", () => {
+    expect(line(ask({ fromFile: true }))).toBe("Changes the balances in Overview and the rewards in Rewards. Importing its file again brings it back.");
+    expect(pageSrc).toContain("api.uploadCsv(uid, upload, undefined, true)"); // with the rows that were deleted: restore_deleted, api.py
+    for (const fromFile of [true, false]) expect(inBold(deleteLine(fromFile)).map((b) => placeOf(b)?.name)).toEqual(["Overview", "Rewards"]);
+  });
+  it("what was typed in is told by the reference the server makes for it; a payment and “Mark cleared” go the same way", () => {
+    expect(apiSrc).toContain(`txn_ref = t.txn_ref or f"${TYPED_REF}{uuid.uuid4().hex[:16]}"`);
+    expect(apiSrc.match(/_record_transaction\(store, con, user_id, /g)).toHaveLength(3); // an entry, a payment, a cycle that is cleared
+    expect([`${TYPED_REF}0f3a`, "csv-91c2d4e5f6a7b8c9", "B-0001", null].map((source_txn_ref) => isFromFile({ source_txn_ref }))).toEqual([false, true, true, true]);
+    expect(pageSrc).toContain("fromFile: isFromFile(t) };");
+    expect(pageSrc).not.toMatch(/\btxn_ref: /); // the form sends none of its own
   });
   it("still names the EMI plan that goes with a purchase", () => {
     expect(text(ask({ emiMonths: 6 }))).toContain("EMI plan · 6 months");

@@ -1,6 +1,8 @@
+/// <reference types="vite/client" />
 // System Health, end to end at the level of its parts: what a warning says and offers, and how fix, Undo and Dismiss
 // move it along. Rendered with the fake `h`, without a DOM.
 import { describe, expect, it, vi } from "vitest";
+import dqSrc from "./pages/dq.ts?raw";
 import { createDismissals, DISMISSED_LOG_LABEL, visibleItems } from "./dismissals";
 import { all, type El, h, press, tags, text } from "./fakeEl";
 import { plainCheck } from "./healthText";
@@ -42,6 +44,30 @@ describe("System Health wording", () => {
     expect(tags(err, "span").map(text)).toEqual(["Error"]);
     expect([err, warn].map((row) => [row.attrs.class, tags(row, "span")[0]!.attrs.class])).toEqual([["check-item tone-late", "badge tone-badge tone-late"], ["check-item tone-due", "badge tone-badge tone-due"]]); // a rail and a pill in its tone
     expect(text(warn)).toBe("Refund amountsWarningDismiss1 purchase was refunded for more than it cost.How to fix: On Transactions, delete the extra refund.");
+  });
+});
+
+describe("several buttons of one name", () => {
+  /** What the element that a button is described by says. */
+  const about = (view: El, b: El): string => text(all(view, (x) => x.attrs.id === b.attrs["aria-describedby"])[0]!);
+
+  it("every “Dismiss” is called that, by which the next one is found once one has gone, and is described by its own finding", () => {
+    const p = (name: string, detail: string) => plainCheck(check(name, detail)), on = { onDismiss: () => undefined };
+    const view = h("ul", null, findingRow<El>(h, p("REFUND_EXCEEDS_PURCHASE", "over_refunded_purchases=1"), "WARN", on), findingRow<El>(h, p(QUARANTINE_CHECK, "quarantined_rows=2"), "WARN", { ...on, subject: "Card “A”" }));
+    const buttons = tags(view, "button");
+    expect(buttons.map((b) => [text(b), b.attrs["aria-label"], about(view, b)])).toEqual([["Dismiss", undefined, "Refund amounts"], ["Dismiss", undefined, "Card “A”: Unreadable import rows"]]);
+  });
+
+  it("two rules that lack the same code have the same offer: each is described by its line", () => {
+    const view = fixOffers<El>(h, [mismatch, { ...mismatch, rule_id: "r2", rule_name: "Snacks", merchant: "KIOSK" }], () => undefined), buttons = tags(view, "button");
+    expect(buttons.map(text)).toEqual(Array(2).fill("Add MCC 5814 to rule"));
+    expect(buttons.map((b) => about(view, b).split(" on ")[0])).toEqual(["CAFE", "KIOSK"]);
+  });
+
+  it("“Dismiss all” says of which section, where there are two", () => {
+    const all_ = dismissalControls<El, string>(h, { activeCount: 2, log: [], describe: (heading) => ({ heading, text: "" }), onDismissAll: () => undefined, title: "setup-checks-title" }).dismissAll!;
+    expect([text(all_), all_.attrs["aria-describedby"]]).toEqual(["Dismiss all", "setup-checks-title"]);
+    for (const id of ["latest-update-title", "setup-checks-title"]) expect(dqSrc.split(`"${id}"`), id).toHaveLength(3); // on the heading and on the button
   });
 });
 

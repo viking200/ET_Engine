@@ -209,9 +209,10 @@ describe("a ledger entry", () => {
     expect(marks({ cap_status: "PARTIAL_CAP", settlement_status: "SETTLED" })[2]).toBe("Partial cap:due");
     expect(marks({ entry_type: "CLAWBACK", signed_reward_units: -5 })).toEqual(["Reversal:late", "", "Unsettled:"]);
   });
-  it("is quiet at zero, but still says why: a cap, or an exclusion", () => {
+  it("is quiet at zero, but still says why: a cap, an exclusion, or that no rule matched", () => {
     expect(marks({ signed_reward_units: 0, reward_rate_bps: 0 })).toEqual(["Accrual:", "", ""]);
     expect(marks({ signed_reward_units: 0, cap_status: "EXCLUDED" })).toEqual(["Accrual:", "Excluded", ""]);
+    expect(marks({ signed_reward_units: 0, reward_rate_bps: 0, match_type: "NONE", rule_name: null })).toEqual(["Accrual:", "No rule matched", ""]);
     expect(marks({ signed_reward_units: 0, cap_status: "CAPPED" })).toEqual(["Accrual:", "", "Capped:late"]);
     expect(entryTone(entry({ signed_reward_units: 0 }))).toBe("");
   });

@@ -3,11 +3,13 @@ import { forgetBudgetAlerts } from "./budgetAlerts";
 import { removeSavedDraft } from "./budgetDraft";
 import { createDayCatchUp } from "./dayCatchUp";
 import { isFailedRun, retryDiscards, tryAgain } from "./failedUpdate";
-import { type Callout, calloutFor, calloutView, openCount } from "./healthCallout";
+import { type Callout, calloutFor, calloutView, openCount, openWords } from "./healthCallout";
 import { createHealthFeed, healthCard, type HealthReading } from "./healthCard";
 import { forgetDismissals, setupChecks } from "./healthWarnings";
 import { BRAND_FIRST, BRAND_SECOND, CARD_MOTIF_SVG, ENTRY_FEATURES, ENTRY_TAGLINE, FEATURE_ICONS } from "./entry";
 import { createIntroGate, introStart } from "./entryIntro";
+import { ENTRY_HELP } from "./help";
+import { HELP_TITLE, openHelp } from "./helpView";
 import { createDirtyTracker, createHomeClick, createLeaveGuard, discardCopy, isModifiedClick, leaveCopy } from "./homeGuard";
 import { forgetOverviewAlerts } from "./overviewAlerts";
 import { keepFolds, sameControl } from "./pageKeep";
@@ -19,7 +21,7 @@ import { menuStep, profileMenu } from "./profileMenu";
 import {
   dedupeProfiles, duplicateWarning, findProfileByName, renameConflict, renameTakenMessage, takenProfile,
 } from "./profiles";
-import { CLOSE_ICON, createShellNav, DOCK_QUERY, MENU_ICON, NAV_ICONS, RAIL_ICON } from "./shellNav";
+import { CLOSE_ICON, createShellNav, DOCK_QUERY, HELP_ICON, MENU_ICON, NAV_ICONS, RAIL_ICON } from "./shellNav";
 import "./style.css";
 import { ApiError, api, describeError, isPublicDemo } from "./api";
 import { budgetFrame, renderBudget } from "./pages/budget";
@@ -33,9 +35,12 @@ import { QUARANTINE_ROUTE } from "./quarantineView";
 import { NO_BASE_CHECK } from "./setupView";
 import { barDelay, fitFrame, skeleton } from "./skeleton";
 import { type Ctx, type FrameCtx, theme, users } from "./state";
+import { setTextSize, type TextSize, textSizeOf } from "./textSize";
 import { type DarkLevel, levelChoice, modeButtonText } from "./themes";
+import { createTourMemory, forgetTours, OFFER_FROM, SLICES } from "./tour";
+import { partsOn, runTour, tourOffer } from "./tourView";
 import type { User } from "./types";
-import { busy, closeBeside, confirmDialog, field, focusQuietly, h, lastFocused, openModal, showTransition, textInput, toast, toastError, toastRun, todayIso } from "./ui";
+import { busy, closeBeside, confirmDialog, disclosure, field, focusQuietly, h, lastFocused, nameDialog, openModal, openSlip, readyBanner, showTransition, textInput, toast, toastError, toastRun, todayIso } from "./ui";
 
 type Page = (c: Ctx) => Promise<HTMLElement>;
 
@@ -82,7 +87,7 @@ let pendingGreeting: string | null = null;
 function registerForm(onDone: (u: User) => void, close?: () => void): HTMLElement {
   const f = h("form", { class: "form" });
   const name = textInput("display_name", "", { required: true, maxLength: 120, placeholder: "e.g. Personal or Demo Ledger" });
-  const warnHost = h("div", { class: "inline-warn-host", "aria-live": "polite" });
+  const warnHost = h("div", { class: "inline-warn-host" }); // what comes in here speaks up by itself (role="alert")
   const useExisting = (u: User) => { close?.(); switchTo(u); };
   const warn = (existing: User) => warnHost.replaceChildren(duplicateWarning<HTMLElement>(h, existing, useExisting));
   name.addEventListener("input", () => warnHost.replaceChildren());
@@ -135,7 +140,7 @@ async function verifyUsers(): Promise<User[]> {
   users.save(clean);
   for (const u of known) removeAvatar(u.user_id); // a pick from when there were avatars to pick
   // a profile the database no longer has keeps nothing here
-  for (const id of gone) { forgetDismissals(id); removeSavedDraft(id); forgetBudgetAlerts(id); forgetOverviewAlerts(id); removeAvatar(id); forgetShape(id); }
+  for (const id of gone) { forgetDismissals(id); removeSavedDraft(id); forgetBudgetAlerts(id); forgetOverviewAlerts(id); removeAvatar(id); forgetTours(id); forgetShape(id); }
   if (active && !clean.some((u) => u.user_id === active)) localStorage.removeItem("cc.activeUser");
   return clean;
 }
@@ -197,14 +202,15 @@ function welcome(known: User[], apiError?: unknown): void {
               svgArt(FEATURE_ICONS[f.icon], "feature-icon"),
               h("div", { class: "feature-body" }, h("strong", { class: "feature-title" }, f.title), h("p", { class: "feature-text" }, f.text))))),
           h("div", { class: "entry-card" },
-            apiError ? h("div", { class: "banner error" }, h("strong", null, describeError(apiError).title), ...describeError(apiError).lines.map((l) => h("div", null, l)),
+            apiError ? h("div", { class: "banner error", role: "alert" }, h("strong", null, describeError(apiError).title), ...describeError(apiError).lines.map((l) => h("div", null, l)),
               h("button", { class: "btn sm", onclick: () => void boot() }, "Retry")) : null,
             h("section", { class: "panel" },
               h("h2", null, known.length ? "Choose a profile" : "Create your profile"),
               h("p", { class: "muted" }, "Track card spend, EMIs and rewards. Everything is stored locally and scoped to the profile you pick."),
               known.length ? h("div", { class: "stack tight" }, known.map((u) => h("button", { class: "btn block", onclick: () => switchTo(u) }, u.display_name))) : null,
               h("h3", null, known.length ? "Or create another profile" : "New profile"),
-              registerForm(() => void boot())))))));
+              registerForm(() => void boot()),
+              disclosure(ENTRY_HELP.title, ...ENTRY_HELP.text.map((p) => h("p", null, p)))))))));
   app.replaceChildren(main);
   // The opening plays once per page load, on the first screen only: the wordmark starts big at the centre of the
   // viewport (measured here, before the animation class is on) and settles up into the hero spot.
@@ -223,13 +229,13 @@ function welcome(known: User[], apiError?: unknown): void {
 
 // --- shell -----------------------------------------------------------------------------------------
 /** The chip at the foot of the navigation panel (initials and name) and its menu (profileMenu.ts): switch profile, pick the dark
- *  level, add, rename or remove a profile. Opens on click only. `onRenamed` receives the server's updated profile after a
- *  successful rename. */
+ *  level and the text size, add, rename or remove a profile. Opens on click only. `onRenamed` receives the server's
+ *  updated profile after a successful rename. */
 function userMenu(user: User, all: User[], onRenamed: (u: User) => void): HTMLElement {
   const wrap = h("div", { class: "menu" });
-  const list = h("div", { class: "menu-list", role: "menu", "aria-label": "Profile and dark level", hidden: true });
+  const list = h("div", { class: "menu-list", role: "menu", "aria-label": "Profile menu", hidden: true });
   // The name is truncated with an ellipsis on the chip (the caret always shows); the menu lists it in full.
-  const trigger = h("button", { type: "button", class: "btn ghost menu-trigger", "aria-haspopup": "menu", "aria-expanded": "false" },
+  const trigger = h("button", { type: "button", class: "btn ghost menu-trigger", "aria-label": `${user.display_name}, profile menu`, "aria-haspopup": "menu", "aria-expanded": "false" },
     avatarMark<HTMLElement>(h, user.display_name),
     h("span", { class: "menu-name" }, user.display_name), h("span", { class: "menu-caret", "aria-hidden": "true" }, "▴"));
   const setOpen = (open: boolean) => {
@@ -261,9 +267,10 @@ function userMenu(user: User, all: User[], onRenamed: (u: User) => void): HTMLEl
     for (const b of list.querySelectorAll<HTMLElement>(picks)) b.setAttribute("aria-checked", String(b.dataset[key] === id));
   };
   const onLevel = (id: DarkLevel, from: Element): void => theme.setLevel(id, from.getBoundingClientRect());
+  const onSize = (id: TextSize): void => { setTextSize(id, document.documentElement); check(".size-pick", "size", id); };
   list.append(...profileMenu<HTMLElement>(h, {
-    user, others: all.filter((u) => u.user_id !== user.user_id), look: theme.get(),
-    onLevel,
+    user, others: all.filter((u) => u.user_id !== user.user_id), look: theme.get(), size: textSizeOf(document.documentElement),
+    onLevel, onSize,
     onSwitch: (u) => leave(() => switchTo(u))(),
     onAdd: leave(() => openModal("Add profile", (close) => registerForm(() => void boot(), close))),
     onRename: leave(() => openModal("Rename profile", (close) => renameForm(user, onRenamed, close))),
@@ -287,7 +294,7 @@ function userMenu(user: User, all: User[], onRenamed: (u: User) => void): HTMLEl
 function renameForm(user: User, onRenamed: (u: User) => void, close: () => void): HTMLElement {
   const f = h("form", { class: "form" });
   const name = textInput("display_name", user.display_name, { required: true, maxLength: 120 });
-  const warnHost = h("div", { class: "inline-warn-host", "aria-live": "polite" });
+  const warnHost = h("div", { class: "inline-warn-host" });
   const warn = (existing: User) => {
     warnHost.replaceChildren(h("div", { class: "inline-warn", role: "alert" }, h("span", null, renameTakenMessage(existing))));
     name.setAttribute("aria-invalid", "true");
@@ -336,6 +343,7 @@ function openPanel(build: (close: () => void) => HTMLElement): void {
   const dlg = h("dialog", { class: "dlg confirm-dlg" });
   const close = () => { if (dlg.open) dlg.close(); dlg.remove(); };
   dlg.append(build(close));
+  nameDialog(dlg);
   dlg.addEventListener("cancel", close);  // Esc: closing it first gives the focus back (as openModal)
   closeBeside(dlg, close);
   document.body.append(dlg);
@@ -382,6 +390,8 @@ function workspace(user: User): (confirmed: User) => Promise<void> {
   const content = h("main", { class: "content", id: "content", tabIndex: -1 });
   const links = h("nav", { class: "rail-nav", "aria-label": "Main" });
   const pageName = h("span", { class: "top-page" });
+  const heading = h("h1", { class: "sr-only" }); // of a page that shows none of its own (`oneHeading`)
+  const tourHost = h("div", { class: "tour-host layered" }); // where the tour of a page is offered: over it, under what is wrong
   const cardHost = h("div", { class: "health-host layered" });
 
   // The profile menu is rebuilt in place after a rename: `user` is the same object as ctx.user, so every closure
@@ -401,14 +411,16 @@ function workspace(user: User): (confirmed: User) => Promise<void> {
   const railLabel = h("span", { class: "rail-label" }, "Collapse");
   const railToggle = h("button", { type: "button", class: "rail-item rail-toggle", "aria-controls": "rail", onclick: () => nav.toggleRail() }, svgArt(RAIL_ICON, "rail-icon"), railLabel);
   const opener = h("button", { type: "button", class: "btn ghost menu-btn", "aria-label": "Open menu", "aria-haspopup": "dialog", "aria-controls": "rail", onclick: () => nav.show() }, svgArt(MENU_ICON, "rail-icon"));
+  const help = h("button", { type: "button", class: "rail-item", "aria-haspopup": "dialog", onclick: () => showHelp() }, svgArt(HELP_ICON, "rail-icon"), h("span", { class: "rail-label" }, "Help"));
   const tip = h("div", { class: "rail-tip", "aria-hidden": "true", hidden: true }); // for the eye: every control has its name anyway
   const rail = h("div", { class: "rail", id: "rail" },
     h("div", { class: "rail-head" }, // the drawer's: over the top bar, with the mark in the same place
       h("button", { type: "button", class: "btn ghost menu-btn", "aria-label": "Close menu", onclick: () => nav.close() }, svgArt(CLOSE_ICON, "rail-icon")),
       h("span", { class: "brand" }, ...wordmark())),
-    railToggle, links, h("div", { class: "rail-foot" }, menuHost), tip);
+    railToggle, links, h("div", { class: "rail-foot" }, help, menuHost), tip);
   const scrim = h("div", { class: "scrim", onclick: () => nav.close() });
   const work = h("div", { class: "work" }, calloutHost, content, cardHost);
+  work.prepend(heading); content.before(tourHost);
   const wide = window.matchMedia(DOCK_QUERY);
   const nav = createShellNav({
     docked: () => wide.matches,
@@ -465,6 +477,29 @@ function workspace(user: User): (confirmed: User) => Promise<void> {
     afterWrite: async (what: string, run: Parameters<Ctx["afterWrite"]>[1], note?: Parameters<Ctx["afterWrite"]>[2]): Promise<void> => { toastRun(run, what, note); await stage.draw("save"); },
   };
 
+  // --- the tour of a page (tour.ts, tourView.ts): of the one that is open, and only of that. It is offered the first time a page is come to that has
+  // something to show, until it is taken or turned down, and Help starts it at any time.
+  const tours = createTourMemory(uid), parts = (route: string): number => partsOn(content, SLICES[route]!).length;
+  /** What the focus was on has gone. */
+  const backToPage = (): void => { if (document.activeElement === document.body) content.focus({ preventScroll: true }); };
+  const startTour = (): void => {
+    const route = currentRoute();
+    tourHost.replaceChildren();
+    runTour({ page: content, bar: top, slices: SLICES[route]!, ended: (how) => { tours.keep(route, how); backToPage(); } });
+  };
+  const offerTour = (route: string): void => {
+    if (tours.of(route) || parts(route) < OFFER_FROM) return;
+    tourHost.replaceChildren(tourOffer<HTMLElement>(h, PAGE_NAMES[route]!, { start: startTour, no: () => { tours.keep(route, "skipped"); tourHost.replaceChildren(); backToPage(); } }));
+  };
+
+  /** Help, with the tour of the page that is open. */
+  const showHelp = (): void => openHelp<HTMLElement>({
+    h, page: () => PAGE_NAMES[currentRoute()]!, canTour: () => parts(currentRoute()) > 0,
+    closeDrawer: () => nav.close(),
+    open: (build, closed) => openSlip({ class: "slip help layered", "aria-labelledby": HELP_TITLE }, build, closed),
+    startTour,
+  });
+
   // Unsaved edits: real (trusted) typing / choosing inside a form or the CSV import panel of the current page, but for a
   // choice that the page keeps by itself (data-stays). Reset whenever a page is rendered or cleared. Whatever leads to
   // another page asks before throwing such edits away.
@@ -513,6 +548,7 @@ function workspace(user: User): (confirmed: User) => Promise<void> {
   /** What can be said of a page before anything is known of what is on it: its link, its name in the top bar and in the window's title. */
   function enter(route: string): void {
     pageName.textContent = PAGE_NAMES[route] ?? "";
+    heading.textContent = PAGE_NAMES[route] ?? "";
     document.title = `${PAGE_NAMES[route]} · ${BRAND}`;
     for (const b of links.querySelectorAll("a")) {
       const on = b.dataset.tab === (PARENT[route] ?? route);
@@ -522,11 +558,17 @@ function workspace(user: User): (confirmed: User) => Promise<void> {
     if (route === HOME) brandLink.setAttribute("aria-current", "page"); else brandLink.removeAttribute("aria-current");
   }
 
+  /** Every page has one main heading: its own where it shows one, else the one of the shell. It goes by what is there, because a page without a
+   *  card, or one that could not be loaded, may have none where it otherwise does. */
+  const oneHeading = (): void => { heading.hidden = !!content.querySelector("h1"); };
+
   /** Something of another page takes the place of what is there. Whoever was on a control that goes with it is taken to the new one. */
   function arrive(by: HTMLElement, around: () => void): void {
-    const inside = [content, calloutHost, cardHost].some((host) => host.contains(document.activeElement));
+    const inside = [content, calloutHost, tourHost, cardHost].some((host) => host.contains(document.activeElement));
     around();
+    tourHost.replaceChildren(); // it was about the page before
     content.replaceChildren(by);
+    oneHeading();
     if (inside && document.activeElement === document.body) content.focus({ preventScroll: true });
     if (toTop) window.scrollTo(0, 0);
     toTop = false;
@@ -557,12 +599,14 @@ function workspace(user: User): (confirmed: User) => Promise<void> {
       keepFolds(content, page);
       warn();
       content.replaceChildren(page);
+      oneHeading();
       window.scrollTo(0, y);
       if (inside) focusQuietly(same ?? content);
       menu?.click(); // the ⋮ that was open
     }
     dirty.reset(); // a freshly drawn page has no edits
     if (page.querySelector("form[data-typed]")) dirty.note({ isTrusted: true }, true); // but what was typed on the one before can be on it (Transactions)
+    if (how === "visit") offerTour(route); // with the page, in one step
   }
 
   function whole(route: string, page: HTMLElement, reading: HealthReading): void {
@@ -611,7 +655,7 @@ function workspace(user: User): (confirmed: User) => Promise<void> {
     healthCount.textContent = open ? String(open) : "";
     healthCount.classList.toggle("late", reading.env?.run?.status === "FAILED" || !!reading.env?.dq_failed);
     const link = healthCount.closest("a")!;
-    if (open) link.setAttribute("aria-label", `System Health, ${open} open`); else link.removeAttribute("aria-label");
+    if (open) link.setAttribute("aria-label", `System Health, ${openWords(reading, checks)}`); else link.removeAttribute("aria-label");
     nav.paint(); // the tooltip says it too
     showCallout(route === HEALTH ? null : calloutFor(reading, route === SETUP ? checks.filter((c) => c.code !== NO_BASE_CHECK) : checks));
   }
@@ -659,8 +703,10 @@ function workspace(user: User): (confirmed: User) => Promise<void> {
   const onSeen = (): void => void day.seen();
   document.addEventListener("visibilitychange", onSeen);
 
+  // a button, not a link to #content: that is an address, and none that the app knows
+  const skip = h("button", { type: "button", class: "btn skip", onclick: () => content.focus() }, "Skip to content");
   // the bar stays in view on long pages, with the theme button at its far right: the same corner as on the entry screen
-  const top = h("header", { class: "top" }, opener, brandLink, pageName, h("div", { class: "top-actions" }, themeButton()));
+  const top = h("header", { class: "top" }, skip, opener, brandLink, pageName, h("div", { class: "top-actions" }, themeButton()));
   endShell(); // a switch from an open drawer: the workspace before this one gives the page back
   let over = false;
   endShell = () => { over = true; stage.end(); nav.end(); wide.removeEventListener("change", nav.modeChanged); document.removeEventListener("keydown", onKey);
@@ -721,6 +767,7 @@ async function boot(): Promise<void> {
 }
 
 mountDemoNotice();
+readyBanner();
 void boot();
 
 // production / preview builds only: a service worker would get in the way of the dev server

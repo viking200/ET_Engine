@@ -271,6 +271,12 @@ describe("controls", () => {
     expect(on.toggle.mock.calls).toEqual([["categories"], ["categories"]]);
     expect(buttons(view(plan("READY", 5))).filter((b) => b.startsWith("Show"))).toEqual([]);
   });
+
+  it("the two lists can have a “Show more” each: they are told apart by the heading over them", () => {
+    const shown = view(plan("READY", 5, { categories: Array.from({ length: BUDGET_LIST + 1 }, (_, i) => cat(`GROUP ${i}`)), merchants: Array.from({ length: BUDGET_LIST + 1 }, (_, i) => shop(`SHOP ${i}`)) }));
+    const more = tags(shown, "button").filter((b) => text(b) === "Show more");
+    expect(more.map((b) => text(all(shown, (x) => x.attrs.id === b.attrs["aria-describedby"])[0]!))).toEqual(["Categories and priorities", "Sort merchants into categories"]);
+  });
 });
 
 describe("details dialog", () => {

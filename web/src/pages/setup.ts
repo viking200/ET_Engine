@@ -501,7 +501,7 @@ export async function renderSetup(ctx: Ctx): Promise<HTMLElement> {
     { label: c.is_active ? "Deactivate" : "Reactivate", run: () => toggleCard(ctx, c) },
     { label: "Delete…", danger: true, run: () => deleteCard(ctx, c, rules) },
   ]);
-  const ruleMenu = (r: Rule) => kebab(`Actions for ${r.rule_name}`, [
+  const ruleMenu = (r: Rule) => kebab(`Actions for ${r.rule_name}${cards.length > 1 ? ` on ${nameOf(r.card_id)}` : ""}`, [ // every card can have its “Base / Default Spend”
     { label: "Edit", run: () => openRule(ctx, parts, r) },
     { label: r.is_active ? "Deactivate" : "Reactivate", run: () => toggleRule(ctx, r) },
     { label: "Delete…", danger: true, run: () => deleteRule(ctx, r, nameOf(r.card_id)) },

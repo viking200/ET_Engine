@@ -162,19 +162,23 @@ export interface BudgetActions {
   health(): void;
 }
 
-const button = <N>(h: MakeEl<N>, label: string, key: string, onclick: () => void, o: { cls?: string; aria?: string; expanded?: boolean } = {}): N =>
-  h("button", { type: "button", class: `btn sm${o.cls ? ` ${o.cls}` : ""}`, dataset: { key }, "aria-label": o.aria, "aria-expanded": o.expanded === undefined ? undefined : String(o.expanded), onclick }, label);
+const button = <N>(h: MakeEl<N>, label: string, key: string, onclick: () => void, o: { cls?: string; aria?: string; about?: string; expanded?: boolean } = {}): N =>
+  h("button", { type: "button", class: `btn sm${o.cls ? ` ${o.cls}` : ""}`, dataset: { key }, "aria-label": o.aria, "aria-describedby": o.about, "aria-expanded": o.expanded === undefined ? undefined : String(o.expanded), onclick }, label);
 
 const choice = <N>(h: MakeEl<N>, key: string, aria: string, options: readonly (readonly [string, string])[], value: string, onPick: (v: string) => void, describedBy?: string): N =>
   h("select", { class: "filter-select", dataset: { key }, "aria-label": aria, "aria-describedby": describedBy, onchange: (e: Event) => onPick((e.currentTarget as HTMLSelectElement).value) },
     options.map(([v, label]) => h("option", { value: v, selected: v === value }, label)));
 
-/** The first few rows (and any that must be seen), and one button that shows the rest or puts them away. */
+/** The heading over one of the two short lists. */
+const listTitle = (name: BudgetList): string => `budget-${name}-title`;
+
+/** The first few rows (and any that must be seen), and one button that shows the rest or puts them away. Both lists can have it, so it is
+ *  described by the heading over its own. */
 function shortList<N>(h: MakeEl<N>, name: BudgetList, rows: N[], open: boolean, on: BudgetActions, mustSee: (i: number) => boolean = () => false): N[] {
   const short = rows.filter((_, i) => i < BUDGET_LIST || mustSee(i));
   return [h("ul", { class: "items" }, open ? rows : short),
     ...(rows.length > short.length ? [h("div", { class: "row end" },
-      button(h, open ? "Show less" : "Show more", `toggle:${name}`, () => on.toggle(name), { cls: "budget-outlined", expanded: open }))] : [])];
+      button(h, open ? "Show less" : "Show more", `toggle:${name}`, () => on.toggle(name), { cls: "budget-outlined", about: listTitle(name), expanded: open }))] : [])];
 }
 
 const fact = <N>(h: MakeEl<N>, label: string, value: string): N => h("div", { class: "fact" }, h("dt", null, label), h("dd", null, value));
@@ -221,7 +225,7 @@ function categoriesPanel<N>(h: MakeEl<N>, p: BudgetPlan, d: Draft, asked: Map<st
   const pending = openSuggestions(p, asked).length > 0;
   const committed = ([["EMI instalments", p.committed.emi_paise], ["Card fees", p.committed.fees_paise]] as const).filter(([, paise]) => paise);
   return h("section", { class: "panel budget-categories" },
-    h("div", { class: "row between wrap" }, h("h2", null, "Categories and priorities"),
+    h("div", { class: "row between wrap" }, h("h2", { id: listTitle("categories") }, "Categories and priorities"),
       pending ? button(h, APPLY_SUGGESTED, "apply", on.applySuggested, { cls: "budget-apply" }) : null),
     h("div", { class: "budget-order" }, h("span", { id: "budget-order-title" }, PRIORITY_ORDER), h("ul", { "aria-labelledby": "budget-order-title" },
       (["HIGH", "MEDIUM", "LOW"] as const).map((t) => h("li", { class: `tone-${TIER_TONE[t]}` }, h("strong", null, TIER_LABEL[t]), ` ${TIER_MEANS[t]}`)))),
@@ -242,7 +246,7 @@ function merchantsPanel<N>(h: MakeEl<N>, p: BudgetPlan, d: Draft, on: BudgetActi
         [["", m.moved ? AS_RECORDED : `${AS_RECORDED}: ${categoryLabel(m.category)}`], ...known.map((c) => [c, categoryLabel(c)] as const)],
         m.moved ? m.category : "", (v) => on.move(m.merchant, v)));
   };
-  return h("section", { class: "panel budget-merchants" }, h("h2", null, "Sort merchants into categories"), h("p", { class: "muted" }, MERCHANTS_NOTE),
+  return h("section", { class: "panel budget-merchants" }, h("h2", { id: listTitle("merchants") }, "Sort merchants into categories"), h("p", { class: "muted" }, MERCHANTS_NOTE),
     shortList(h, "merchants", p.merchants.map(row), d.open.merchants, on));
 }
 

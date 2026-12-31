@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import sampleTransactions from "../../tests/fixtures/sampleTransactionsTesting.csv?raw";
 import {
-  batchOf, batchPurchasesFor, buildRows, canAddUnlinked, cardsRewritten, detectMapping, detectRole, editorColumns, exportRefs,
+  AGAIN_NOTE, batchOf, batchPurchasesFor, buildRows, canAddUnlinked, cardsRewritten, detectMapping, detectRole, editorColumns, exportRefs,
   type ImportRow, linkValue, parseCsv, parseStatementAmount, parseStatementDate, pickLink, pinnedColumns, purchaseDatesOf,
-  type RecordedPurchases, refKey, resolveCard, SAMPLE_CSV, setSkip, setUnlinked, toEngineCsv, validateAll, validateRow, withRole,
+  type RecordedPurchases, REFERENCE_NOTE, refKey, resolveCard, SAMPLE_CSV, setSkip, setUnlinked, toEngineCsv, validateAll, validateRow, withRole,
 } from "./csvImport";
 
 const CARDS = ["C1", "C2"];
@@ -135,6 +135,32 @@ describe("toEngineCsv", () => {
     const out = toEngineCsv([validateRow({ ...rows[0]!, txn_type: "REFUND", ref_txn_id: "P1" }, CARDS), { ...rows[1]!, skip: true }]);
     expect(out.trim().split("\n")[1]).toMatch(/^C1,2026-01-03,20,REFUND,,Refund,,csv-[0-9a-f]{16},P1,,,,,$/);
     expect(out.trim().split("\n")).toHaveLength(2);
+  });
+});
+
+describe("a row that is imported again (AGAIN_NOTE, REFERENCE_NOTE)", () => {
+  /** What the server knows a row by, of the columns that are sent (`business_key`, bronze.py). */
+  const known = (line: string, head = "Date,Merchant,Description,Amount,Category,MCC"): string => { const [names, row] = csvOf(rowsOf(`${head}\n${line}`).rows); return ["card_id", "txn_date", "merchant", "amount", "txn_type", "txn_ref"].map((c) => row![names!.indexOf(c)]).join("|"); };
+
+  it("is another one once its date, merchant, description, amount or type is, and the old one with nothing but another category or MCC", () => {
+    const same = known("01/01/2026,Shop,Shoes,10,Shopping,5661");
+    expect(same).toMatch(/^C1\|2026-01-01\|Shop\|10\|PURCHASE\|csv-[0-9a-f]{16}$/);
+    for (const [what, line] of [["date", "02/01/2026,Shop,Shoes,10,Shopping,5661"], ["merchant", "01/01/2026,Shoe Shop,Shoes,10,Shopping,5661"], ["description", "01/01/2026,Shop,Blue shoes,10,Shopping,5661"], ["amount", "01/01/2026,Shop,Shoes,11,Shopping,5661"]] as const) {
+      expect(known(line), what).not.toBe(same);
+      expect(AGAIN_NOTE.split(" counts as new")[0], what).toContain(what);
+    }
+    for (const line of ["01/01/2026,Shop,Shoes,10,Clothes,5661", "01/01/2026,Shop,Shoes,10,Shopping,5812", "01/01/2026,Shop,Shoes,10,,"]) expect(known(line), line).toBe(same);
+    expect(AGAIN_NOTE).toMatch(/A new category or MCC alone is ignored\.$/);
+    const typed = (type: string): string => known(`01/01/2026,Shop,Shoes,10,${type}`, "Date,Merchant,Description,Amount,Type");
+    expect(typed("Fee")).not.toBe(typed("Purchase"));
+    expect(AGAIN_NOTE).toContain("amount or type you have changed counts as new");
+  });
+
+  it("with a reference of its own is known by that, and its description may change", () => {
+    const own = (line: string): string => known(line, "Date,Merchant,Description,Amount,Reference");
+    expect(own("01/01/2026,Shop,Shoes,10,B-1")).toBe(own("01/01/2026,Shop,Blue shoes,10,B-1"));
+    expect(own("01/01/2026,Shop,Shoes,10,B-1")).not.toBe(own("01/01/2026,Shop,Shoes,10,B-2"));
+    expect(REFERENCE_NOTE).toBe("A row with a Reference is known by that instead of its description.");
   });
 });
 

@@ -26,7 +26,51 @@ before their commit; all of that work is on `main`.
   that alert may go out again.
 - **Commit title:** `01dbf6b` (V3-6) keeps its original remote subject, `<commit-message>`. Deferred to PR/merge cleanup.
 
-## Two reports after Pass C (2026-12-29, uncommitted)
+## A tour on each page, three Help topics, notes where things happen (2026-12-31)
+The rework of the two sections below, from `.claude_reports/accessibility_help_tierlist.md`. **2352/2352 vitest** (2241 + 111, 68 files), typecheck and web build green; **187/187 pytest** in the four files that read
+web sources (the full suite was not run). Frontend only: no SQL, config, contract or service worker change. **Next:** a round by hand with a screen reader (NVDA) and on a phone, then a pull request to `main`.
+- **Each page has a tour of its own** (`tour.ts` has the words, `tourView.ts` runs it): Next, Skip, Escape. It is offered the first time someone comes to a page that has something to show, and "Help" starts it at any
+  time. It never leads to another page. What became of it is kept page by page in `cc.tour.<user_id>` and goes with the profile.
+- **Its parts are found by class or id on the page as it is.** Whoever renames one that `tour.ts` uses corrects it there: `tour.test.ts` looks for the name in the source, `pageTruth.test.ts` for the part on the drawn page,
+  in the order of the page.
+- **A place in `**bold**` is a promise:** "**Page → Section**" in a note has to be there (`placeOf` in `sourceTestUtil.ts`; `bold()` shows it). What a control changes on another page is said where it is used, and in the tour.
+- **Help has three topics:** how a purchase gets its reward; refunds and cap room; importing again, and Quarantine. The index of 31 entries is gone.
+- **Said where it is used:** the delete question tells an entry that was typed in (`api-…` reference) from a row of a file, which that file brings back; "View Details" says when no rule matched (the ledger has `APPLIED` and
+  0 then); and so do the type "Refund", "Add anyways", the import and "Mark cleared" with what they do.
+- **A row that is imported again:** without a reference of its own another date, merchant, amount, type **or description** makes it a second row (`exportRefs` puts the description into the reference it makes). Another category
+  or MCC alone changes nothing. Checked on the real engine.
+- **The text size is in every window again, for every profile** (it was limited to the installed app in `b3cc668`, so nobody found it in a tab): Small (scale 1), Default (1.1) and Larger (1.2). A kept "large" of before
+  reads as Default. `cc.shape` goes by the width of the window alone.
+- **The profile menu has two parts:** the profiles with their actions, then under a line how it looks (`.menu-display`: dark level, text size). In Light there is only the text size.
+- **A dialog in which nothing can be lost closes when the address changes** (`closeOnLeave` in `ui.ts`), before the leave guard looks: over a dialog it asks nobody.
+
+## Help and "Where do I find…?" (H1 to H7, 2026-12-29, committed `ff9a03c`, reworked above)
+From the same matrix as Accessibility below. **2241/2241 vitest** (2207 + 34, 67 files), typecheck and web build green; **187/187 pytest** in the four files that read web sources (the full suite was not run).
+Frontend only: no SQL, config, contract or service worker change.
+- **"Help" stands at the foot of the panel, over the profile** (`helpView.ts`). It is a button and no page: no address, no icon in `NAV_ICONS`. It opened a dialog on the page that is open: folded answers, then
+  31 entries, each with one place to go to (now: the tour of the page and three topics). It remembers nothing.
+- **The words are plain data in `help.ts`, and `help.test.ts` holds them to the app:** a name in “quotes” has to be a whole string in the source, the control of an entry has to be on the page it leads to, and the numbers
+  (7 days, 80%, 75%, 90%, 10 rules, 1,000 rows, 5 MB) are compared with the code. Whoever renames a control or changes one of these corrects the text with it.
+- **What is picked is gone to once the dialog has closed, not before** (`openHelp`): while one is open, `createLeaveGuard` asks nobody about unsaved edits and the way there ends without a word. In a narrow window the drawer closes first.
+- **Never load it lazily:** the service worker keeps only the files that `index.html` names.
+- The entry screen has no panel, so "Your profile is not listed?" is folded under its form. Quarantine says under its title that a corrected row stays in the list.
+- With reduced motion the dimming behind a small dialog no longer fades either; behind View Details and a Quarantine row it still did.
+
+## Accessibility (A1 to A9, 2026-12-29, committed `9d32e99`)
+From `.claude_reports/accessibility_coverage_matrix.md`. **2207/2207 vitest** (2135 + 72, 66 files), typecheck and web build green; **187/187 pytest** in the four files that read web sources
+(the full suite was not run). Frontend only: no SQL, config, contract or service worker change. No screen reader, Safari or Firefox was tried.
+- **Text size** (`textSize.ts`): Default, Large and Larger in the profile menu, kept as `cc.textSize`, on `<html>` as `data-text` (set by `index.html` before the first paint). The root size is
+  `calc(93.75% * var(--text-scale, 1))`, so the size the browser is set to counts too. **Sizes belong in rem.** Since 2026-12-31 it is Small, Default and Larger (see above).
+- **A tone has a shape besides its colour** (`--mark`): circle, triangle for due, square for late, dash for a cap period that has ended. Who sets the colours of a tone sets its shape; who draws a mark
+  writes `clip-path: var(--mark, circle(50%))`. "Unsettled" has its own triangle. The count on System Health is square once an error is in it.
+- **Buttons of one name are told apart by `aria-describedby`, never by `aria-label`:** after a redraw `pageKeep.ts` finds a control again by its name.
+- **What is read out** stands in a `role="status"` line that stays while its words change (`spokenLine`, `historySaid`, the summary of an import). Do not make such a line anew in a redraw. Errors have `role="alert"`.
+- **Names:** `nameDialog` (numbered ids, two dialogs can be open), `table(label, …)`, and `field()`, which names a box by its label alone and describes it with the hint. Every page has one `<h1>`: the shell has a
+  hidden one for those without (`oneHeading` in `main.ts`). "Skip to content" is a button, because `#content` would be an address nobody knows.
+- **High contrast:** what only a tint, a fill or a shadow says has a line or the system's own colours in `@media (forced-colors: active)`. Try it with Edge's `--force-high-contrast`; the emulation in DevTools forces no colour.
+- **The card on the entry screen** sways once and rests.
+
+## Two reports after Pass C (2026-12-29, committed `3acd323`)
 **2135/2135 vitest** (2133 + 2, 64 files), typecheck and web build green. Frontend only; pytest was not run.
 - **"Next payment" with the wrong month:** not reproduced, and its code is unchanged. Month, amount and date are read from one row (`oldestUnpaid`); the reported data now has two regression tests.
 - **"Set category…" lists:** they take their own place on every width (about two and a half rows) and move the notice and the buttons down. Nothing lies under them any more.

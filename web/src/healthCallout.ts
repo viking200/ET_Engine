@@ -33,6 +33,13 @@ const finding = (p: PlainCheck, fixed: boolean, subject = ""): Finding =>
 export const openCount = (r: HealthReading, checks: readonly ConfigCheck[]): number =>
   Math.max(r.env?.run?.status === "FAILED" ? 1 : 0, (r.health?.failing.length ?? 0) + (r.health?.warnings.length ?? 0) + checks.length);
 
+/** The same in words, for the link the number is on: what is wrong first, then what is only worth a look. "" when nothing is open. */
+export function openWords(r: HealthReading, checks: readonly ConfigCheck[]): string {
+  const errors = r.health?.failing.length ?? 0, warnings = (r.health?.warnings.length ?? 0) + checks.length;
+  const found = [errors ? plural(errors, "error") : "", warnings ? plural(warnings, "warning") : ""].filter(Boolean).join(", ");
+  return [r.env?.run?.status === "FAILED" ? "update failed" : "", found ? `${found} open` : ""].filter(Boolean).join(", ");
+}
+
 /** `checks`: the setup checks still open that the page does not name itself. Null when there is nothing to say. */
 export function calloutFor(r: HealthReading, checks: readonly ConfigCheck[]): Callout | null {
   const run = r.env?.run, warnings = r.health?.warnings ?? [];

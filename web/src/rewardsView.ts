@@ -160,13 +160,16 @@ export function ledgerMeta(cards: Card[], r: LedgerRow, withCard = true): string
 
 const CAP_STATUS: Record<LedgerRow["cap_status"], string> = { APPLIED: "Applied", PARTIAL_CAP: "Partial cap", CAPPED: "Capped", EXCLUDED: "Excluded" };
 export const capStatusLabel = (s: LedgerRow["cap_status"]): string => CAP_STATUS[s];
+/** No rule matched. The server still has an entry then, of nothing at a rate of nothing, and calls that applied in full (gold.py). */
+export const unmatched = (r: Pick<LedgerRow, "match_type">): boolean => r.match_type === "NONE";
+export const NO_RULE = "No rule matched";
 
 export const TYPE_LABEL: Record<LedgerRow["entry_type"], string> = { ACCRUAL: "Accrual", CLAWBACK: "Reversal" };
 
 export interface EntryMarks {
   /** What it is: a dot and a word in the quiet line. */
   kind: { text: string; tone: Tone };
-  /** Why it gave nothing, where a rule says so: a word in the same line. */
+  /** Why it gave nothing, where a rule says so or none matched: a word in the same line. */
   aside: string;
   /** What a cap took off it, and that it is not settled yet (LEDGER_NOTE says when it is). Applied in full and settled have none. */
   flags: { text: string; tone: Tone }[];
@@ -175,7 +178,7 @@ export function entryMarks(r: LedgerRow): EntryMarks {
   const flags: EntryMarks["flags"] = [];
   if (r.cap_status === "CAPPED" || r.cap_status === "PARTIAL_CAP") flags.push({ text: capStatusLabel(r.cap_status), tone: r.cap_status === "CAPPED" ? "late" : "due" });
   if (r.settlement_status === "UNSETTLED" && r.signed_reward_units !== 0) flags.push({ text: "Unsettled", tone: "" }); // nothing given, nothing to settle
-  return { kind: { text: TYPE_LABEL[r.entry_type], tone: entryTone(r) }, aside: r.cap_status === "EXCLUDED" ? capStatusLabel("EXCLUDED") : "", flags };
+  return { kind: { text: TYPE_LABEL[r.entry_type], tone: entryTone(r) }, aside: r.cap_status === "EXCLUDED" ? capStatusLabel("EXCLUDED") : unmatched(r) ? NO_RULE : "", flags };
 }
 
 /** Settled as the server has it (silver.py `is_settled`): the statement an entry is on is paid. So the newest entries are not. */

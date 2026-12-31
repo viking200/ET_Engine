@@ -107,12 +107,15 @@ describe("opening animation styling (style.css)", () => {
   });
 });
 
-describe("floating card illustration (style.css)", () => {
-  it("hovers with translateY and a slight rotate, 3.6s ease-in-out, forever, on the compositor", () => {
-    const motif = rule(".entry-motif");
-    expect(motif).toMatch(/animation:\s*card-float\s+3600ms\s+ease-in-out\s+infinite/);
+describe("card illustration (style.css)", () => {
+  it("sways once, for 3.6s, with translateY and a slight rotate, on the compositor; then it rests, so nothing has to stop it", () => {
+    const motif = rule(".entry-motif"), [, ms, times] = /animation:\s*card-float\s+(\d+)ms\s+ease-in-out\s+(\S+);/.exec(motif)!;
+    expect([Number(ms), times]).toEqual([3600, "1"]);
+    expect(Number(ms) * Number(times)).toBeLessThan(5000); // from five seconds on motion needs a way to stop it
+    expect(css).not.toMatch(/card-float[^;{}]*infinite/);
     expect(motif).toContain("will-change: transform");
     const frames = keyframes("card-float");
+    expect(frames).toContain("0%, 100% { transform: translateY(0) rotate(0deg); }"); // it ends where it stays, and under reduced motion is there from the start
     expect(new Set(props(frames))).toEqual(new Set(["transform"]));
     expect(frames).toContain("translateY");
     expect(frames).toContain("rotate");

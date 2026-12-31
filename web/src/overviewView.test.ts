@@ -82,7 +82,14 @@ describe("which statements are listed at once", () => {
     expect(olderWords([paid])).toEqual({ show: "Show 1 older paid statement", hide: "Hide older paid statements", tone: "" });
     expect(olderWords([paid, paid])).toEqual({ show: "Show 2 older paid statements", hide: "Hide older paid statements", tone: "" });
     expect(olderWords([due])).toEqual({ show: "Show 1 older unpaid statement", hide: "Hide older unpaid statements", tone: "due" });
-    expect(olderWords([paid, due, late])).toEqual({ show: "Show 3 older statements, 2 of them unpaid", hide: "Hide older statements", tone: "late" });
+    expect(olderWords([paid, due, late])).toEqual({ show: "Show 3 older statements, 2 of them unpaid, 1 overdue", hide: "Hide older statements", tone: "late" });
+  });
+
+  it("what is overdue in it is said in words, exactly where the colour says so; a paid one never is, however old", () => {
+    const paid = statement({ ...PAID, due_date: "2026-01-09" }), due = statement(), late = statement({ due_date: "2026-12-09" }), part = statement({ due_date: "2026-11-09", payment_status: "PARTIALLY_PAID" });
+    expect([[late], [late, part], [late, due, due], [paid, late, part], [paid, due]].map((rows) => olderWords(rows).show)).toEqual(["Show 1 older unpaid statement, overdue", "Show 2 older unpaid statements, all overdue",
+      "Show 3 older unpaid statements, 1 overdue", "Show 3 older statements, 2 of them unpaid, 2 overdue", "Show 2 older statements, 1 of them unpaid"]);
+    for (const rows of [[paid], [due], [late], [paid, due], [paid, late], [due, late], [paid, due, late]]) { const { show, tone } = olderWords(rows); expect(show.includes("overdue"), show).toBe(tone === "late"); }
   });
 });
 
@@ -146,7 +153,7 @@ describe("the page of several cards, drawn for real", () => {
   it("a card that is a year behind lists its three newest statements; the rest is one press away, and said to be unpaid", async () => {
     const el = await draw([named("d", "Digi"), named("e", "Echo")], [...behind("d", 12), statement({ card_id: "e", ...PAID })]), panel = el.querySelector(".statements")!, fold = panel.querySelector(".show-all")!;
     expect(panel.querySelector(".cycles")!.children.map((li) => words(li.querySelector("strong")))).toEqual(["Nov 2026", "Oct 2026", "Sep 2026"]);
-    expect([fold.open, fold.querySelectorAll("li").length, fold.querySelector("summary")!.className, words(fold.querySelector("summary"))]).toEqual([false, 9, "tone-late", "Show 9 older unpaid statementsHide older unpaid statements of Digi"]);
+    expect([fold.open, fold.querySelectorAll("li").length, fold.querySelector("summary")!.className, words(fold.querySelector("summary"))]).toEqual([false, 9, "tone-late", "Show 9 older unpaid statements, all overdueHide older unpaid statements of Digi"]);
     expect(fold.querySelectorAll(".cycle-act button")).toHaveLength(9); // each can still be paid by itself
   });
 
@@ -185,6 +192,25 @@ describe("the page of several cards, drawn for real", () => {
     keepFolds(before as unknown as ParentNode, after as unknown as ParentNode);
     expect([heads(after, ".hero"), details(after, "Axis").open, details(after, "Echo").open]).toEqual([["Echo", "Axis"], true, false]);
     expect(after.querySelectorAll(".cycle-act button").map((b) => b.getAttribute("aria-label"))).toEqual(["Mark cleared: Nov 2026, Echo"]);
+  });
+
+  it("the older statements stay unfolded when what is said of them changes: the last overdue one in it was paid, or all of them were", async () => {
+    const cards = [named("d", "Digi"), named("e", "Echo")], open = (el: FakeElement): FakeElement => el.querySelectorAll(".show-all").find((f) => words(f).includes("Digi"))!, said = (el: FakeElement): string => words(open(el).querySelector(".when-closed"));
+    const rows = behind("d", 6), before = await draw(cards, [...rows, statement({ card_id: "e" })]);
+    expect([said(before), open(before).open]).toEqual(["Show 3 older unpaid statements, all overdue", false]);
+    open(before).open = true;
+    for (const [paid, words_] of [[1, "Show 3 older statements, 2 of them unpaid, 2 overdue"], [3, "Show 3 older paid statements"]] as const) {
+      const after = await draw(cards, [...rows.map((r, i) => (i >= rows.length - paid ? { ...r, ...PAID } : r)), statement({ card_id: "e" })]);
+      keepFolds(before as unknown as ParentNode, after as unknown as ParentNode);
+      expect([said(after), open(after).open], words_).toEqual([words_, true]);
+    }
+  });
+
+  it("its tables have a name each, and with several cards say whose they are", async () => {
+    const names = (el: FakeElement): (string | null)[] => el.querySelectorAll("table").map((t) => t.getAttribute("aria-label"));
+    expect(names(await draw([named("a", "Axis"), named("e", "Echo")], [statement({ card_id: "a" }), statement({ card_id: "e" })]))).toEqual(["Statement details of Axis", "Statement details of Echo"]);
+    expect(names(await draw([named("a", "Axis")], [statement({ card_id: "a" })]))).toEqual(["Statement details"]);
+    expect(pageSrc).toContain('table<EmiRow>("EMI instalments", [');
   });
 });
 

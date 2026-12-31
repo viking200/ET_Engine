@@ -56,10 +56,10 @@ export async function renderDq(ctx: Ctx): Promise<HTMLElement> {
     const controls = dismissalControls<HTMLElement, ConfigCheck>(h, {
       activeCount: warnings.length, log,
       describe: (c) => ({ heading: `${c.subject}: ${plainConfigCheck(c).title}`, text: plainConfigCheck(c).problems.join(" ") }),
-      onDismissAll: dismissAll(setupChecks, SETUP_CHECKS_LABEL, warnings),
+      onDismissAll: dismissAll(setupChecks, SETUP_CHECKS_LABEL, warnings), title: "setup-checks-title",
     });
     return h("section", { class: "panel" },
-      h("div", { class: "row between wrap" }, h("h2", null, setupHeading(shown.length)), controls.dismissAll),
+      h("div", { class: "row between wrap" }, h("h2", { id: "setup-checks-title" }, setupHeading(shown.length)), controls.dismissAll),
       h("p", { class: "muted" }, "Cards and rules whose names or settings look inconsistent. Saving still works; review when convenient."),
       shown.length
         ? h("ul", { class: "check-list" }, shown.map((c) => findingRow<HTMLElement>(h, plainConfigCheck(c), c.severity,
@@ -86,12 +86,12 @@ export async function renderDq(ctx: Ctx): Promise<HTMLElement> {
   const controls = dismissalControls<HTMLElement, DqWarning>(h, {
     activeCount: warnings.length, log: latestUpdate.log(uid),
     describe: (w) => ({ heading: plainCheck(w.check).title, text: plainCheck(w.check).problems.join(" ") }),
-    onDismissAll: dismissAll(latestUpdate, LATEST_UPDATE_LABEL, warnings),
+    onDismissAll: dismissAll(latestUpdate, LATEST_UPDATE_LABEL, warnings), title: "latest-update-title",
   });
   const status = runBadge(run.status, warnings.length), tone = badgeTone(status.kind);
   return h("div", { class: page }, head(), receipts,
     h("section", { class: "panel" },
-      h("div", { class: "row between wrap" }, h("h2", null, LATEST_UPDATE_LABEL), h("span", { class: `badge tone-badge${tone ? ` tone-${tone}` : ""}` }, status.label)),
+      h("div", { class: "row between wrap" }, h("h2", { id: "latest-update-title" }, LATEST_UPDATE_LABEL), h("span", { class: `badge tone-badge${tone ? ` tone-${tone}` : ""}` }, status.label)),
       h("p", { class: "muted" }, updatedAt(run)),
       run.status === "FAILED" ? h("div", null,
         h("p", { class: "warn-text" }, `${FAILED_TITLE} ${FAILED_LEAD}`),

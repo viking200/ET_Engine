@@ -36,6 +36,12 @@ export function prefillRefundAmount(current: string, lastPrefill: string, remain
   return prefillText(current, lastPrefill, paiseToInput(remainingPaise));
 }
 
+// --- what a refund does to the reward (gold.py works it out) -----------------------------------------
+/** Under the type of an entry, while it is a refund. */
+export const REFUND_NOTE = "Takes the reward of the purchase back in proportion, on the date of the refund: **Rewards → Reward ledger**. Its cap gets that room back, for later purchases only.";
+/** On a row of a file whose refund is added without its purchase ("Add anyways"). */
+export const UNLINKED_NOTE = "Without its purchase it takes back the usual reward for this merchant, in **Rewards → Reward ledger**. No cap gets room back.";
+
 // --- linked original purchase: autofill, override signalling, lock ---------------------------------
 
 /** The editable fields a refund copies from its original purchase. */

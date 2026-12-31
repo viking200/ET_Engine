@@ -287,6 +287,14 @@ export interface RecordedPurchase { date: string; refundable: number }
 export type RecordedPurchases = ReadonlyMap<string, RecordedPurchase>;
 const datesOf = (recorded: RecordedPurchases): PurchaseDates => new Map([...recorded].map(([k, v]) => [k, v.date]));
 
+// --- the same row again ----------------------------------------------------------------------------------
+/** What becomes of a file that is imported again, at the top of the import. The server knows a row by its card, date, merchant, amount, type and
+ *  reference (`business_key`, bronze.py), and `exportRefs` makes the reference of a row that has none out of its description as well. So with one
+ *  of these changed it is another row, and with nothing but another category or MCC it is the one that is here, as it is. */
+export const AGAIN_NOTE = "Rows that are here already are not added twice. One whose date, merchant, description, amount or type you have changed counts as new: delete the old one first, in **Transactions → Transaction history**. A new category or MCC alone is ignored.";
+/** The exception to it, beside the columns a file can have. */
+export const REFERENCE_NOTE = "A row with a Reference is known by that instead of its description.";
+
 // --- refunds against purchases of the same file or recorded ones ----------------------------------------
 const isReady = (r: ImportRow): boolean => !r.skip && !r.issues.length;
 const exportable = (r: ImportRow): boolean => isReady(r) && r.amount_paise !== null && !!r.txn_type;
