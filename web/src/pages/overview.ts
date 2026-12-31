@@ -1,7 +1,7 @@
 import { done } from "../actionToast";
 import { ApiError, api } from "../api";
 import {
-  amountDueTone, balanceView, byUrgency, canMarkCleared, type CardCycles, CREDIT_NOTE, cycleFacts, cycleLabel, cycleStatusLabel, cycleTone,
+  amountDueTone, balanceView, byUrgency, canMarkCleared, type CardCycles, CLEARED_NOTE, CREDIT_NOTE, cycleFacts, cycleLabel, cycleStatusLabel, cycleTone,
   type DueSummary, dueSummary, type Fact, groupCycles, olderWords, pastDue, payOffAmount, rowFacts, shortDate, splitStatements, type Tone,
 } from "../cycleView";
 import { NO_STATEMENTS, updateFailed } from "../failedUpdate";
@@ -217,8 +217,7 @@ function clearButton(ctx: Ctx, r: CycleSummary, all: CycleSummary[], card: strin
     void busy(e.currentTarget as HTMLButtonElement, async () => {
       const amount = payOffAmount(all, r);
       const earlier = amount > r.outstanding_paise ? " Older unpaid statements are settled first." : "";
-      if (!(await confirmDialog(`Mark ${label} as cleared?`,
-        `Records a payment of ${formatPaise(amount)} today, covering the ${label} statement.${earlier}`, "Record payment"))) return;
+      if (!(await confirmDialog(`Mark ${label} as cleared?`, `Records a payment of ${formatPaise(amount)} today.${earlier}`, "Record payment", false, CLEARED_NOTE))) return;
       try {
         const res = await api.clearCycle(ctx.user.user_id, r.card_id, r.billing_cycle);
         if (res.already_cleared) toast("info", `${label} is already paid`);

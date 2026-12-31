@@ -37,7 +37,7 @@ function split(selector: string, by: "," | " "): string[] {
   }
   return parts.map((p) => p.trim()).filter(Boolean);
 }
-/** One element against a selector without spaces: a tag, classes, an id, attributes, :not(), :is() and :checked. */
+/** One element against a selector without spaces: a tag, classes, an id, attributes, :not(), :is(), :nth-of-type() and :checked. */
 function fits(el: FakeElement, one: string): boolean {
   const pieces = one.match(/^[\w-]+|[.#][\w-]+|\[[^\]]+\]|:[\w-]+(?:\((?:[^()]|\([^()]*\))*\))?/g) ?? [];
   if (pieces.join("") !== one) throw new Error(`fakeDom does not know “${one}”`);
@@ -48,6 +48,8 @@ function fits(el: FakeElement, one: string): boolean {
     if (p === ":checked") return el.checked;
     const inside = /^:(not|is)\((.*)\)$/.exec(p);
     if (inside) return el.matches(inside[2]!) === (inside[1] === "is");
+    const nth = /^:nth-of-type\((\d+)\)$/.exec(p);
+    if (nth) return el.parentNode?.children.filter((x) => x.tagName === el.tagName)[Number(nth[1]) - 1] === el;
     if (p[0] === ":") throw new Error(`fakeDom does not know “${p}”`);
     return el.tagName === p.toUpperCase();
   });
@@ -98,7 +100,11 @@ export class FakeElement extends FakeNode {
       const steps = split(one, " ");
       if (!fits(this, steps.pop()!)) return false;
       let at: FakeElement | null = this.parentNode;
-      while (steps.length && at) { if (fits(at, steps[steps.length - 1]!)) steps.pop(); at = at.parentNode; }
+      while (steps.length && at) {
+        const parent = steps.at(-1) === ">" && !!steps.pop(); // the very next one up, or any
+        if (fits(at, steps.at(-1)!)) steps.pop(); else if (parent) return false;
+        at = at.parentNode;
+      }
       return !steps.length;
     });
   }
@@ -107,6 +113,11 @@ export class FakeElement extends FakeNode {
   querySelector(selector: string): FakeElement | null { return this.querySelectorAll(selector)[0] ?? null; }
 
   getBoundingClientRect(): FakeElement["box"] { return this.box; }
+  /** None for what is hidden, or in a fold that is closed. */
+  getClientRects(): FakeElement["box"][] {
+    for (let x: FakeElement | null = this; x; x = x.parentNode) if (x.hidden || (x.parentNode?.tagName === "DETAILS" && !x.parentNode.open && x.tagName !== "SUMMARY")) return [];
+    return [this.box];
+  }
   getAnimations(): never[] { return []; } // nothing moves here
   /** Of a form: its boxes by name. */
   get elements(): { namedItem(name: string): FakeElement | null } { return { namedItem: (name) => this.querySelectorAll("input, select").find((x) => x.name === name) ?? null }; }
@@ -139,7 +150,7 @@ export class FakePage {
     body: this.body, createElement: (tag: string) => new FakeElement(tag, this), createTextNode: (s: string) => new FakeNode(s),
     querySelector: (s: string) => this.body.querySelector(s), querySelectorAll: (s: string) => this.body.querySelectorAll(s),
   });
-  readonly window = Object.assign(new Listeners(), { location: { hostname: "localhost" }, innerWidth: 1280, innerHeight: 800, scrollY: 0, scrollTo: (): void => undefined, matchMedia: () => ({ matches: false, addEventListener: (): void => undefined }) });
+  readonly window = Object.assign(new Listeners(), { location: { hostname: "localhost" }, innerWidth: 1280, innerHeight: 800, scrollY: 0, scrollTo: (): void => undefined, scrollBy: (_x: number, _y: number): void => undefined, matchMedia: () => ({ matches: false, addEventListener: (): void => undefined }) });
   /** As a browser has it: an element that goes, is hidden or is switched off loses the focus for good, and nobody has it then. */
   get active(): FakeElement {
     const f = this.focused;

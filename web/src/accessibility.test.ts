@@ -3,6 +3,7 @@
 // marks, the names of dialogs and boxes, what is read out, and high contrast. What only one page has is in that page's own tests.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { css, media, rule, ruleIn } from "./cssTestUtil";
+import { CLEARED_NOTE } from "./cycleView";
 import { type FakeElement, type FakePage, fakePage } from "./fakeDom";
 import mainSrc from "./main.ts?raw";
 import { forgetPanel } from "./profileActions";
@@ -91,6 +92,14 @@ describe("a page as it is heard (ui.ts)", () => {
       const answer = ui.confirmDialog("Mark Sep 2026 as cleared?", "Records a payment of ₹5.00 today."), [dlg] = dialogs();
       expect([pointed(dlg!, "aria-labelledby"), pointed(dlg!, "aria-describedby")]).toEqual(["Mark Sep 2026 as cleared?", "Records a payment of ₹5.00 today."]);
       dlg!.querySelector("button")!.click(); await answer;
+    });
+
+    it("what a yes changes on another page is part of that description, in quieter words, with the place in bold", async () => {
+      const answer = ui.confirmDialog("Mark Sep 2026 as cleared?", "Records a payment of ₹5.00 today.", "Record payment", false, CLEARED_NOTE), [dlg] = dialogs();
+      expect(pointed(dlg!, "aria-describedby").replaceAll("\u00a0", " ")).toBe(`Records a payment of ₹5.00 today.${CLEARED_NOTE.replaceAll("**", "")}`);
+      expect([dlg!.querySelectorAll("p").map((p) => p.className), dlg!.querySelector("p.muted strong")!.textContent]).toEqual([["", "muted"], "adds a repayment in Transactions\u00a0→ Transaction history"]);
+      dlg!.querySelectorAll("button").at(-1)!.click();
+      expect(await answer).toBe(true);
     });
 
     it("so are the forms for a profile, and forgetting and deleting one", () => {

@@ -1,6 +1,7 @@
 import { runToast, type ToastKind, type ToastNote, withNote } from "./actionToast";
 import { describeError } from "./api";
 import { BANNER_LEAVE_MS, createBannerSlot } from "./banner";
+import { bold } from "./bold";
 import { type ComboOption, comboMatches } from "./combo";
 import { menuStep } from "./profileMenu";
 import { createSlide } from "./slide";
@@ -221,10 +222,11 @@ export function nameDialog(dlg: HTMLDialogElement): void {
   dlg.setAttribute("aria-labelledby", heading.id);
 }
 
-/** A question. Cancel, Escape and a click beside it all mean no. */
-export function confirmDialog(title: string, body: string, okLabel = "Confirm", danger = false): Promise<boolean> {
+/** A question. Cancel, Escape and a click beside it all mean no. `note`: what a yes changes on another page, the place in **bold**. */
+export function confirmDialog(title: string, body: string, okLabel = "Confirm", danger = false, note = ""): Promise<boolean> {
   return new Promise((resolve) => {
-    const says = h("p", { id: freshId("dialog-text") }, body), dlg = h("dialog", { class: "dlg", "aria-describedby": says.id }); // the focus goes to Cancel, past the words
+    const says = h("div", { id: freshId("dialog-text") }, h("p", null, body), note ? h("p", { class: "muted" }, bold<HTMLElement>(h, note)) : null);
+    const dlg = h("dialog", { class: "dlg", "aria-describedby": says.id }); // the focus goes to Cancel, past the words
     const done = (v: boolean) => { dlg.close(); dlg.remove(); resolve(v); };
     dlg.append(h("h3", null, title), says,
       h("div", { class: "row end" },
@@ -270,9 +272,18 @@ export function openSlip(attrs: Attrs, build: (close: () => void) => HTMLElement
   dlg.addEventListener("close", () => { dlg.remove(); closed(); }, { once: true });
   dlg.addEventListener("cancel", (e) => { e.preventDefault(); close(); });
   if (beside) closeBeside(dlg, close);
+  if (beside) closeOnLeave(dlg);
   document.body.append(dlg);
   dlg.showModal();
   requestAnimationFrame(() => requestAnimationFrame(() => { if (!closing) dlg.classList.add("open"); }));
+}
+
+/** Closes a dialog in which nothing can be lost as soon as the address changes (Back, say), at once and before anyone acts on that. It would
+ *  stay over another page otherwise; and over a dialog nobody is asked whether what is typed on the page may go (createLeaveGuard). */
+function closeOnLeave(dlg: HTMLDialogElement): void {
+  const gone = (): void => dlg.close();
+  window.addEventListener("hashchange", gone, true);
+  dlg.addEventListener("close", () => window.removeEventListener("hashchange", gone, true), { once: true });
 }
 
 // --- form helpers -------------------------------------------------------------------------------

@@ -35,8 +35,10 @@ import { QUARANTINE_ROUTE } from "./quarantineView";
 import { NO_BASE_CHECK } from "./setupView";
 import { barDelay, fitFrame, skeleton } from "./skeleton";
 import { type Ctx, type FrameCtx, theme, users } from "./state";
-import { setTextSize, type TextSize, textSizeOf } from "./textSize";
+import { INSTALLED, setTextSize, type TextSize, textSizeOf } from "./textSize";
 import { type DarkLevel, levelChoice, modeButtonText } from "./themes";
+import { createTourMemory, forgetTours, OFFER_FROM, SLICES } from "./tour";
+import { partsOn, runTour, tourOffer } from "./tourView";
 import type { User } from "./types";
 import { busy, closeBeside, confirmDialog, disclosure, field, focusQuietly, h, lastFocused, nameDialog, openModal, openSlip, readyBanner, showTransition, textInput, toast, toastError, toastRun, todayIso } from "./ui";
 
@@ -138,7 +140,7 @@ async function verifyUsers(): Promise<User[]> {
   users.save(clean);
   for (const u of known) removeAvatar(u.user_id); // a pick from when there were avatars to pick
   // a profile the database no longer has keeps nothing here
-  for (const id of gone) { forgetDismissals(id); removeSavedDraft(id); forgetBudgetAlerts(id); forgetOverviewAlerts(id); removeAvatar(id); forgetShape(id); }
+  for (const id of gone) { forgetDismissals(id); removeSavedDraft(id); forgetBudgetAlerts(id); forgetOverviewAlerts(id); removeAvatar(id); forgetTours(id); forgetShape(id); }
   if (active && !clean.some((u) => u.user_id === active)) localStorage.removeItem("cc.activeUser");
   return clean;
 }
@@ -227,8 +229,8 @@ function welcome(known: User[], apiError?: unknown): void {
 
 // --- shell -----------------------------------------------------------------------------------------
 /** The chip at the foot of the navigation panel (initials and name) and its menu (profileMenu.ts): switch profile, pick the dark
- *  level or the text size, add, rename or remove a profile. Opens on click only. `onRenamed` receives the server's updated profile after a
- *  successful rename. */
+ *  level (and in the installed app the text size), add, rename or remove a profile. Opens on click only. `onRenamed` receives the server's
+ *  updated profile after a successful rename. */
 function userMenu(user: User, all: User[], onRenamed: (u: User) => void): HTMLElement {
   const wrap = h("div", { class: "menu" });
   const list = h("div", { class: "menu-list", role: "menu", "aria-label": "Profile menu", hidden: true });
@@ -267,7 +269,7 @@ function userMenu(user: User, all: User[], onRenamed: (u: User) => void): HTMLEl
   const onLevel = (id: DarkLevel, from: Element): void => theme.setLevel(id, from.getBoundingClientRect());
   const onSize = (id: TextSize): void => { setTextSize(id, document.documentElement); check(".size-pick", "size", id); };
   list.append(...profileMenu<HTMLElement>(h, {
-    user, others: all.filter((u) => u.user_id !== user.user_id), look: theme.get(), size: textSizeOf(document.documentElement),
+    user, others: all.filter((u) => u.user_id !== user.user_id), look: theme.get(), size: window.matchMedia(INSTALLED).matches ? textSizeOf(document.documentElement) : null,
     onLevel, onSize,
     onSwitch: (u) => leave(() => switchTo(u))(),
     onAdd: leave(() => openModal("Add profile", (close) => registerForm(() => void boot(), close))),
@@ -383,12 +385,13 @@ function openDelete(user: User): void {
  *  what comes back does, once the profile is confirmed. */
 function workspace(user: User): (confirmed: User) => Promise<void> {
   introGate.take(false, false); // a workspace is the first screen: the entry opening will not play later
-  const uid = user.user_id, shape = createShape(uid, () => window.innerWidth, undefined, () => textSizeOf(document.documentElement)), reads = createReads(uid, READS, { heard: (name, rows) => shape.counted(name, rows) });
+  const uid = user.user_id, shape = createShape(uid, () => window.innerWidth), reads = createReads(uid, READS, { heard: (name, rows) => shape.counted(name, rows) });
   const calloutHost = h("div", { class: "callout-host layered" });
   const content = h("main", { class: "content", id: "content", tabIndex: -1 });
   const links = h("nav", { class: "rail-nav", "aria-label": "Main" });
   const pageName = h("span", { class: "top-page" });
   const heading = h("h1", { class: "sr-only" }); // of a page that shows none of its own (`oneHeading`)
+  const tourHost = h("div", { class: "tour-host layered" }); // where the tour of a page is offered: over it, under what is wrong
   const cardHost = h("div", { class: "health-host layered" });
 
   // The profile menu is rebuilt in place after a rename: `user` is the same object as ctx.user, so every closure
@@ -417,8 +420,8 @@ function workspace(user: User): (confirmed: User) => Promise<void> {
     railToggle, links, h("div", { class: "rail-foot" }, help, menuHost), tip);
   const scrim = h("div", { class: "scrim", onclick: () => nav.close() });
   const work = h("div", { class: "work" }, calloutHost, content, cardHost);
-  work.prepend(heading);
-  const wide = window.matchMedia(DOCK_QUERY);
+  work.prepend(heading); content.before(tourHost);
+  const wide = window.matchMedia(DOCK_QUERY), installed = window.matchMedia(INSTALLED);
   const nav = createShellNav({
     docked: () => wide.matches,
     dialogOpen: () => !!document.querySelector("dialog[open]"),
@@ -474,17 +477,27 @@ function workspace(user: User): (confirmed: User) => Promise<void> {
     afterWrite: async (what: string, run: Parameters<Ctx["afterWrite"]>[1], note?: Parameters<Ctx["afterWrite"]>[2]): Promise<void> => { toastRun(run, what, note); await stage.draw("save"); },
   };
 
-  /** Help, about the page that is open. What is picked in it is gone to as with any link, so unsaved edits are asked about. */
+  // --- the tour of a page (tour.ts, tourView.ts): of the one that is open, and only of that. It is offered the first time a page is come to that has
+  // something to show, until it is taken or turned down, and Help starts it at any time.
+  const tours = createTourMemory(uid), parts = (route: string): number => partsOn(content, SLICES[route]!).length;
+  /** What the focus was on has gone. */
+  const backToPage = (): void => { if (document.activeElement === document.body) content.focus({ preventScroll: true }); };
+  const startTour = (): void => {
+    const route = currentRoute();
+    tourHost.replaceChildren();
+    runTour({ page: content, bar: top, slices: SLICES[route]!, ended: (how) => { tours.keep(route, how); backToPage(); } });
+  };
+  const offerTour = (route: string): void => {
+    if (tours.of(route) || parts(route) < OFFER_FROM) return;
+    tourHost.replaceChildren(tourOffer<HTMLElement>(h, PAGE_NAMES[route]!, { start: startTour, no: () => { tours.keep(route, "skipped"); tourHost.replaceChildren(); backToPage(); } }));
+  };
+
+  /** Help, with the tour of the page that is open. */
   const showHelp = (): void => openHelp<HTMLElement>({
-    h, route: currentRoute, names: PAGE_NAMES,
+    h, page: () => PAGE_NAMES[currentRoute()]!, canTour: () => parts(currentRoute()) > 0,
     closeDrawer: () => nav.close(),
     open: (build, closed) => openSlip({ class: "slip help layered", "aria-labelledby": HELP_TITLE }, build, closed),
-    goTo: (page) => { if (page === currentRoute()) window.scrollTo({ top: 0 }); else shared.go(page); },
-    openMenu: (spot) => {
-      nav.show(); // in a narrow window the profile is in the drawer
-      menuHost.querySelector<HTMLElement>('.menu-trigger[aria-expanded="false"]')?.click();
-      if (spot === "size") menuHost.querySelector<HTMLElement>('.size-pick[aria-checked="true"]')?.focus();
-    },
+    startTour,
   });
 
   // Unsaved edits: real (trusted) typing / choosing inside a form or the CSV import panel of the current page, but for a
@@ -551,8 +564,9 @@ function workspace(user: User): (confirmed: User) => Promise<void> {
 
   /** Something of another page takes the place of what is there. Whoever was on a control that goes with it is taken to the new one. */
   function arrive(by: HTMLElement, around: () => void): void {
-    const inside = [content, calloutHost, cardHost].some((host) => host.contains(document.activeElement));
+    const inside = [content, calloutHost, tourHost, cardHost].some((host) => host.contains(document.activeElement));
     around();
+    tourHost.replaceChildren(); // it was about the page before
     content.replaceChildren(by);
     oneHeading();
     if (inside && document.activeElement === document.body) content.focus({ preventScroll: true });
@@ -592,6 +606,7 @@ function workspace(user: User): (confirmed: User) => Promise<void> {
     }
     dirty.reset(); // a freshly drawn page has no edits
     if (page.querySelector("form[data-typed]")) dirty.note({ isTrusted: true }, true); // but what was typed on the one before can be on it (Transactions)
+    if (how === "visit") offerTour(route); // with the page, in one step
   }
 
   function whole(route: string, page: HTMLElement, reading: HealthReading): void {
@@ -694,9 +709,10 @@ function workspace(user: User): (confirmed: User) => Promise<void> {
   const top = h("header", { class: "top" }, skip, opener, brandLink, pageName, h("div", { class: "top-actions" }, themeButton()));
   endShell(); // a switch from an open drawer: the workspace before this one gives the page back
   let over = false;
-  endShell = () => { over = true; stage.end(); nav.end(); wide.removeEventListener("change", nav.modeChanged); document.removeEventListener("keydown", onKey);
+  endShell = () => { over = true; stage.end(); nav.end(); wide.removeEventListener("change", nav.modeChanged); installed.removeEventListener("change", renderMenu); document.removeEventListener("keydown", onKey);
     window.removeEventListener("beforeunload", onUnload); document.removeEventListener("visibilitychange", onSeen); endShell = () => undefined; };
   wide.addEventListener("change", nav.modeChanged);
+  installed.addEventListener("change", renderMenu); // a tab that is made the installed app goes on in a window of its own
   document.addEventListener("keydown", onKey);
   nav.paint();
   app.replaceChildren(top, scrim, h("div", { class: "shell" }, rail, work));

@@ -1,62 +1,48 @@
-// The Help dialog (help.ts has the words): short answers about the page it was opened on, folded so that they can be looked over, then where each
-// thing in the app is found. It remembers nothing: there is nothing to dismiss, so nothing can come back. Pure: elements are made through the `h`
-// passed in, and what is around it (the drawer, the dialog, the pages) is handed in by main.ts.
-import { type HelpEntry, type HelpTarget, INDEX, PROFILE_TOPICS, type Topic, TOPICS } from "./help";
-import { type ClickLike, isModifiedClick } from "./homeGuard";
+// The Help dialog (help.ts has the words): the way to the tour of the page that is open, then the answers, folded so that they can be looked over. It
+// remembers nothing and leads to no other page. Pure: elements are made through the `h` passed in, and what is around it (the drawer, the dialog, the
+// tour) is handed in by main.ts.
+import { bold } from "./bold";
+import { type Topic, TOPICS } from "./help";
 import type { MakeEl } from "./mccFix";
+import { TOUR_START } from "./tour";
 
 /** The heading of the dialog, which names it. */
 export const HELP_TITLE = "help-title";
-/** What the two entries without a page stand under. */
-export const PROFILE_MENU = "Profile menu";
 
-export interface HelpActions { close(): void; pick(to: HelpTarget): void }
+/** `tour`: starts the tour; null while the page has nothing to show. */
+export interface HelpActions { close(): void; tour: (() => void) | null }
 
 const folds = <N>(h: MakeEl<N>, topics: readonly Topic[]): N[] => topics.map((t) =>
-  h("details", { class: "disclosure" }, h("summary", null, t.title), h("div", { class: "disclosure-body" }, t.text.map((p) => h("p", null, p)))));
+  h("details", { class: "disclosure" }, h("summary", null, t.title), h("div", { class: "disclosure-body" }, t.text.map((p) => h("p", null, bold(h, p))))));
 
-/** One entry. A page is a real link, so that it can be opened beside this one; the whole row can be pressed (style.css). */
-const entryRow = <N>(h: MakeEl<N>, { want, at, to }: HelpEntry, on: HelpActions): N => h("li", { class: "help-row" },
-  "page" in to
-    ? h("a", { class: "help-go", href: `#/${to.page}`, onclick: (e: ClickLike) => { if (isModifiedClick(e)) return; e.preventDefault(); on.pick(to); } }, want)
-    : h("button", { type: "button", class: "help-go", onclick: () => on.pick(to) }, want),
-  h("span", { class: "help-at" }, at));
-
-/** `route`: the page that is open. `names`: what the app calls each page. */
-export function helpView<N>(h: MakeEl<N>, route: string, names: Readonly<Record<string, string>>, on: HelpActions): N {
-  const places = new Map<string, HelpEntry[]>();
-  for (const e of INDEX) { const place = "page" in e.to ? names[e.to.page]! : PROFILE_MENU; places.set(place, [...(places.get(place) ?? []), e]); }
+/** `page`: what the app calls the page that is open. */
+export function helpView<N>(h: MakeEl<N>, page: string, on: HelpActions): N {
   return h("div", { class: "help-card" },
     h("div", { class: "slip-head" },
-      h("div", { class: "slip-title" }, h("h3", { id: HELP_TITLE }, `Help: ${names[route]}`)),
+      h("div", { class: "slip-title" }, h("h3", { id: HELP_TITLE }, "Help")),
       h("button", { type: "button", class: "btn ghost slip-close", "aria-label": "Close", onclick: on.close }, "×")),
     h("div", { class: "help-body" },
-      folds(h, TOPICS[route] ?? []),
-      h("h4", null, "Your profile"), folds(h, PROFILE_TOPICS),
-      h("h4", null, "Where do I find…?"),
-      [...places].flatMap(([place, entries]) => [h("h5", null, place), h("ul", null, entries.map((e) => entryRow(h, e, on)))])));
+      h("h4", null, `This page: ${page}`),
+      h("div", { class: "help-tour" }, h("p", null, on.tour ? "A short tour shows what is here, one part at a time." : "There is nothing to show here yet."),
+        on.tour ? h("button", { type: "button", class: "btn primary", onclick: on.tour }, TOUR_START) : null),
+      h("h4", null, "How the pages work together"), folds(h, TOPICS)));
 }
 
 /** What Help needs of the app around it. */
 export interface HelpDeps<N> {
   h: MakeEl<N>;
-  route(): string;
-  names: Readonly<Record<string, string>>;
+  page(): string;
+  canTour(): boolean;
   /** The drawer that the Help button may be in. It goes first: then the focus is on the button that opens it, and comes back there. */
   closeDrawer(): void;
   /** Shows a dialog. `closed` is told once it has gone, and with it what kept the page out of reach. */
   open(build: (close: () => void) => N, closed: () => void): void;
-  goTo(page: string): void;
-  openMenu(spot: "size" | "profile"): void;
+  startTour(): void;
 }
 
-/** Opens Help. What is picked in it is gone to once the dialog has closed, and not before: while a dialog is open nobody is asked about unsaved
- *  edits, so the way there would end without a word (createLeaveGuard), and on a page without any it would change behind the dialog. */
+/** Opens Help. The tour starts once the dialog has closed, and not before: it is about the page, which is behind it. */
 export function openHelp<N>(d: HelpDeps<N>): void {
-  let picked: HelpTarget | null = null;
+  let tour = false;
   d.closeDrawer();
-  d.open((close) => helpView(d.h, d.route(), d.names, { close, pick: (to) => { picked = to; close(); } }), () => {
-    if (!picked) return;
-    if ("page" in picked) d.goTo(picked.page); else d.openMenu(picked.menu);
-  });
+  d.open((close) => helpView(d.h, d.page(), { close, tour: d.canTour() ? () => { tour = true; close(); } : null }), () => { if (tour) d.startTour(); });
 }

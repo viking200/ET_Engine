@@ -2,16 +2,18 @@
 // delete. Pure and display-only: it reads what the API already returns and writes nothing. Only things a person can read are shown:
 // no internal IDs, hashes, source files or raw paise. The elements are made through the `h` passed in, so they
 // render in tests without a DOM.
+import { bold } from "./bold";
 import { cycleLabel, type Tone } from "./cycleView";
 import { txnTone, TYPE_NAMES } from "./historyView";
 import { formatPaise } from "./money";
 import type { MakeEl } from "./mccFix";
+import { NO_RULE, unmatched } from "./rewardsView";
 import type { LedgerRow, SilverTxn } from "./types";
 
 /** What the history list adds to a transaction row (optional: the API returns them for every row, tests may not). */
 export type TxnRow = SilverTxn & Partial<{ txn_mcc_code: string | null; mcc_code: string | null }>;
 /** The reward-ledger columns used here. */
-export type LedgerEntry = Pick<LedgerRow, "txn_id" | "entry_type" | "rule_name" | "cap_status" | "signed_reward_paise" | "settlement_status">;
+export type LedgerEntry = Pick<LedgerRow, "txn_id" | "entry_type" | "match_type" | "rule_name" | "cap_status" | "signed_reward_paise" | "settlement_status">;
 
 // --- MCC badge ------------------------------------------------------------------------------------------------
 /** The code the purchase was entered with, else its merchant mapping's (the same order the reward ledger uses). */
@@ -37,6 +39,8 @@ export interface Slip {
   rewardStatus: string;
   /** What each ledger entry earned or reversed, and by which rule. */
   rewards: Line[];
+  /** Why there is no reward when no rule matched, and what would change that. "" when one did. */
+  why: string;
   /** Only what is active: an EMI plan, refunds recorded, or what a refund is of. Empty for an ordinary purchase. */
   extras: Line[];
   card: string; cycle: string; description: string;
@@ -45,6 +49,11 @@ export interface Slip {
 const ENTRY: Record<LedgerEntry["entry_type"], string> = { ACCRUAL: "Reward earned", CLAWBACK: "Reward reversed" };
 const CAP: Record<LedgerEntry["cap_status"], string> = { APPLIED: "Applied in full", PARTIAL_CAP: "Partly capped", CAPPED: "Capped", EXCLUDED: "Excluded" };
 const SETTLEMENT: Record<LedgerEntry["settlement_status"], string> = { UNSETTLED: "Not settled yet", SETTLED: "Settled" };
+/** Why there is nothing when no rule matched. */
+export const NO_RULE_WHY: Record<LedgerEntry["entry_type"], string> = {
+  ACCRUAL: "No active rule of this card covers it, so it earns nothing. A “Base / Default (everything else)” rule would: **Setup → Reward rules**.",
+  CLAWBACK: "No rule gave a reward for it, so there is nothing to take back.",
+};
 
 /** A dialog is about one row, so plain spend gets the accent with its tints there, not the bare rail of the list. */
 export function dialogTone(t: Pick<SilverTxn, "txn_type">): Tone {
@@ -59,7 +68,7 @@ export function slipFor(t: TxnRow, o: { title: string; date: string; cardName: s
   const rewards: Line[] = list.flatMap((e, i) => {
     const n = list.length > 1 ? ` ${i + 1}` : "";
     return [
-      { label: `Matched rule${n}`, value: e.rule_name || "—" },
+      { label: `Matched rule${n}`, value: unmatched(e) ? "None" : e.rule_name || "—" },
       { label: `${ENTRY[e.entry_type] ?? "Reward"}${n}`, value: formatPaise(e.signed_reward_paise) },
       // of a single entry these two are the reward status
       ...(list.length > 1 ? [{ label: `Cap status${n}`, value: cap(e) }, { label: `Settlement${n}`, value: settlement(e) }] : []),
@@ -79,8 +88,9 @@ export function slipFor(t: TxnRow, o: { title: string; date: string; cardName: s
   return {
     title: o.title, date: o.date, type: t.is_unlinked_refund ? `${TYPE_NAMES.REFUND} · unlinked` : TYPE_NAMES[t.txn_type], tone: dialogTone(t), amount: formatPaise(t.amount_paise),
     category: t.txn_type === "PURCHASE" || t.txn_type === "REFUND" ? t.category : "", mcc: mccBadgeText(t),
-    rewards, rewardStatus: list.length > 1 ? `${list.length} entries, listed below` : only ? `${cap(only)} · ${settlement(only)}`
+    rewards, rewardStatus: list.length > 1 ? `${list.length} entries, listed below` : only ? (unmatched(only) ? NO_RULE : `${cap(only)} · ${settlement(only)}`)
       : ledgerLoaded ? "No reward for this transaction" : "The rewards could not be loaded",
+    why: list.length === 1 && unmatched(only!) ? NO_RULE_WHY[only!.entry_type] : "",
     extras, card: o.cardName, cycle: cycleLabel(t.billing_cycle), description: t.description ?? "",
   };
 }
@@ -111,20 +121,28 @@ export function slipView<N>(h: MakeEl<N>, s: Slip, onClose: () => void): N {
       cell("Reward status", s.rewardStatus), cell("Cycle", s.cycle || "—")),
     s.rewards.length || s.extras.length ? h("div", { class: "slip-band" },
       s.rewards.length ? lines(h, s.rewards) : null,
+      s.why ? h("p", { class: "slip-why muted" }, bold(h, s.why)) : null,
       s.extras.length ? lines(h, s.extras) : null) : null);
 }
 
 // --- the question before a delete ------------------------------------------------------------------------------
-export const DELETE_LINE = "Cannot be undone. Updates rewards and balances.";
+/** What the server puts in front of the reference it makes for an entry that came without one (api.py): a purchase, refund or fee typed in here, a
+ *  payment, and what “Mark cleared” records. A row of a file has the reference of the file, or one made of the row (`exportRefs`, csvImport.ts). */
+export const TYPED_REF = "api-";
+export const isFromFile = (t: Pick<SilverTxn, "source_txn_ref">): boolean => !t.source_txn_ref?.startsWith(TYPED_REF);
+
+const DELETE_CHANGES = "Changes the balances in **Overview** and the rewards in **Rewards**.";
+/** What a delete means. A row of a file is not gone for good: importing the file again brings it back (`uploadCsv`, api.ts). */
+export const deleteLine = (fromFile: boolean): string => (fromFile ? `${DELETE_CHANGES} Importing its file again brings it back.` : `Cannot be undone. ${DELETE_CHANGES}`);
 
 /** What goes, in one line, and what that means, in another. An EMI plan goes with its purchase, so the line names it. */
-export function deleteView<N>(h: MakeEl<N>, t: { type: string; name: string; amount: string; date: string; emiMonths: number | null }, onCancel: () => void, onDelete: () => void): N {
+export function deleteView<N>(h: MakeEl<N>, t: { type: string; name: string; amount: string; date: string; emiMonths: number | null; fromFile: boolean }, onCancel: () => void, onDelete: () => void): N {
   return h("div", { class: "slip-card" },
     h("h3", { id: "delete-title" }, `Delete this ${t.type.toLowerCase()}?`),
     h("p", { class: "del-target" },
       h("strong", null, t.name), h("span", { class: "del-amount" }, t.amount), h("span", null, t.date),
       t.emiMonths ? h("span", { class: "badge category" }, `EMI plan · ${t.emiMonths} months`) : null),
-    h("p", { class: "del-line", id: "delete-line" }, DELETE_LINE),
+    h("p", { class: "del-line", id: "delete-line" }, bold(h, deleteLine(t.fromFile))),
     h("div", { class: "row end" },
       h("button", { type: "button", class: "btn", onclick: onCancel }, "Cancel"),
       h("button", { type: "button", class: "btn del-btn", onclick: onDelete }, "Delete")));

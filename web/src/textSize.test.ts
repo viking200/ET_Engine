@@ -1,11 +1,12 @@
 /// <reference types="vite/client" />
 import { describe, expect, it, vi } from "vitest";
 import indexHtml from "../index.html?raw";
-import { css, rule, THEME_RULES } from "./cssTestUtil";
+import { css, media, rule, THEME_RULES } from "./cssTestUtil";
 import type { KeyValueStore } from "./dismissals";
 import { all, type El, h, press, tags, text } from "./fakeEl";
 import mainSrc from "./main.ts?raw";
-import { DEFAULT_TEXT, isTextSize, setTextSize, TEXT_SIZE_KEY, TEXT_SIZES, type TextRoot, type TextSize, textSizeChoice, textSizeOf } from "./textSize";
+import shapeSrc from "./pageShape.ts?raw";
+import { DEFAULT_TEXT, INSTALLED, isTextSize, setTextSize, TEXT_SIZE_KEY, TEXT_SIZES, type TextRoot, type TextSize, textSizeChoice, textSizeOf } from "./textSize";
 
 const memory = (start: Record<string, string> = {}) => {
   const kept = new Map(Object.entries(start));
@@ -85,6 +86,26 @@ describe("how large each is (style.css)", () => {
   it("the scale is no token of a look, so it has a fallback where it is used", () => {
     for (const [look, tokens] of THEME_RULES) expect(tokens, look).not.toMatch(/--text-scale:/);
     for (const use of css.matchAll(/var\(--text-scale(.)/g)) expect(use[1]).toBe(",");
+  });
+});
+
+describe("where it counts: the app in a window of its own, never a tab", () => {
+  it("style.css and the menu go by the same words, and nothing else asks for a size", () => {
+    expect(INSTALLED).toBe("(display-mode: standalone)");
+    expect(css.match(/--text-scale: /g)).toHaveLength(2);
+    expect(media(INSTALLED).match(/--text-scale: /g)).toHaveLength(2); // both are in there: outside, a size that was picked changes nothing
+    expect(mainSrc).toContain("size: window.matchMedia(INSTALLED).matches ? textSizeOf(document.documentElement) : null,");
+  });
+
+  it("a tab that is made the installed app, or goes back to being a tab, has its menu made anew", () => {
+    expect(mainSrc).toContain("installed = window.matchMedia(INSTALLED);");
+    expect(mainSrc).toContain("installed.addEventListener(\"change\", renderMenu);");
+    expect(mainSrc).toContain("installed.removeEventListener(\"change\", renderMenu);");
+  });
+
+  it("the pages keep no shape by it: what is kept of them goes by the width of the window alone", () => {
+    expect(mainSrc).toContain("createShape(uid, () => window.innerWidth)");
+    expect(shapeSrc).not.toMatch(/text|size of the words|dataset/i);
   });
 });
 

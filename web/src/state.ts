@@ -11,6 +11,7 @@ import { profileKey } from "./profiles";
 import { createThemeFader } from "./themeFade";
 import { type Box, createThemeRevealer } from "./themeReveal";
 import { canvasOf, type DarkLevel, DEFAULT_LEVEL, isDarker, isDarkLevel, isMode, type Look, otherMode } from "./themes";
+import { forgetTours } from "./tour";
 import type { RunPayload, User } from "./types";
 
 // Local-device users only (no passwords). The API has no "list users" route, so the registry of users known to
@@ -41,6 +42,7 @@ export const users = {
     forgetBudgetAlerts(id);  // with its "Notify me" choice and what was sent
     forgetOverviewAlerts(id);  // and Overview's
     removeAvatar(id);  // and an avatar it may have picked when there were some
+    forgetTours(id);  // and which tours it has had
     forgetShape(id);  // and how large its pages were
   },
   activeId: (): string | null => localStorage.getItem(ACTIVE_KEY),

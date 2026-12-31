@@ -4,14 +4,19 @@
 // that answers as the real one does: 1,000 rows at most from an offset on, its run in every envelope, and not a word when there are more.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import bronzeSrc from "../../src/cc_engine/bronze.py?raw";
+import { AGAIN_NOTE, REFERENCE_NOTE } from "./csvImport";
+import { CLEARED_NOTE } from "./cycleView";
 import { type FakeElement, type FakePage, fakePage } from "./fakeDom";
 import { createHealthFeed } from "./healthCard";
 import { createReads, READS } from "./pageReads";
 import { createShape } from "./pageShape";
+import { REFUND_NOTE, UNLINKED_NOTE } from "./refund";
+import { inBold, placeOf } from "./sourceTestUtil";
 import type { Ctx } from "./state";
+import { OFFER_FROM, SLICES } from "./tour";
 
 type Row = Record<string, unknown>;
-interface Db { status: string | null; cards: Row[]; cycles: Row[]; emi: Row[]; transactions: Row[]; ledger: Row[]; caps: Row[]; merchants: Row[]; rules: Row[]; mappings: Row[] }
+interface Db { status: string | null; cards: Row[]; cycles: Row[]; emi: Row[]; transactions: Row[]; ledger: Row[]; caps: Row[]; merchants: Row[]; rules: Row[]; mappings: Row[]; checks: Row[]; config: Row[]; refused: Row[]; plan: Row }
 
 const settle = (): Promise<void> => new Promise((go) => { setTimeout(go, 0); });
 let page: FakePage, db: Db, asked: string[], sent: Row[], hold: ((path: string, answer: () => void) => boolean) | null, onRun: () => void;
@@ -41,20 +46,23 @@ async function answer(url: string, init?: RequestInit): Promise<Response> {
     case "/reward-rules": return Response.json(db.rules);
     case "/merchant-map": return Response.json(db.mappings);
     case "/merchants": return Response.json(db.merchants);
-    case "/config-checks": case "/mcc-mismatches": return Response.json([]);
+    case "/config-checks": return Response.json(db.config);
+    case "/mcc-mismatches": return Response.json([]);
+    case "/quarantine": return list(db.refused);
+    case "/budget-plan": return Response.json(db.plan);
     case "/gold/cycle-summary": return list(db.cycles);
     case "/silver/emi-schedules": return list(db.emi);
     case "/silver/transactions": return list(db.transactions);
     case "/gold/reward-ledger": return list(db.ledger);
     case "/gold/cap-usage": return list(db.caps);
-    case "/gold/dq-results": return list([]);
+    case "/gold/dq-results": return list(db.checks);
     default: throw new Error(`nobody answers ${path}`);
   }
 }
 
 beforeEach(() => {
   page = fakePage();
-  db = { status: "SUCCESS", cards: [], cycles: [], emi: [], transactions: [], ledger: [], caps: [], merchants: [], rules: [], mappings: [] };
+  db = { status: "SUCCESS", cards: [], cycles: [], emi: [], transactions: [], ledger: [], caps: [], merchants: [], rules: [], mappings: [], checks: [], config: [], refused: [], plan: {} };
   asked = []; sent = []; told = []; hold = null; onRun = () => undefined;
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-28T10:00:00") });
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => undefined, removeItem: () => undefined });
@@ -66,13 +74,13 @@ afterEach(async () => { // what a page still has on its way comes while there is
   vi.useRealTimers(); vi.unstubAllGlobals();
 });
 
-type Route = "overview" | "transactions" | "rewards" | "health" | "setup";
+type Route = "overview" | "transactions" | "rewards" | "budget" | "setup" | "health" | "quarantine";
 /** What was said of each save: the acknowledgement, how its update went, and any remark. */
 let told: unknown[] = [];
 /** The page of this route, whole, drawn from what the server says now. `refresh` draws it once more, and so does a save: with the same `desk`. */
 async function open(route: Route, desk = new Map<string, unknown>()): Promise<FakeElement> {
-  const [o, t, r, d, s] = await Promise.all([import("./pages/overview"), import("./pages/transactions"), import("./pages/rewards"), import("./pages/dq"), import("./pages/setup")]);
-  const render = { overview: o.renderOverview, transactions: t.renderTransactions, rewards: r.renderRewards, health: d.renderDq, setup: s.renderSetup }[route], parts: Promise<unknown>[] = [];
+  const [o, t, r, b, s, d, q] = await Promise.all([import("./pages/overview"), import("./pages/transactions"), import("./pages/rewards"), import("./pages/budget"), import("./pages/setup"), import("./pages/dq"), import("./pages/quarantine")]);
+  const render = { overview: o.renderOverview, transactions: t.renderTransactions, rewards: r.renderRewards, budget: b.renderBudget, setup: s.renderSetup, health: d.renderDq, quarantine: q.renderQuarantine }[route], parts: Promise<unknown>[] = [];
   const now = createReads("u1", READS).drawing(true, () => undefined), feed = createHealthFeed({ dqResults: () => now.read("update"), mccMismatches: () => now.read("mcc"), configChecks: () => now.read("checks") });
   const ctx = { user: { user_id: "u1", display_name: "U" }, desk, shape: createShape("u1", () => 1280, { getItem: () => null, setItem: () => undefined, removeItem: () => undefined }), read: now.read, confirmed: now.confirmed,
     health: () => feed.read("u1"), later: (p: Promise<unknown>) => { parts.push(p); }, go: () => undefined, refresh: async () => { await open(route, desk); },
@@ -792,5 +800,130 @@ describe("a history row (Transactions)", () => {
     const el = await open("transactions");
     expect(el.querySelectorAll(".txn-item").map((li) => li.querySelectorAll(".txn-tags").map(words))).toEqual([["OTHERMCC 5814"], ["OTHER"], []]);
     expect(words(el)).not.toContain("No MCC");
+  });
+});
+
+describe("the tour of each page (tour.ts)", () => {
+  const finding = (check_name: string, severity: string): Row => ({ run_id: "r1", check_name, layer: "SILVER", severity, passed: false, checked_rows: 5, failed_rows: 1, metric_bps: null, threshold_bps: null, detail: "over_refunded_purchases=1", checked_at: "2026-12-28T10:00:00" });
+  const entry = (n: number, units: number): Row => ({ ledger_id: `l${n}`, txn_id: `t${n}`, card_id: "a", txn_date: day(n), entry_type: "ACCRUAL", match_type: "ALL", merchant: `SHOP ${n}`, rule_name: "Base", mcc_code: null, signed_reward_units: units, cap_status: "APPLIED", settlement_status: "SETTLED" });
+  /** A profile that has a bit of everything. */
+  const lived = (): void => {
+    db.cards = [card("a", "Axis"), card("i", "Indigo")];
+    db.cycles = [...cyclesOf("a", 3), ...cyclesOf("i", 3)];
+    db.transactions = [purchase("a", 1), purchase("i", 2)];
+    db.ledger = [entry(1, 100), entry(2, 0)];
+    db.caps = [{ card_id: "a", cap_group: "g", cap_window_type: "MONTH", cap_window_key: "2026-12", cap_amount_paise: 50_000, accrued_paise: 1000, clawed_back_paise: 0, used_paise: 1000, remaining_paise: 49_000, rule_names: ["Base"], merchants: [], categories: [] }];
+    db.rules = [{ rule_id: "b", card_id: "a", rule_name: "Base", rule_type: "BASE", match_type: "ALL", match_value: null, reward_rate_bps: 100, reward_unit: "CASHBACK", is_capped: false, is_exclusion: false, is_active: true, priority: 100 }];
+    db.mappings = [mapping("m1", "CONTAINS", "SWIGGY", "DINING")];
+    db.checks = [finding("REFUND_EXCEEDS_PURCHASE", "WARN")];
+    db.config = [{ severity: "WARN", code: "NO_BASE_RULE", subject: "Indigo", detail: "no active base rule" }];
+    db.refused = [{ user_id: "u1", file_hash: "h", source_file: "dec.csv", source_row_number: 3, raw_record: "[\"a\"]", reason_code: "BAD_DATE", reason_detail: "txn_date", run_id: "r1", ingested_at: "2026-12-21T10:00:00" }];
+    const months = ["2026-10", "2026-11"].map((m) => ({ month: m, spent_paise: 500_000, emi_paise: 0, fees_paise: 0, included: true }));
+    db.plan = { run: { status: "SUCCESS", finished_at: null }, dq_failed: false, data_state: "PARTIAL_WINDOW", as_of: "2026-12-28", window: { months_requested: 3, complete_months: 2, used: ["2026-10", "2026-11"], excluded: [] }, months,
+      current_month: { month: "2026-12", spent_paise: 1000, emi_paise: 0, fees_paise: 0 }, target: null, confidence: { level: "LOW" }, floor: { state: "NOT_ENOUGH_HISTORY", paise: null, months_needed: 2 },
+      totals: { median_paise: 500_000, months_over_target: null, max_month: months[0] }, committed: { emi_paise: 0, fees_paise: 0 },
+      categories: [{ category: "DINING", tier: null, suggested_tier: "LOW", median_paise: 9000, lowest_paise: 7000, cap_room_paise: 2000, suggested_cap_paise: null, current_paise: 0, months: [] }], merchants: [{ merchant: "UNKNOWN", category: "OTHER", moved: false, spent_paise: 5000, current_paise: 0 }],
+      recommended: [], notes: [], gap: { total_paise: null, covered_paise: null, remaining_uncovered_gap_paise: null, target_to_close_paise: null, culprits: [] }, savings: { kind: "PAUSED", amount_paise: null } };
+  };
+  const spotOf = async (el: FakeElement, route: string): Promise<(FakeElement | null)[]> => { const view = await import("./tourView"); return SLICES[route]!.map((s) => view.spotOf(el as unknown as ParentNode, s) as unknown as FakeElement | null); };
+  const inOrder = (el: FakeElement): FakeElement[] => el.children.flatMap((c) => [c, ...inOrder(c)]);
+
+  it.each(Object.keys(SLICES) as Route[])("%s: every part is found on the page as it is drawn, and they come in the order of the page", async (route) => {
+    lived();
+    const el = await open(route), spots = await spotOf(el, route), all = inOrder(el);
+    expect(SLICES[route]!.filter((_, i) => !spots[i]).map((s) => s.title)).toEqual([]);
+    const order = spots.map((spot) => all.indexOf(spot!));
+    expect(SLICES[route]!.map((s, i) => [order[i], s.title])).toEqual(SLICES[route]!.map((s, i) => [order[i], s.title] as const).sort((x, y) => x[0]! - y[0]!));
+  });
+
+  it("a new profile is offered none where there is nothing to see yet; Setup, where it begins, has one", async () => {
+    db.status = null; // no update so far
+    db.plan = { run: null, dq_failed: false, data_state: "NO_HISTORY", as_of: "2026-12-28", window: { months_requested: 3, complete_months: 0, used: [], excluded: [] }, months: [], current_month: { month: "2026-12", spent_paise: 0, emi_paise: 0, fees_paise: 0 }, target: null, confidence: { level: "LOW" }, floor: { state: "NOT_ENOUGH_HISTORY", paise: null, months_needed: 4 }, totals: { median_paise: null, months_over_target: null, max_month: null }, committed: { emi_paise: null, fees_paise: null }, categories: [], merchants: [], recommended: [], notes: [], gap: { total_paise: null, covered_paise: null, remaining_uncovered_gap_paise: null, target_to_close_paise: null, culprits: [] }, savings: { kind: "PAUSED", amount_paise: null } };
+    const seen: Record<string, string[]> = {};
+    for (const route of Object.keys(SLICES) as Route[]) { const spots = await spotOf(await open(route), route); seen[route] = SLICES[route]!.filter((_, i) => spots[i]).map((s) => s.title); }
+    expect(seen).toEqual({ overview: [], transactions: [], rewards: [], quarantine: [], budget: ["Your target", "Save draft", "Notify me"], setup: ["Cards", "Reward rules", "Merchants"], health: ["Open Quarantine"] });
+    expect(OFFER_FROM).toBe(2); // so few parts are no tour: main.ts offers none then
+  });
+});
+
+describe("what a control changes elsewhere is said where it is used", () => {
+  /** As it is read: no asterisks, and the arrow is not parted from its page. */
+  const plain = (note: string): string => note.replaceAll("**", ""), read = (el: FakeElement): string => words(el).replaceAll("\u00a0", " ");
+  const bold = (el: FakeElement): string[] => el.querySelectorAll("strong").map(read);
+  const at = (el: FakeElement, id: string | null): FakeElement => el.querySelector(`#${id!.split(" ").at(-1)!}`)!;
+  const checkbox = (row: FakeElement, name: string): FakeElement => row.querySelectorAll("label").find((l) => words(l) === name)!.querySelector("input")!;
+
+  it("every place in bold is there", () => {
+    for (const note of [REFUND_NOTE, UNLINKED_NOTE, AGAIN_NOTE, CLEARED_NOTE]) { expect(inBold(note).length, note).toBeGreaterThan(0); for (const place of inBold(note)) expect(placeOf(place), place).not.toBeNull(); }
+  });
+
+  it("the type of an entry: what a refund does to the reward and to the cap, that a fee earns none, and nothing of a purchase", async () => {
+    db.cards = [card("one", "Everyday")]; db.transactions = [purchase("one", 5)];
+    const el = await open("transactions"), note = at(el, box(el, "txn_type").getAttribute("aria-describedby"));
+    expect([note.hidden, words(note)]).toEqual([true, ""]);
+    set(el, "txn_type", "REFUND"); await settle(); await settle();
+    expect([note.hidden, read(note), bold(note)]).toEqual([false, plain(REFUND_NOTE), ["Rewards → Reward ledger"]]);
+    set(el, "txn_type", "FEE");
+    expect([note.hidden, words(note)]).toEqual([false, "For card charges such as annual, late-payment or processing fees. Card fees earn 0% rewards / cashback."]);
+    set(el, "txn_type", "PURCHASE");
+    expect([note.hidden, words(note)]).toEqual([true, ""]);
+  });
+
+  it("an import: first of all what becomes of rows that are here already, and with the columns what a reference is for", async () => {
+    db.cards = [card("one", "Everyday")];
+    const el = await open("transactions");
+    button(el, "Import CSV")!.click();
+    const panel = el.querySelector(".import-panel")!, about = panel.querySelectorAll("p").find((p) => read(p) === plain(AGAIN_NOTE))!, all = panel.querySelectorAll("p, input");
+    expect(bold(about)).toEqual(["Transactions → Transaction history"]);
+    expect(all.indexOf(about)).toBeLessThan(all.findIndex((x) => x.type === "file"));
+    expect(words(panel.querySelectorAll("details").find((d) => words(d).startsWith("Supported columns"))!)).toContain(REFERENCE_NOTE);
+    expect(words(panel)).not.toMatch(/adds nothing/);
+  });
+
+  it("“Add anyways”: once it is ticked, what a refund without its purchase takes back", async () => {
+    db.cards = [card("one", "Everyday")];
+    const el = await open("transactions");
+    button(el, "Import CSV")!.click();
+    const file = el.querySelectorAll("input").find((x) => x.type === "file")! as FakeElement & { files: File[] };
+    file.files = [new File(["Date,Merchant,Debit,Credit\n11/01/2026,Amazon,,300.00"], "a.csv")]; file.fire("change"); for (let i = 0; i < 4; i++) await settle();
+    const row = (): FakeElement => el.querySelector(".flag-row")!, tick = (on: boolean): void => { const b = checkbox(row(), "Add anyways"); b.checked = on; b.fire("change"); };
+    set(row(), "type", "REFUND");
+    expect([row().querySelector(".flag-means"), checkbox(row(), "Add anyways").getAttribute("aria-describedby")]).toEqual([null, null]);
+    tick(true);
+    const means = at(row(), checkbox(row(), "Add anyways").getAttribute("aria-describedby"));
+    expect([read(means), bold(means)]).toEqual([plain(UNLINKED_NOTE), ["Rewards → Reward ledger"]]);
+    tick(false);
+    expect(row().querySelector(".flag-means")).toBeNull();
+  });
+
+  it("“Mark cleared”: before anything is sent, what it adds, where, and how that is undone", async () => {
+    db.cards = [card("one", "Everyday")]; db.cycles = cyclesOf("one", 3);
+    const el = await open("overview");
+    button(el, "Mark cleared")!.click(); await settle();
+    const d = dialog()!, about = at(d, d.getAttribute("aria-describedby"));
+    expect([words(d.querySelector("h3")!), read(about), bold(about)]).toEqual(["Mark Apr 2018 as cleared?", `Records a payment of ₹5,000.00 today.${plain(CLEARED_NOTE)}`, ["adds a repayment in Transactions → Transaction history"]]);
+    button(d, "Cancel")!.click(); await settle();
+    expect([dialog(), asked.filter((a) => !a.startsWith("GET"))]).toEqual([undefined, []]);
+  });
+
+  it("“Delete…”: that a row of a file comes back with the file, and what was typed in does not", async () => {
+    db.cards = [card("one", "Everyday")]; db.transactions = [purchase("one", 1), { ...purchase("one", 2), source_txn_ref: "api-0123456789abcdef" }];
+    const said: string[] = [], el = await open("transactions");
+    for (const row of [0, 1]) {
+      await action(el, row, "Delete…");
+      const d = dialog()!; said.push(read(at(d, d.getAttribute("aria-describedby"))));
+      button(d, "Cancel")!.click(); await new Promise((go) => { setTimeout(go, 220); });
+    }
+    expect(said).toEqual(["Changes the balances in Overview and the rewards in Rewards. Importing its file again brings it back.", "Cannot be undone. Changes the balances in Overview and the rewards in Rewards."]);
+  });
+
+  it("“View Details” of a purchase that no rule matched: that there is none, not that it was applied, and what to add", async () => {
+    db.cards = [card("one", "Everyday")]; db.transactions = [purchase("one", 3)];
+    db.ledger = [{ ledger_id: "l", txn_id: "one-3", card_id: "one", txn_date: day(3), entry_type: "ACCRUAL", match_type: "NONE", rule_name: null, cap_status: "APPLIED", signed_reward_paise: 0, signed_reward_units: 0, settlement_status: "UNSETTLED" }];
+    await action(await open("transactions"), 0, "View Details");
+    const said = read(dialog()!);
+    expect(said).toMatch(/Reward statusNo rule matched.*Matched ruleNone.*No active rule of this card covers it, so it earns nothing\. A “Base \/ Default \(everything else\)” rule would: Setup → Reward rules\./);
+    expect(said).not.toContain("Applied in full");
+    expect(words(await open("rewards"))).toMatch(/No rule matched/); // and so in the ledger
   });
 });

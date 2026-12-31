@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { KeyValueStore } from "./dismissals";
 import mainSrc from "./main.ts?raw";
 import { createShape, forgetShape, shapeKey } from "./pageShape";
-import type { TextSize } from "./textSize";
 
 const memory = (start: Record<string, string> = {}): KeyValueStore & { kept: Map<string, string> } => {
   const kept = new Map(Object.entries(start));
@@ -31,27 +30,6 @@ describe("how large the pages were", () => {
     shape.measured("setup", [900]);
     width = 1280;
     expect([shape.blocks("setup"), shape.blocks("overview")]).toEqual([[], []]);
-  });
-
-  it("and with text as large as it is now: after a change of size no page is given the heights of the other", () => {
-    let size: TextSize = "default";
-    const store = memory(), shape = createShape("u1", () => 1280, store, () => size), again = () => createShape("u1", () => 1280, store, () => size);
-    shape.measured("overview", [120]); shape.measured("setup", [300]);
-    size = "larger";
-    expect([shape.blocks("overview"), again().blocks("setup")]).toEqual([[], []]); // too low there, so the page would jump
-    shape.measured("overview", [144]);
-    expect([shape.blocks("overview"), again().blocks("overview"), again().blocks("setup")]).toEqual([[144], [144], []]); // after a reload too
-    expect(JSON.parse(store.kept.get(shapeKey("u1"))!)).toEqual({ width: 1280, text: "larger", counts: {}, heights: { overview: [144] } });
-    size = "default";
-    expect([shape.blocks("overview"), again().blocks("overview")]).toEqual([[], []]);
-    shape.measured("overview", [120]);
-    expect(JSON.parse(store.kept.get(shapeKey("u1"))!)).toEqual({ width: 1280, counts: {}, heights: { overview: [120] } }); // as it was kept before there were sizes
-    expect(mainSrc).toContain("createShape(uid, () => window.innerWidth, undefined, () => textSizeOf(document.documentElement))");
-  });
-
-  it("what was kept before there were text sizes is of the default one", () => {
-    const old = memory({ [shapeKey("u1")]: '{"width":1280,"counts":{"cards":2},"heights":{"overview":[120]}}' });
-    expect([createShape("u1", () => 1280, old).blocks("overview"), createShape("u1", () => 1280, old, () => "large").blocks("overview"), createShape("u1", () => 1280, old, () => "large").count("cards", 0)]).toEqual([[120], [], 2]);
   });
 
   it("keeps numbers only: no name and no amount", () => {

@@ -42,9 +42,10 @@
   --scrim: rgba(15, 23, 42, .52); --halo: rgba(37, 99, 235, .42); --rail-edge: #cbd5e1; --rail-shadow: 0 1px 2px rgba(15, 23, 42, .06), 10px 0 24px -20px rgba(15, 23, 42, .35); --drawer-shadow: 0 0 1px rgba(15, 23, 42, .3), 18px 0 48px -8px rgba(15, 23, 42, .35);
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-size: calc(93.75% * var(--text-scale, 1)); line-height: 1.45; color-scheme: light;
 }
-/* The text size picked in the profile menu (textSize.ts), on top of the one the browser is set to: 93.75% is 15px where that is 16. Everything
-   is in rem, so all of it grows along; the layout still goes by the window. */
-:root[data-text="large"] { --text-scale: 1.1; } :root[data-text="larger"] { --text-scale: 1.2; }
+/* The root size goes by the one the browser is set to: 93.75% is 15px where that is 16. Everything is in rem, so all of it grows along; the layout
+   still goes by the window. On top of it comes the text size picked in the profile menu (textSize.ts), in the installed app only: a tab has the
+   browser's own zoom, and what was picked in the app does not count there. */
+@media (display-mode: standalone) { :root[data-text="large"] { --text-scale: 1.1; } :root[data-text="larger"] { --text-scale: 1.2; } }
 /* Dark, at the level it has until another is picked: Slate */
 :root[data-theme="dark"] {
   --bg: #0b0f19; --panel: #151c2c; --text: #f1f5f9; --muted: #94a3b8; --border: #303d58; --border-hover: #485b80;
@@ -453,7 +454,7 @@ dialog.dlg.wide { width: min(760px, calc(100vw - 1.5rem)); max-height: 92vh; } d
 .flag-row { padding: .65rem .75rem; border: 1px solid var(--warn); border-left-width: 4px; border-radius: 8px; min-width: 0; overflow-wrap: anywhere; }
 .flag-row.ok { border-color: var(--ok); }
 .flag-row .flag-fields { margin: .5rem 0; }
-.flag-actions { gap: .35rem 1.25rem; }
+.flag-actions { gap: .35rem 1.25rem; } .flag-means { margin: .4rem 0 0; }
 .issues { margin: .35rem 0 0; padding-left: 1.2rem; color: var(--warn-text); font-size: .9em; }
 
 /* Transaction history: compact rows, amount + ⋮ on the right, EMI schedule expands on demand */
@@ -500,6 +501,7 @@ dialog.slip.open::backdrop { opacity: 1; }
 .slip-lines + .slip-lines { margin-top: .5rem; padding-top: .5rem; border-top: 1px solid var(--border); }
 .slip-lines dt { color: var(--muted); }
 .slip-lines dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+.slip-why { margin: .45rem 0 0; font-size: .95em; text-wrap: pretty; } .slip-why strong { color: var(--text); } .slip-why + .slip-lines { margin-top: .5rem; padding-top: .5rem; border-top: 1px solid var(--border); }
 /* delete: what goes, on one line where it fits */
 .del-target { display: flex; flex-wrap: wrap; align-items: center; gap: .1rem .55rem; padding: .55rem .8rem; border: 1px solid var(--tone-line); border-radius: 8px; background: var(--tone-bg); overflow-wrap: anywhere; }
 .del-target > * { min-width: 0; } .del-target strong::after, .del-amount::after { content: "·" / ""; margin-left: .55rem; color: var(--muted); font-weight: 400; } .del-amount { font-weight: 700; }
@@ -508,21 +510,27 @@ dialog.slip.open::backdrop { opacity: 1; }
 .txn-page.slip .row.end { gap: .6rem; } .txn-page.slip .row.end .btn { min-width: 6.5rem; border-color: var(--muted); font-weight: 600; }
 .txn-page.slip .row.end .del-btn { border-color: var(--danger-cta); background: var(--danger-cta); color: var(--danger-cta-text); box-shadow: 0 6px 16px -8px var(--danger-cta); }
 
-/* Help (helpView.ts): answers that unfold, then where each thing is found. It is longer than a screen, so its head stays and the rest scrolls;
-   it hangs from the top, so an answer that unfolds moves only its lower edge (as the forms of Setup do). */
+/* Help (helpView.ts): the way to the tour of the page, then answers that unfold. With those open it is longer than a phone, so its head stays and the
+   rest scrolls; it hangs from the top, so an answer that unfolds moves only its lower edge (as the forms of Setup do). */
 .slip.help { --tone: var(--accent); --top: clamp(.75rem, 6vh, 3.5rem); width: min(620px, calc(100vw - 1.5rem)); max-height: none; margin-block: var(--top) auto; }
 .help-card { display: flex; flex-direction: column; max-height: calc(100vh - var(--top) - 1.25rem - 2px); max-height: calc(100dvh - var(--top) - 1.25rem - 2px); overflow: clip; border-radius: calc(var(--radius) - 1px); } /* 2px: the edge of the dialog. Clipped, or the scrollbar would stick out of its corner */
 .help-card .slip-head { flex: none; align-items: center; padding: .7rem .8rem .6rem 1.25rem; border-bottom: 1px solid var(--border); } .help-card h3 { margin: 0; }
 .help-body { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: .75rem 1.25rem 1.1rem; }
-.help-body p { margin: 0 0 .5rem; max-width: 62ch; text-wrap: pretty; } .help-body h4 { margin: 1.1rem 0 .15rem; font-size: 1rem; }
-.help-body h5 { margin: .8rem 0 .1rem; color: var(--muted); font-size: .84em; font-weight: 700; } .help-body h4 + h5 { margin-top: .3rem; } .help-body ul { list-style: none; margin: 0; padding: 0; }
-/* an entry: what someone is after, and the control it is done with. All of the row can be pressed, so the ring is around all of it */
-.help-row { position: relative; display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); align-items: center; gap: 0 1rem; margin-inline: -.5rem; padding: .32rem .5rem; border-radius: 8px; overflow-wrap: anywhere; line-height: 1.35; }
-.help-go { justify-self: start; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-weight: 600; line-height: inherit; text-align: left; text-decoration: none; cursor: pointer; } .help-go::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
-.help-go:focus-visible { outline: none; } .help-go:focus-visible::after { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 8px; } .help-at { color: var(--muted); font-size: .92em; }
-@media (hover: hover) { .help-row:hover { background: color-mix(in srgb, var(--off-bg) 60%, transparent); } }
-@media (max-width: 480px) { .help-row { grid-template-columns: minmax(0, 1fr); } }
-@media (max-width: 720px), (pointer: coarse) { .help-row { min-height: 44px; } }
+.help-body p { margin: 0 0 .5rem; max-width: 62ch; text-wrap: pretty; } .help-body h4 { margin: 1.1rem 0 .15rem; font-size: 1rem; } .help-body h4:first-child { margin-top: 0; }
+.help-tour { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; } .help-tour p { flex: 1 1 14rem; min-width: 0; margin: 0; }
+
+/* The tour of a page (tour.ts, tourView.ts). It is offered in one quiet line over the page, which goes with the answer */
+.tour-host { max-width: 1280px; margin: 0 auto; padding: 1rem 1rem 0; } .tour-host::before { content: none; } .tour-host:empty { display: none; }
+.tour-offer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem 1rem; padding: .45rem .5rem .45rem 1rem; border: 1px dashed var(--border-hover); border-radius: var(--radius); background: color-mix(in srgb, var(--panel) 72%, transparent); }
+.tour-offer p { flex: 1 1 17rem; min-width: 0; margin: 0; font-size: .95em; text-wrap: pretty; }
+/* The tour itself lies over all of the window and lets the page be seen: only a ring is drawn around the part that is spoken of, and the rest is
+   dimmed by the shadow of that ring. The card says what it is; tourView.ts puts both in their places. */
+dialog.tour { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; overflow: hidden; background: none; color: var(--text); opacity: 0; transition: opacity var(--slip-ms) ease-out; }
+dialog.tour.open { opacity: 1; } dialog.tour::backdrop { background: none; }
+.tour-ring { position: absolute; border-radius: 12px; outline: 3px solid var(--accent); box-shadow: 0 0 0 200vmax var(--behind, rgba(2, 6, 23, .5)); }
+.tour-card { position: absolute; width: min(27rem, calc(100% - 28px)); max-height: calc(100% - 28px); overflow-y: auto; padding: .8rem 1rem .9rem 1.2rem; border: 1px solid var(--pop-edge, var(--rail-edge)); border-radius: 12px; background: var(--panel); box-shadow: inset 3px 0 0 var(--accent), var(--pop-shadow); overflow-wrap: anywhere; }
+.tour-card :is(h3, p) { margin: 0; text-wrap: pretty; } .tour-card h3 { margin-block: .1rem .3rem; font-size: 1.1rem; } .tour-card .tour-count { color: var(--muted); font-size: .84em; font-weight: 600; } .tour-card .row { margin-top: .85rem; }
+.tour-card .tour-note { margin-top: .55rem; padding-top: .5rem; border-top: 1px solid var(--border); color: var(--muted); font-size: .9em; } .tour-note strong { color: var(--text); }
 
 /* FOCUS CUE, start. To take it out: delete down to "FOCUS CUE, end" and the class `focus-cue` in pages/transactions.ts.
    The box in use gets an underline, a soft glow and a tinted label. Never on an amount, nor over a warning. Colour only:
@@ -853,7 +861,7 @@ dialog.slip.open::backdrop { opacity: 1; }
   .page-head .btn { flex: 1 1 auto; }
   .emi-sched li { grid-template-columns: 2rem 4rem minmax(0, 1fr); }
   .emi-sched li .badge { grid-column: 2 / -1; justify-self: start; white-space: normal; }
-  .content { padding: .6rem; } .callout-host { padding: .6rem .6rem 0; } .panel { padding: .75rem; } .health-host { margin-top: .4rem; padding: 0 .6rem 1.25rem; }
+  .content { padding: .6rem; } .callout-host, .tour-host { padding: .6rem .6rem 0; } .panel { padding: .75rem; } .health-host { margin-top: .4rem; padding: 0 .6rem 1.25rem; }
   /* tables become stacked cards on phones */
   table, thead, tbody, tr, th, td { display: block; } thead { position: absolute; left: -9999px; }
   tr { border: 1px solid var(--border); border-radius: 8px; margin-bottom: .6rem; padding: .25rem .5rem; }
@@ -1260,6 +1268,7 @@ dialog.layered::before { content: none; }
   .txn-page .cal-day[aria-current="date"] { border: 2px solid CanvasText; }
   .txn-page .cal-day[aria-selected="true"], .setup-page .setup-choice label:has(:checked) { forced-color-adjust: none; border-color: Highlight; background: Highlight; color: HighlightText; }
   .rewards-page .cap-fill { forced-color-adjust: none; background: Highlight; }
+  .tour-ring { outline-color: Highlight; } /* the page is not dimmed there, so the ring alone says which part it is */
   /* the marks keep their shapes, in the colour of the words */
   :is(.layered, .txn-page, .budget-page) .tone-badge::before, .overview .cycle .badge::before, .budget-page .budget-order li::before, .setup-page .setup-state[class*="tone-"]::before { forced-color-adjust: none; background: CanvasText !important; }
   .rewards-page .rw-dot::before { forced-color-adjust: none; background: CanvasText !important; }

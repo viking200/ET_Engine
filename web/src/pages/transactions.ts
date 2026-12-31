@@ -1,4 +1,5 @@
 import { done } from "../actionToast";
+import { bold } from "../bold";
 import {
   categoriesIn, categoryOf, cycleForDate, filterCount, filterHistory, type HistoryFilter, merchantName, NO_FILTER, paidCycleText,
   SORT_OPTIONS, type SortKey, sortHistory, txnTone, TYPE_NAMES,
@@ -6,9 +7,9 @@ import {
 import { futureDateNote } from "../futureDate";
 import { ApiError, api, safeText } from "../api";
 import {
-  batchOf, batchPurchasesFor, type BatchPurchase, buildRows, canAddUnlinked, cardsRewritten, claimsBefore, type ColRole, detectMapping,
+  AGAIN_NOTE, batchOf, batchPurchasesFor, type BatchPurchase, buildRows, canAddUnlinked, cardsRewritten, claimsBefore, type ColRole, detectMapping,
   editorColumns, type ImportRow, IMPORT_TYPE_LABELS, type ImportType, linkValue, type Mapping, parseCsv, parseStatementDate,
-  pickLink, pinnedColumns, type RecordedPurchases, recordedKey, refKey, ROLE_LABELS, SAMPLE_CSV, setSkip, setUnlinked,
+  pickLink, pinnedColumns, type RecordedPurchases, recordedKey, REFERENCE_NOTE, refKey, ROLE_LABELS, SAMPLE_CSV, setSkip, setUnlinked,
   toEngineCsv, uploadedRows, validateAll, withRole,
 } from "../csvImport";
 import { loadError, loadInto, placeIn, uploadProblems, uploadProblemsView } from "../errorView";
@@ -21,15 +22,15 @@ import { categoryPreview, type MerchantEntry, merchantLookup, ofPurchase, OTHER,
 import { formatPaise, ParseError, paiseToInput, parseRupeesToPaise, parseWholeNumber } from "../money";
 import { amountSaveError, amountTextError, limitMccLength, MCC_DIGITS_ONLY, MCC_LENGTH, mccSaveError, mccTextError } from "../numericInput";
 import {
-  AMOUNT_PLACEHOLDER, amountPlaceholder, autofillRefund, dropPrefills, linkedFields, lockFields, NO_FIELDS, overrideNotes, type RefundFields, refundableHint, refundAmountError,
-  refundLock, remainingRefundable,
+  AMOUNT_PLACEHOLDER, amountPlaceholder, autofillRefund, dropPrefills, linkedFields, lockFields, NO_FIELDS, overrideNotes, REFUND_NOTE, type RefundFields, refundableHint, refundAmountError,
+  refundLock, remainingRefundable, UNLINKED_NOTE,
 } from "../refund";
 import { readAll, READ_LIMIT } from "../pageReads";
 import { fileProblem, fileProblemView, QUARANTINE_ROUTE } from "../quarantineView";
 import { keepArrowStep } from "../selectKeys";
 import { BARS_AFTER_MS, skeleton } from "../skeleton";
 import type { Ctx, FrameCtx } from "../state";
-import { deleteView, dialogTone, type LedgerEntry, ledgerByTxn, mccBadge, slipFor, slipView, type TxnRow, wireReadMore } from "../txnDetail";
+import { deleteView, dialogTone, isFromFile, type LedgerEntry, ledgerByTxn, mccBadge, slipFor, slipView, type TxnRow, wireReadMore } from "../txnDetail";
 import type { Card, CycleSummary, EmiRow, KnownMerchant, Rule, RunPayload, SilverTxn, TransactionBody, TxnType } from "../types";
 import {
   badge, busy, checked, closeBeside, combobox, confirmDialog, disclosure, empty, field, h, kebab, select, slideRoom, table, textInput,
@@ -284,9 +285,12 @@ function page(ctx: FrameCtx, { cards, merchants, cycles, mapped, rules }: Basis,
   const f = h("form", { class: "form grid2", autocomplete: "off", "aria-labelledby": "txn-add-title" });
   const cardSel = select("card_id", cardOptions(cards), startCard);
   const type = select("txn_type", [["PURCHASE", "Purchase"], ["REFUND", "Refund"], ["FEE", "Card fee"]], "PURCHASE");
-  const feeNote = h("small", { class: "note" }, "For card charges such as annual, late-payment or processing fees. Card fees earn 0% rewards / cashback.");
+  // what the type means for the rewards, under its box, for the two that do not simply earn one
+  const typeNote = h("small", { class: "note", id: "txn-type-note", hidden: true });
+  const TYPE_NOTE: Partial<Record<TxnType, string>> = { FEE: "For card charges such as annual, late-payment or processing fees. Card fees earn 0% rewards / cashback.", REFUND: REFUND_NOTE };
   const typeField = field("Type", type);
-  typeField.append(feeNote);
+  type.setAttribute("aria-describedby", typeNote.id);
+  typeField.append(typeNote);
 
   // merchant combobox: history + mappings + reward rules. The category comes from the merchant's name alone, so what a purchase will get can be
   // said here, as the server will decide it (merchantMap.ts), beside each merchant in the list too
@@ -385,7 +389,8 @@ function page(ctx: FrameCtx, { cards, merchants, cycles, mapped, rules }: Basis,
   const sync = () => {
     const t = type.value as TxnType;
     mccField.hidden = t !== "PURCHASE";
-    feeNote.hidden = t !== "FEE";
+    typeNote.replaceChildren(...bold<HTMLElement>(h, TYPE_NOTE[t] ?? ""));
+    typeNote.hidden = !TYPE_NOTE[t];
     catHint.hidden = t === "FEE"; // which has no category
     showCategory();
     refField.hidden = t !== "REFUND";
@@ -648,7 +653,8 @@ function page(ctx: FrameCtx, { cards, merchants, cycles, mapped, rules }: Basis,
         h("li", null, h("strong", null, "Amount"), " — Amount (with Dr / Cr or a minus for credits), or separate Debit and Credit columns"),
         h("li", null, h("strong", null, "Merchant"), " — Merchant, Description, Narration, Details"),
         h("li", null, h("strong", null, "Optional"), " — Category, Type, Reference, Card ID, MCC (4 digits)")),
-      h("p", { class: "muted" }, "Debits import as purchases (fees as card fees); credits that read like a bill payment import as repayments. Other credits are flagged so you can mark them as a refund. Re-importing the same statement adds nothing."),
+      h("p", { class: "muted" }, "Debits import as purchases (fees as card fees); credits that read like a bill payment import as repayments. Other credits are flagged so you can mark them as a refund."),
+      h("p", { class: "muted" }, REFERENCE_NOTE),
       h("a", { class: "btn sm", href: sampleUrl, download: "statement-sample.csv" }, "Download sample CSV"));
 
     const analyse = () => {
@@ -791,8 +797,9 @@ function page(ctx: FrameCtx, { cards, merchants, cycles, mapped, rules }: Basis,
         const hasMcc = state!.mapping.columns.some((c) => c.role === "mcc_code");
         const skip = h("input", { type: "checkbox", checked: cur.skip });
         skip.addEventListener("change", () => update(setSkip(now(), skip.checked)));
-        // "Add anyways": a refund with no original purchase picked can still go in, as an unlinked refund
-        const anyways = canAddUnlinked(cur) ? h("input", { type: "checkbox", checked: cur.unlinked }) : null;
+        // "Add anyways": a refund with no original purchase picked can still go in, as an unlinked refund. What that means is said once it is ticked
+        const means = cur.unlinked ? h("p", { class: "muted flag-means", id: `import-unlinked-${cur.line}` }, bold<HTMLElement>(h, UNLINKED_NOTE)) : null;
+        const anyways = canAddUnlinked(cur) ? h("input", { type: "checkbox", checked: cur.unlinked, "aria-describedby": means?.id }) : null;
         anyways?.addEventListener("change", () => update(setUnlinked(now(), anyways.checked)));
         const refPick = h("select", { name: "ref" });
         if (cur.txn_type === "REFUND") {
@@ -811,7 +818,8 @@ function page(ctx: FrameCtx, { cards, merchants, cycles, mapped, rules }: Basis,
             cur.txn_type === "REFUND" ? field("Original purchase", refPick) : null),
           h("div", { class: "row wrap flag-actions" },
             h("label", { class: "check" }, skip, h("span", null, "Skip this row")),
-            anyways ? h("label", { class: "check" }, anyways, h("span", null, "Add anyways")) : null));
+            anyways ? h("label", { class: "check" }, anyways, h("span", null, "Add anyways")) : null),
+          means);
       };
       editors.set(i, render);
       render();
@@ -887,6 +895,7 @@ function page(ctx: FrameCtx, { cards, merchants, cycles, mapped, rules }: Basis,
       h("div", { class: "row between wrap" }, h("h2", null, "Import CSV"),
         h("button", { type: "button", class: "btn ghost sm", onclick: () => importBtn.click() }, "Close")),
       h("p", { class: "muted" }, "Bulk-add transactions from a card statement. Rows that read cleanly go straight in; only unclear rows are shown for a quick fix."),
+      h("p", { class: "muted" }, bold<HTMLElement>(h, AGAIN_NOTE)),
       h("div", { class: "form grid2" },
         field("Statement for card", impCard, "Used for rows without a card column"),
         field("CSV file", file, `Max 5 MB and ${grouped(MAX_IMPORT_ROWS)} rows. Split a longer statement into several files.`)),
@@ -1001,7 +1010,7 @@ function page(ctx: FrameCtx, { cards, merchants, cycles, mapped, rules }: Basis,
   /** Whether to go through with a delete. Cancel is first, so it has the focus. */
   const askDelete = (t: SilverTxn, opener: HTMLElement | null): Promise<boolean> => new Promise((resolve) => {
     let agreed = false;
-    const row = { type: TYPE_LABEL[t.txn_type], name: label(t), amount: formatPaise(t.amount_paise), date: shortDate(t.txn_date), emiMonths: t.is_emi_converted ? t.emi_tenure_months : null };
+    const row = { type: TYPE_LABEL[t.txn_type], name: label(t), amount: formatPaise(t.amount_paise), date: shortDate(t.txn_date), emiMonths: t.is_emi_converted ? t.emi_tenure_months : null, fromFile: isFromFile(t) };
     slipDialog(t, { class: "slip txn-page tone-late", role: "alertdialog", "aria-labelledby": "delete-title", "aria-describedby": "delete-line" },
       (close) => deleteView<HTMLElement>(h, row, close, () => { agreed = true; close(); }), () => { opener?.focus(); resolve(agreed); });
   });

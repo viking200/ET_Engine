@@ -14,7 +14,7 @@ function menu(o: Partial<ProfileMenu> = {}) {
 const cls = (n: El, name: string): El[] => all(n, (x) => String(x.attrs.class ?? "").split(" ").includes(name));
 
 describe("what the menu of the profile holds", () => {
-  it("four groups, each with a name: the profiles, the dark level, the text size, the actions", () => {
+  it("in the installed app: four groups, each with a name: the profiles, the dark level, the text size, the actions", () => {
     const { groups } = menu();
     expect(groups.map((g) => cls(g, "menu-label").map(text).join() || g.attrs["aria-label"])).toEqual(["Profiles", "Dark level", "Text size", "Profile actions"]);
     expect(all(h("div", null, ...groups), (x) => x.attrs.role === "group").map((g) => g.attrs["aria-label"])).toEqual(["Profiles", "Dark level", "Text size", "Profile actions"]);
@@ -37,6 +37,12 @@ describe("what the menu of the profile holds", () => {
       press(view, "Larger");
       expect(on.onSize.mock.calls).toEqual([["larger"]]);
     }
+  });
+
+  it.each(["light", "dark"] as const)("in a tab of the browser (%s) there is no text size to pick, and no heading for one: the browser has its own", (mode) => {
+    const { groups, view } = menu({ look: { mode, level: "slate" }, size: null });
+    expect([cls(view, "size-pick"), /text size|larger/i.test(text(view)), groups.length]).toEqual([[], false, 3]);
+    expect(all(view, (x) => x.attrs.role === "group").map((g) => g.attrs["aria-label"])).toEqual(mode === "dark" ? ["Profiles", "Dark level", "Profile actions"] : ["Profiles", "Profile actions"]);
   });
 
   it("marks the profile that is on, with its full name and initials, and offers the others", () => {
@@ -107,7 +113,7 @@ describe("how it opens and closes (main.ts)", () => {
   });
   it("so does a text size, checked where it is", () => {
     expect(fn).toContain('const onSize = (id: TextSize): void => { setTextSize(id, document.documentElement); check(".size-pick", "size", id); };');
-    expect(fn).toContain("size: textSizeOf(document.documentElement),");
+    expect(fn).toContain("size: window.matchMedia(INSTALLED).matches ? textSizeOf(document.documentElement) : null,");
   });
   it("its button says what it is, not only whose: the name first, as it is seen; so does the menu", () => {
     expect(fn).toContain('class: "btn ghost menu-trigger", "aria-label": `${user.display_name}, profile menu`,');
