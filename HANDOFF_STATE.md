@@ -39,7 +39,9 @@ web sources (the full suite was not run). Frontend only: no SQL, config, contrac
   0 then); and so do the type "Refund", "Add anyways", the import and "Mark cleared" with what they do.
 - **A row that is imported again:** without a reference of its own another date, merchant, amount, type **or description** makes it a second row (`exportRefs` puts the description into the reference it makes). Another category
   or MCC alone changes nothing. Checked on the real engine.
-- **The text size is for the installed app only** (`INSTALLED`, `(display-mode: standalone)`): a tab has no row for it, and what was picked in the app does not count there. `cc.shape` goes by the width of the window alone again.
+- **The text size is in every window again, for every profile** (it was limited to the installed app in `b3cc668`, so nobody found it in a tab): Small (scale 1), Default (1.1) and Larger (1.2). A kept "large" of before
+  reads as Default. `cc.shape` goes by the width of the window alone.
+- **The profile menu has two parts:** the profiles with their actions, then under a line how it looks (`.menu-display`: dark level, text size). In Light there is only the text size.
 - **A dialog in which nothing can be lost closes when the address changes** (`closeOnLeave` in `ui.ts`), before the leave guard looks: over a dialog it asks nobody.
 
 ## Help and "Where do I find…?" (H1 to H7, 2026-12-29, committed `ff9a03c`, reworked above)
@@ -58,7 +60,7 @@ Frontend only: no SQL, config, contract or service worker change.
 From `.claude_reports/accessibility_coverage_matrix.md`. **2207/2207 vitest** (2135 + 72, 66 files), typecheck and web build green; **187/187 pytest** in the four files that read web sources
 (the full suite was not run). Frontend only: no SQL, config, contract or service worker change. No screen reader, Safari or Firefox was tried.
 - **Text size** (`textSize.ts`): Default, Large and Larger in the profile menu, kept as `cc.textSize`, on `<html>` as `data-text` (set by `index.html` before the first paint). The root size is
-  `calc(93.75% * var(--text-scale, 1))`, so the size the browser is set to counts too. **Sizes belong in rem.** Since 2026-12-31 in the installed app only.
+  `calc(93.75% * var(--text-scale, 1))`, so the size the browser is set to counts too. **Sizes belong in rem.** Since 2026-12-31 it is Small, Default and Larger (see above).
 - **A tone has a shape besides its colour** (`--mark`): circle, triangle for due, square for late, dash for a cap period that has ended. Who sets the colours of a tone sets its shape; who draws a mark
   writes `clip-path: var(--mark, circle(50%))`. "Unsettled" has its own triangle. The count on System Health is square once an error is in it.
 - **Buttons of one name are told apart by `aria-describedby`, never by `aria-label`:** after a redraw `pageKeep.ts` finds a control again by its name.

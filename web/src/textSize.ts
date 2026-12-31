@@ -1,15 +1,12 @@
-// How large the words are in the installed app: as large as the browser is set to, a tenth larger, or a fifth. In a tab there is no choice of it, and
-// one made in the installed app does not count there: the browser's own zoom and font size do the same, and the pages always follow those. An app
-// window has neither at hand. Kept in this browser, like the look (themes.ts), so for every profile. style.css goes by `data-text` on <html>, which
-// index.html sets before the first paint; the default size has none. Pure (no DOM): <html> and the store are handed in.
+// How large the words are: a tenth larger than the browser is set to, unless someone picks Small (just that size) or Larger (a fifth). Kept in this
+// browser, like the look (themes.ts), so for every profile, and the same in a tab and in the installed app. style.css goes by `data-text` on
+// <html>, which index.html sets before the first paint; the default size has none. (An earlier version had “large” for what is the default now:
+// it is read as that.) Pure (no DOM): <html> and the store are handed in.
 import { browserStore, type KeyValueStore } from "./dismissals";
 
-/** The app in a window of its own. main.ts offers the choice by it, and style.css lets it count by the same words. */
-export const INSTALLED = "(display-mode: standalone)";
-
-export type TextSize = "default" | "large" | "larger";
+export type TextSize = "small" | "default" | "larger";
 export const TEXT_SIZES: readonly { id: TextSize; label: string }[] = [
-  { id: "default", label: "Default" }, { id: "large", label: "Large" }, { id: "larger", label: "Larger" },
+  { id: "small", label: "Small" }, { id: "default", label: "Default" }, { id: "larger", label: "Larger" },
 ];
 export const DEFAULT_TEXT: TextSize = "default";
 export const TEXT_SIZE_KEY = "cc.textSize";
@@ -30,7 +27,7 @@ export function setTextSize(size: TextSize, root: TextRoot, store: KeyValueStore
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Make = (tag: "button" | "div", attrs: Record<string, unknown> | null, ...kids: any[]) => unknown;
 
-/** The row of the installed app's profile menu, in Light as in Dark: the three side by side, the one that is on checked. */
+/** The row of the profile menu, in Light as in Dark: the three side by side, the one that is on checked. */
 export function textSizeChoice<N>(mk: Make, now: TextSize, onPick: (id: TextSize) => void): N {
   return mk("div", { class: "menu-group" }, mk("div", { class: "menu-label", "aria-hidden": "true" }, "Text size"), // the group has the name
     mk("div", { class: "level-row", role: "group", "aria-label": "Text size" }, ...TEXT_SIZES.map((s) =>

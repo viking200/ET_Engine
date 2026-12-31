@@ -35,7 +35,7 @@ import { QUARANTINE_ROUTE } from "./quarantineView";
 import { NO_BASE_CHECK } from "./setupView";
 import { barDelay, fitFrame, skeleton } from "./skeleton";
 import { type Ctx, type FrameCtx, theme, users } from "./state";
-import { INSTALLED, setTextSize, type TextSize, textSizeOf } from "./textSize";
+import { setTextSize, type TextSize, textSizeOf } from "./textSize";
 import { type DarkLevel, levelChoice, modeButtonText } from "./themes";
 import { createTourMemory, forgetTours, OFFER_FROM, SLICES } from "./tour";
 import { partsOn, runTour, tourOffer } from "./tourView";
@@ -229,7 +229,7 @@ function welcome(known: User[], apiError?: unknown): void {
 
 // --- shell -----------------------------------------------------------------------------------------
 /** The chip at the foot of the navigation panel (initials and name) and its menu (profileMenu.ts): switch profile, pick the dark
- *  level (and in the installed app the text size), add, rename or remove a profile. Opens on click only. `onRenamed` receives the server's
+ *  level and the text size, add, rename or remove a profile. Opens on click only. `onRenamed` receives the server's
  *  updated profile after a successful rename. */
 function userMenu(user: User, all: User[], onRenamed: (u: User) => void): HTMLElement {
   const wrap = h("div", { class: "menu" });
@@ -269,7 +269,7 @@ function userMenu(user: User, all: User[], onRenamed: (u: User) => void): HTMLEl
   const onLevel = (id: DarkLevel, from: Element): void => theme.setLevel(id, from.getBoundingClientRect());
   const onSize = (id: TextSize): void => { setTextSize(id, document.documentElement); check(".size-pick", "size", id); };
   list.append(...profileMenu<HTMLElement>(h, {
-    user, others: all.filter((u) => u.user_id !== user.user_id), look: theme.get(), size: window.matchMedia(INSTALLED).matches ? textSizeOf(document.documentElement) : null,
+    user, others: all.filter((u) => u.user_id !== user.user_id), look: theme.get(), size: textSizeOf(document.documentElement),
     onLevel, onSize,
     onSwitch: (u) => leave(() => switchTo(u))(),
     onAdd: leave(() => openModal("Add profile", (close) => registerForm(() => void boot(), close))),
@@ -421,7 +421,7 @@ function workspace(user: User): (confirmed: User) => Promise<void> {
   const scrim = h("div", { class: "scrim", onclick: () => nav.close() });
   const work = h("div", { class: "work" }, calloutHost, content, cardHost);
   work.prepend(heading); content.before(tourHost);
-  const wide = window.matchMedia(DOCK_QUERY), installed = window.matchMedia(INSTALLED);
+  const wide = window.matchMedia(DOCK_QUERY);
   const nav = createShellNav({
     docked: () => wide.matches,
     dialogOpen: () => !!document.querySelector("dialog[open]"),
@@ -709,10 +709,9 @@ function workspace(user: User): (confirmed: User) => Promise<void> {
   const top = h("header", { class: "top" }, skip, opener, brandLink, pageName, h("div", { class: "top-actions" }, themeButton()));
   endShell(); // a switch from an open drawer: the workspace before this one gives the page back
   let over = false;
-  endShell = () => { over = true; stage.end(); nav.end(); wide.removeEventListener("change", nav.modeChanged); installed.removeEventListener("change", renderMenu); document.removeEventListener("keydown", onKey);
+  endShell = () => { over = true; stage.end(); nav.end(); wide.removeEventListener("change", nav.modeChanged); document.removeEventListener("keydown", onKey);
     window.removeEventListener("beforeunload", onUnload); document.removeEventListener("visibilitychange", onSeen); endShell = () => undefined; };
   wide.addEventListener("change", nav.modeChanged);
-  installed.addEventListener("change", renderMenu); // a tab that is made the installed app goes on in a window of its own
   document.addEventListener("keydown", onKey);
   nav.paint();
   app.replaceChildren(top, scrim, h("div", { class: "shell" }, rail, work));

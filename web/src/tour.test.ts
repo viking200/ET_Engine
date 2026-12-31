@@ -12,7 +12,7 @@ import { inBold, madeOf, mainSrc, PAGES, placeOf, quoted, SOURCES, uses } from "
 import tourSrc from "./tour.ts?raw";
 import { createTourMemory, OFFER_FROM, SLICES, type Slice, TOUR_START, type TourEnd, tourKey } from "./tour";
 import tourViewSrc from "./tourView.ts?raw";
-import { type Box, cardPlace, GAP, scrollFor, tourOffer, type View } from "./tourView";
+import { type Box, cardPlace, GAP, narrower, NEAR, ringEnd, ROOM, scrollFor, tourOffer, type View } from "./tourView";
 
 const plain = (words: string): string => words.replaceAll("**", "").replaceAll("\u00a0", " ");
 
@@ -112,10 +112,28 @@ describe("where the card stands, and how far the page scrolls (tourView.ts)", ()
   const view: View = { width: 1000, height: 700, top: 50 }, card = { width: 400, height: 200 };
   const on = (top: number, height: number, left = 100, width = 300): Box => ({ left, top, width, height });
 
-  it("under the part; over it, where there is no room under it; at the foot of the window over one that is too high for both", () => {
-    expect(cardPlace(on(100, 80), card, view)).toEqual({ left: 100, top: 180 + GAP });
-    expect(cardPlace(on(560, 100), card, view)).toEqual({ left: 100, top: 560 - GAP - 200 });
-    expect(cardPlace(on(64, 600), card, view)).toEqual({ left: 100, top: 700 - GAP - 200 });
+  it("under the part; over it, where there is no room under it; beside one that is too high for both; at the foot of the window over one that is too wide as well", () => {
+    expect(cardPlace(on(100, 80), card, view)).toEqual({ left: 100, top: 180 + NEAR });
+    expect(cardPlace(on(560, 100), card, view)).toEqual({ left: 100, top: 560 - NEAR - 200 });
+    expect([cardPlace(on(64, 600), card, view), cardPlace(on(64, 600, 600), card, view)]).toEqual([{ left: 400 + NEAR, top: 64 }, { left: 600 - NEAR - 400, top: 64 }]);
+    expect(cardPlace(on(64, 600, 20, 960), card, view)).toEqual({ left: 20, top: 700 - GAP - 200 });
+  });
+
+  it("the ring is clear of the card, and of what stands beside it: where the card has to lie on the part, the ring ends above it", () => {
+    expect(NEAR - ROOM).toBeGreaterThanOrEqual(16);
+    for (const part of [on(100, 80), on(560, 100), on(64, 600), on(64, 600, 20, 960), on(64, 2000, 20, 960)]) {
+      const at = cardPlace(part, card, view), end = ringEnd(part, at, card), beside = at.left >= part.left + part.width + NEAR || at.left + card.width <= part.left - NEAR;
+      expect(beside || at.top - end >= NEAR - ROOM || at.top + card.height <= part.top - NEAR, JSON.stringify([part, at, end])).toBe(true);
+    }
+    expect(ringEnd(on(64, 600), cardPlace(on(64, 600), card, view), card)).toBe(664 + ROOM); // all of it, with the card beside it
+  });
+
+  it("goes beside a tall part a little narrower, where that is all the room there is; not so narrow that it cannot be read", () => {
+    const tall = (width: number) => on(64, 600, 20, width);
+    expect([narrower(tall(600), card, view), narrower(tall(700), card, view), narrower(tall(960), card, view)]).toEqual([1000 - GAP - 620 - NEAR, null, null]);
+    expect(narrower(on(100, 80), card, view)).toBeNull(); // it fits as it is
+    const slim = { width: narrower(tall(600), card, view)!, height: 260 };
+    expect(cardPlace(tall(600), slim, view)).toEqual({ left: 620 + NEAR, top: 64 });
   });
 
   it("never past an edge, nor over the bar, wherever the part is", () => {
@@ -132,7 +150,7 @@ describe("where the card stands, and how far the page scrolls (tourView.ts)", ()
   it("the page stands still while all of a part is in view with room for the card on either side of it, and else brings it right under the bar", () => {
     expect([scrollFor(on(100, 80), card, view), scrollFor(on(560, 100), card, view)]).toEqual([0, 0]);
     expect([scrollFor(on(900, 80), card, view), scrollFor(on(-200, 80), card, view), scrollFor(on(60, 80), card, view), scrollFor(on(100, 650), card, view)]).toEqual([900 - 50 - GAP, -200 - 50 - GAP, 60 - 50 - GAP, 100 - 50 - GAP]);
-    expect(scrollFor(on(200, 300), card, view)).toBe(200 - 50 - GAP); // in view, but with no room for the card on either side
+    expect([scrollFor(on(200, 300), card, view), scrollFor(on(200, 300, 20, 960), card, view)]).toEqual([0, 200 - 50 - GAP]); // in view: with room beside it, and with none on any side
   });
 
   it("after that the card is under the part, unless the part itself is too high", () => {
@@ -202,14 +220,14 @@ describe("going through a page (runTour)", () => {
 
   it("the ring is around the part and the card beside it; the page scrolls to one that is out of view, and both follow when it moves", () => {
     run();
-    expect([px(".tour-ring"), px(".tour-card")]).toEqual([[94, 94, 312, 52], [100, 100 + 40 + GAP]]);
+    expect([px(".tour-ring"), px(".tour-card")]).toEqual([[94, 94, 312, 52], [100, 100 + 40 + NEAR]]);
     button("Next")!.click();
     expect(main.querySelector(".two")!.box.top).toBe(52 + GAP); // right under the bar
-    expect([px(".tour-ring")[1], px(".tour-card")[1]]).toEqual([52 + GAP - 6, 52 + GAP + 40 + GAP]);
+    expect([px(".tour-ring")[1], px(".tour-card")[1]]).toEqual([52 + GAP - 6, 52 + GAP + 40 + NEAR]);
     page.window.scrollBy(0, -90); page.window.tell({ type: "scroll" } as never);
-    expect([px(".tour-ring")[1], px(".tour-card")[1]]).toEqual([52 + GAP - 6 + 90, 52 + GAP + 40 + GAP + 90]);
+    expect([px(".tour-ring")[1], px(".tour-card")[1]]).toEqual([52 + GAP - 6 + 90, 52 + GAP + 40 + NEAR + 90]);
     main.querySelector(".two")!.box = box(300, 40, -30, 1400); expect(sizes[0]!.on).toEqual([main]); sizes[0]!.fn(); // a part above it came late
-    expect([px(".tour-ring"), px(".tour-card")]).toEqual([[4, 294, 1265 - 8, 52], [GAP, 340 + GAP]]); // and the ring stays in the window
+    expect([px(".tour-ring"), px(".tour-card")]).toEqual([[4, 294, 1265 - 8, 52], [GAP, 340 + NEAR]]); // and the ring stays in the window
   });
 
   it("a page that is drawn anew under it: the ring goes on around the new part; one that has gone is passed over, and with none left it is over", async () => {

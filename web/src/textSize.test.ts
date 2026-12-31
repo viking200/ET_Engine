@@ -1,12 +1,12 @@
 /// <reference types="vite/client" />
 import { describe, expect, it, vi } from "vitest";
 import indexHtml from "../index.html?raw";
-import { css, media, rule, THEME_RULES } from "./cssTestUtil";
+import { css, rule, THEME_RULES } from "./cssTestUtil";
 import type { KeyValueStore } from "./dismissals";
 import { all, type El, h, press, tags, text } from "./fakeEl";
 import mainSrc from "./main.ts?raw";
 import shapeSrc from "./pageShape.ts?raw";
-import { DEFAULT_TEXT, INSTALLED, isTextSize, setTextSize, TEXT_SIZE_KEY, TEXT_SIZES, type TextRoot, type TextSize, textSizeChoice, textSizeOf } from "./textSize";
+import { DEFAULT_TEXT, isTextSize, setTextSize, TEXT_SIZE_KEY, TEXT_SIZES, type TextRoot, type TextSize, textSizeChoice, textSizeOf } from "./textSize";
 
 const memory = (start: Record<string, string> = {}) => {
   const kept = new Map(Object.entries(start));
@@ -15,16 +15,16 @@ const memory = (start: Record<string, string> = {}) => {
 const page = (on?: string): TextRoot => ({ dataset: on === undefined ? {} : { text: on } });
 
 describe("the text size", () => {
-  it("is one of three, the browser's own to start with", () => {
-    expect(TEXT_SIZES.map((s) => [s.id, s.label])).toEqual([["default", "Default"], ["large", "Large"], ["larger", "Larger"]]);
-    expect(["default", "large", "larger", "huge", "", null, undefined, "constructor"].map(isTextSize)).toEqual([true, true, true, false, false, false, false, false]);
-    expect([textSizeOf(page()), textSizeOf(page("larger")), textSizeOf(page("huge"))]).toEqual([DEFAULT_TEXT, "larger", DEFAULT_TEXT]);
+  it("is one of three, the middle one to start with", () => {
+    expect(TEXT_SIZES.map((s) => [s.id, s.label])).toEqual([["small", "Small"], ["default", "Default"], ["larger", "Larger"]]);
+    expect(["small", "default", "larger", "large", "", null, undefined, "constructor"].map(isTextSize)).toEqual([true, true, true, false, false, false, false, false]);
+    expect([textSizeOf(page()), textSizeOf(page("larger")), textSizeOf(page("large"))]).toEqual([DEFAULT_TEXT, "larger", DEFAULT_TEXT]);
   });
 
   it("picked, is on the page at once and kept in this browser; back at the default nothing is left of it", () => {
     const root = page(), store = memory();
-    setTextSize("large", root, store);
-    expect([textSizeOf(root), store.kept.get(TEXT_SIZE_KEY), TEXT_SIZE_KEY]).toEqual(["large", "large", "cc.textSize"]);
+    setTextSize("small", root, store);
+    expect([textSizeOf(root), store.kept.get(TEXT_SIZE_KEY), TEXT_SIZE_KEY]).toEqual(["small", "small", "cc.textSize"]);
     setTextSize("larger", root, store);
     expect([root.dataset, [...store.kept]]).toEqual([{ text: "larger" }, [["cc.textSize", "larger"]]]);
     setTextSize("default", root, store);
@@ -53,25 +53,25 @@ describe("index.html, before the first paint", () => {
   };
 
   it("sets the one that was picked, with the look; the default has no mark at all", () => {
-    for (const size of ["large", "larger"]) expect(run({ [TEXT_SIZE_KEY]: size, "cc.theme": "dark" })).toEqual({ theme: "dark", dark: "slate", text: size });
+    for (const size of ["small", "larger"]) expect(run({ [TEXT_SIZE_KEY]: size, "cc.theme": "dark" })).toEqual({ theme: "dark", dark: "slate", text: size });
     expect(run({})).toEqual({ theme: "light", dark: "slate" });
     expect(run({ [TEXT_SIZE_KEY]: "default" })).toEqual({ theme: "light", dark: "slate" });
   });
 
-  it("takes nothing unknown for one, and is none the worse where nothing can be read", () => {
-    for (const junk of ["", "huge", "LARGE", "constructor", "1.5"]) expect(run({ [TEXT_SIZE_KEY]: junk }).text, junk).toBeUndefined();
+  it("takes nothing unknown for one, nor the “large” of an earlier version, which is the default now; and is none the worse where nothing can be read", () => {
+    for (const junk of ["large", "", "huge", "SMALL", "constructor", "1.5"]) expect(run({ [TEXT_SIZE_KEY]: junk }).text, junk).toBeUndefined();
     expect(run({ [TEXT_SIZE_KEY]: "larger" }, true).text).toBeUndefined();
   });
 
   it("knows the sizes that there are, and works through `dataset` alone", () => {
     const known = [...script.matchAll(/text === "(\w+)"/g)].map((m) => m[1]);
-    expect([DEFAULT_TEXT, ...known]).toEqual(TEXT_SIZES.map((s) => s.id));
+    expect(known).toEqual(TEXT_SIZES.map((s) => s.id).filter((id) => id !== DEFAULT_TEXT));
     expect(script).not.toMatch(/\.style\b|classList|setAttribute/);
   });
 });
 
 describe("how large each is (style.css)", () => {
-  const scale = (size: TextSize): number => (size === DEFAULT_TEXT ? 1 : Number(new RegExp(`:root\\[data-text="${size}"\\] \\{ --text-scale: ([\\d.]+); \\}`).exec(css)![1]));
+  const scale = (size: TextSize): number => Number(new RegExp(`:root${size === DEFAULT_TEXT ? ":not\\(\\[data-text\\]\\)" : `\\[data-text="${size}"\\]`} \\{ --text-scale: ([\\d.]+); \\}`).exec(css)![1]);
 
   it("goes by the size the browser is set to: 15px where that is the usual 16, and in step with any other", () => {
     expect(rule(":root")).toContain("font-size: calc(93.75% * var(--text-scale, 1));");
@@ -79,7 +79,7 @@ describe("how large each is (style.css)", () => {
     expect(css).not.toMatch(/font-size: \d+px/); // a size in px anywhere would stay behind
   });
 
-  it("a tenth and a fifth larger, and no more: at a third the profile menu no longer fits a phone", () => {
+  it("Small is the size the browser is set to, the default a tenth more and Larger a fifth, and no more: at a third the profile menu no longer fits a phone", () => {
     expect(TEXT_SIZES.map((s) => scale(s.id))).toEqual([1, 1.1, 1.2]);
   });
 
@@ -89,18 +89,13 @@ describe("how large each is (style.css)", () => {
   });
 });
 
-describe("where it counts: the app in a window of its own, never a tab", () => {
-  it("style.css and the menu go by the same words, and nothing else asks for a size", () => {
-    expect(INSTALLED).toBe("(display-mode: standalone)");
-    expect(css.match(/--text-scale: /g)).toHaveLength(2);
-    expect(media(INSTALLED).match(/--text-scale: /g)).toHaveLength(2); // both are in there: outside, a size that was picked changes nothing
-    expect(mainSrc).toContain("size: window.matchMedia(INSTALLED).matches ? textSizeOf(document.documentElement) : null,");
-  });
-
-  it("a tab that is made the installed app, or goes back to being a tab, has its menu made anew", () => {
-    expect(mainSrc).toContain("installed = window.matchMedia(INSTALLED);");
-    expect(mainSrc).toContain("installed.addEventListener(\"change\", renderMenu);");
-    expect(mainSrc).toContain("installed.removeEventListener(\"change\", renderMenu);");
+describe("where it counts: in every window, for every profile", () => {
+  it("nothing asks whether the app is installed, neither for the row in the menu nor for the size itself", () => {
+    const sources = import.meta.glob<string>(["./**/*.ts", "!./**/*.test.ts"], { query: "?raw", import: "default", eager: true });
+    for (const [file, src] of Object.entries(sources)) expect(src, file).not.toContain("display-mode");
+    expect(css).not.toContain("display-mode");
+    expect(css.match(/--text-scale: /g)).toHaveLength(3);
+    expect(mainSrc).toContain("size: textSizeOf(document.documentElement),");
   });
 
   it("the pages keep no shape by it: what is kept of them goes by the width of the window alone", () => {
@@ -113,15 +108,15 @@ describe("its row in the profile menu", () => {
   const row = (now: TextSize, onPick = vi.fn()) => ({ el: textSizeChoice<El>(h, now, onPick), onPick });
 
   it("is a group with a name and one choice of three, the one that is on checked", () => {
-    const { el } = row("large"), group = all(el, (x) => x.attrs.role === "group")[0]!;
-    expect([group.attrs["aria-label"], text(el)]).toEqual(["Text size", "Text sizeDefaultLargeLarger"]);
-    expect(tags(group, "button").map((b) => [text(b), b.attrs.role, b.attrs["aria-checked"]])).toEqual([["Default", "menuitemradio", "false"], ["Large", "menuitemradio", "true"], ["Larger", "menuitemradio", "false"]]);
+    const { el } = row("default"), group = all(el, (x) => x.attrs.role === "group")[0]!;
+    expect([group.attrs["aria-label"], text(el)]).toEqual(["Text size", "Text sizeSmallDefaultLarger"]);
+    expect(tags(group, "button").map((b) => [text(b), b.attrs.role, b.attrs["aria-checked"]])).toEqual([["Small", "menuitemradio", "false"], ["Default", "menuitemradio", "true"], ["Larger", "menuitemradio", "false"]]);
   });
 
   it("passes on what is picked", () => {
     const { el, onPick } = row("default");
-    for (const label of ["Larger", "Default"]) press(el, label);
-    expect(onPick.mock.calls).toEqual([["larger"], ["default"]]);
+    for (const label of ["Larger", "Small", "Default"]) press(el, label);
+    expect(onPick.mock.calls).toEqual([["larger"], ["small"], ["default"]]);
   });
 
   it("shows which is on by more than a colour: a ring, also where the system draws the colours", () => {

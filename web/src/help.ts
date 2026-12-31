@@ -8,21 +8,25 @@ export interface Topic { title: string; text: readonly string[] }
 
 export const TOPICS: readonly Topic[] = [
   { title: "How a purchase gets its reward", text: [
-    "The merchant comes first. An entry in **Setup → Merchants** gives it a name and a category. Without one it keeps its own name, with the category of the statement or else “Other”.",
-    "Then one rule of the card applies, the first that fits: Excluded, Merchant, Category, Base. A purchase below a rule's minimum goes on to the next. If none fits, it earns nothing, so a “Base / Default (everything else)” rule is worth having: **Setup → Reward rules**.",
-    "The cap of that rule comes last. What is over it earns nothing until the cap starts over: **Rewards → Reward cap usage**.",
-    "An MCC never decides. It is only compared with the rule, and a difference is a warning: **System Health → Latest update**.",
-    "Which rule it was, “View Details” says in **Transactions → Transaction history**.",
+    "The merchant sets the category: **Setup → Merchants**. Without an entry there, it is the statement's category or “Other”.",
+    "One rule of the card applies, the first that fits: Excluded, Merchant, Category, Base. A purchase below a rule's minimum goes on to the next.",
+    "If none fits, it earns nothing. A “Base / Default (everything else)” rule prevents that: **Setup → Reward rules**.",
+    "Then comes the cap. What is over it earns nothing until the cap starts over: **Rewards → Reward cap usage**.",
+    "An MCC never decides. A mismatch is only a warning: **System Health → Latest update**.",
+    "“View Details” names the rule of a purchase: **Transactions → Transaction history**.",
   ] },
   { title: "Refunds and cap room", text: [
-    "A refund takes the reward of its purchase back in proportion: half the amount, half the reward. It is a “Reversal” on the date of the refund: **Rewards → Reward ledger**.",
-    "Room that the purchase took in a cap is free again, for purchases after the refund in the same period. What was capped before stays capped: **Rewards → Reward cap usage**.",
-    "A refund imported with “Add anyways” has no purchase to go by. It takes back the usual reward for its merchant, and no cap gets room back.",
+    "A refund takes the reward back in proportion: half the amount, half the reward. It is a “Reversal” on the date of the refund: **Rewards → Reward ledger**.",
+    "The room it had in a cap is free again, for purchases after the refund in the same period. What was capped before stays capped: **Rewards → Reward cap usage**.",
+    "“Add anyways” adds a refund without its purchase. It takes back the usual reward for its merchant, and no cap gets room back.",
   ] },
   { title: "Importing again, and Quarantine", text: [
-    "Rows that are here already are not added twice. A row is known by its card, date, merchant, amount, type and reference, or by its description where it has no reference. A new category or MCC alone is ignored.",
-    "So a row you corrected is added beside the old one. Delete the old one first: **Transactions → Transaction history**. A row you deleted comes back when you import its file again.",
-    "Unclear rows are left out unless you fix them in the import. One that is refused after that is listed in **System Health → Quarantine**. It stays there after you have corrected it: the list is a record of what was left out.",
+    "Rows that are here already are not added twice.",
+    "A row is the same when its card, date, merchant, amount, type and reference are. Without a reference, its description counts.",
+    "A new category or MCC alone is ignored.",
+    "Corrected a row? Delete the old one first, or you have both: **Transactions → Transaction history**.",
+    "A row you deleted comes back when you import its file again.",
+    "Rows that an import refuses are listed in **System Health → Quarantine**. They stay there after you have corrected them: the list is a record.",
   ] },
 ];
 

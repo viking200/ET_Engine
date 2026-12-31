@@ -19,7 +19,7 @@
         root.dataset.dark = level;
         document.getElementById("theme-color-meta").content = mode === "dark" ? canvas[level] : "#f4f6f9";
         var text = localStorage.getItem("cc.textSize");
-        if (text === "large" || text === "larger") root.dataset.text = text;
+        if (text === "small" || text === "larger") root.dataset.text = text;
       } catch (e) {}
     </script>
   </head>

@@ -12,24 +12,41 @@ export interface Size { width: number; height: number }
 export interface Box extends Size { left: number; top: number }
 /** The window, and where the page begins to show in it: under the bar. */
 export interface View extends Size { top: number }
-/** Between a part and the card, and between the card and the edge of the window. */
+/** Between the card and the edge of the window. */
 export const GAP = 14;
+/** The ring stands this far out from its part, and the card this far: enough that neither the ring nor a control beside it is crowded. */
+export const ROOM = 6, NEAR = 24;
 
-const under = (on: Box): number => on.top + on.height + GAP;
-const over = (on: Box, card: Size): number => on.top - GAP - card.height;
-
-/** The card stands under the part it is about; over it, where there is no room; else at the foot of the window, on the lower end of a part that is too
- *  high for both. */
-export function cardPlace(on: Box, card: Size, view: View): { left: number; top: number } {
-  const first = view.top + GAP, last = view.height - GAP - card.height, fits = (top: number): boolean => top >= first && top <= last;
-  const top = [under(on), over(on, card)].find(fits) ?? Math.max(first, last);
-  return { left: Math.max(GAP, Math.min(on.left, view.width - GAP - card.width)), top };
+/** The places for the card where it covers nothing of its part, the best first: under it, over it, to its right, to its left. */
+function free(on: Box, card: Size, view: View): { left: number; top: number } | undefined {
+  const first = view.top + GAP, last = view.height - GAP - card.height, right = view.width - GAP - card.width;
+  const along = Math.max(GAP, Math.min(on.left, right)), down = Math.max(first, Math.min(on.top, last));
+  return [{ left: along, top: on.top + on.height + NEAR }, { left: along, top: on.top - NEAR - card.height }, { left: on.left + on.width + NEAR, top: down }, { left: on.left - NEAR - card.width, top: down }]
+    .find((p) => p.top >= first && p.top <= last && p.left >= GAP && p.left <= right);
 }
 
-/** How far the page has to scroll for a part: not at all while all of it can be seen with the card beside it, else until it stands right under the bar. */
+/** How wide the card has to be to go beside a part that leaves it no other place; null where it fits as it is, or not at all. */
+export function narrower(on: Box, card: Size, view: View): number | null {
+  if (free(on, card, view)) return null;
+  const beside = Math.floor(Math.max(view.width - GAP - (on.left + on.width + NEAR), on.left - NEAR - GAP));
+  return beside >= 300 && beside < card.width ? beside : null;
+}
+
+/** Where the card stands: clear of its part, or at the foot of the window when the part leaves no room on any side. */
+export function cardPlace(on: Box, card: Size, view: View): { left: number; top: number } {
+  return free(on, card, view) ?? { left: Math.max(GAP, Math.min(on.left, view.width - GAP - card.width)), top: Math.max(view.top + GAP, view.height - GAP - card.height) };
+}
+
+/** How far down the ring goes: to the end of its part, or so far that the card lies clear of it where the part is too high for both. */
+export function ringEnd(on: Box, at: { left: number; top: number }, card: Size): number {
+  const end = on.top + on.height + ROOM, over = at.top < end && at.top + card.height > on.top && at.left < on.left + on.width && at.left + card.width > on.left;
+  return over ? Math.max(on.top + 40, at.top - (NEAR - ROOM)) : end;
+}
+
+/** How far the page has to scroll for a part: not at all while all of it can be seen with the card clear of it, else until it stands right under the bar. */
 export function scrollFor(on: Box, card: Size, view: View): number {
   const first = view.top + GAP, seen = on.top >= first && on.top + on.height + GAP <= view.height;
-  return seen && (under(on) + card.height + GAP <= view.height || over(on, card) >= first) ? 0 : on.top - first;
+  return seen && free(on, card, view) ? 0 : on.top - first;
 }
 
 // --- which parts there are ----------------------------------------------------------------------------------------------------
@@ -71,12 +88,15 @@ export function runTour(o: { page: HTMLElement; bar: Element; slices: readonly S
     if (!on?.isConnected) on = spotOf(o.page, parts[at]!); // a part of the page was drawn anew
     const { width, height } = card.parentElement!.getBoundingClientRect(), view = { width, height, top: Math.max(0, o.bar.getBoundingClientRect().bottom) };
     const spot = (): Box => on?.getBoundingClientRect() ?? { left: GAP, top: view.top, width: 0, height: 0 };
+    if (card.style.width) card.style.width = "";
+    const slim = narrower(spot(), card.getBoundingClientRect(), view);
+    if (slim) card.style.width = `${slim}px`;
     const by = bring && on ? scrollFor(spot(), card.getBoundingClientRect(), view) : 0;
     if (by) window.scrollBy(0, by);
-    const r = spot(), room = 6, left = Math.max(4, r.left - room), right = Math.min(width - 4, r.left + r.width + room);
+    const r = spot(), size = card.getBoundingClientRect(), to = cardPlace(r, size, view), left = Math.max(4, r.left - ROOM), right = Math.min(width - 4, r.left + r.width + ROOM);
     ring.hidden = !on;
-    px(ring, { left, top: r.top - room, width: right - left, height: r.height + 2 * room });
-    px(card, cardPlace(r, card.getBoundingClientRect(), view));
+    px(ring, { left, top: r.top - ROOM, width: right - left, height: ringEnd(r, to, size) - r.top + ROOM });
+    px(card, to);
   };
   const show = (n: number): void => { at = n; on = spotOf(o.page, parts[n]!); tell(); place(true); };
   const next = (): void => {

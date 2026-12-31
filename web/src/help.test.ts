@@ -22,7 +22,7 @@ const [reward, refunds, again] = TOPICS as [Topic, Topic, Topic];
 describe("the answers (help.ts)", () => {
   it("are three, on what goes from one page to the next; there is no list of where everything is", () => {
     expect(TOPICS.map((t) => t.title)).toEqual(["How a purchase gets its reward", "Refunds and cap room", "Importing again, and Quarantine"]);
-    for (const t of [...TOPICS, ENTRY_HELP]) for (const p of t.text) expect(p, t.title).toMatch(/^\S.*[.]$/);
+    for (const t of [...TOPICS, ENTRY_HELP]) for (const p of t.text) { expect(p, t.title).toMatch(/^\S.*[.]$/); expect(p.replaceAll("**", "").length, p).toBeLessThan(170); } // two or three lines on a phone
     for (const t of TOPICS) expect(inBold(every([t])).length, t.title).toBeGreaterThan(1); // each says where to look
     expect(new Set(inBold(every(TOPICS)).map((b) => placeOf(b)!.name))).toEqual(new Set(["Setup", "Rewards", "System Health", "Transactions"]));
   });
@@ -59,14 +59,14 @@ describe("the answers (help.ts)", () => {
 
   it("imports: what a row is known by is what the server goes by, and what is not in that is said to be ignored", () => {
     const key = /def business_key[\s\S]*?return \[([\s\S]*?)\n {8}\]/.exec(bronzeSrc)![1]!;
-    for (const [name, column] of [["card", "card_id"], ["date", "txn_date"], ["merchant", "merchant_norm"], ["amount", "amount_paise"], ["type", "txn_type"], ["reference", "txn_ref"]] as const) { expect(key, name).toContain(`self.${column}`); expect(again.text[0], name).toContain(name); }
+    for (const [name, column] of [["card", "card_id"], ["date", "txn_date"], ["merchant", "merchant_norm"], ["amount", "amount_paise"], ["type", "txn_type"], ["reference", "txn_ref"]] as const) { expect(key, name).toContain(`self.${column}`); expect(again.text[1], name).toContain(name); }
     expect(key).not.toMatch(/category|mcc|description/); // the description is in the reference that is made for a row without one: csvImport.test.ts
-    expect(again.text[0]).toContain("or by its description where it has no reference. A new category or MCC alone is ignored.");
+    expect(again.text.slice(1, 3).join(" ")).toContain("Without a reference, its description counts. A new category or MCC alone is ignored.");
   });
 
   it("does not promise that a deleted entry stays away, nor that a corrected row leaves Quarantine", () => {
     expect(every([again])).toContain("A row you deleted comes back when you import its file again.");
-    expect(every([again])).toMatch(/It stays there after you have corrected it/);
+    expect(every([again])).toMatch(/They stay there after you have corrected them/);
   });
 });
 
