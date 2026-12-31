@@ -26,15 +26,19 @@ before their commit; all of that work is on `main`.
   that alert may go out again.
 - **Commit title:** `01dbf6b` (V3-6) keeps its original remote subject, `<commit-message>`. Deferred to PR/merge cleanup.
 
-## A tour on each page, three Help topics, notes where things happen (2026-12-31)
-The rework of the two sections below, from `.claude_reports/accessibility_help_tierlist.md`. **2352/2352 vitest** (2241 + 111, 68 files), typecheck and web build green; **187/187 pytest** in the four files that read
+## A tour and questions of its own on each page, notes where things happen (2026-12-31)
+The rework of the two sections below, from `.claude_reports/accessibility_help_tierlist.md`. **2399/2399 vitest** (2241 + 158, 68 files), typecheck and web build green; **187/187 pytest** in the four files that read
 web sources (the full suite was not run). Frontend only: no SQL, config, contract or service worker change. **Next:** a round by hand with a screen reader (NVDA) and on a phone, then a pull request to `main`.
 - **Each page has a tour of its own** (`tour.ts` has the words, `tourView.ts` runs it): Next, Skip, Escape. It is offered the first time someone comes to a page that has something to show, and "Help" starts it at any
   time. It never leads to another page. What became of it is kept page by page in `cc.tour.<user_id>` and goes with the profile.
 - **Its parts are found by class or id on the page as it is.** Whoever renames one that `tour.ts` uses corrects it there: `tour.test.ts` looks for the name in the source, `pageTruth.test.ts` for the part on the drawn page,
   in the order of the page.
 - **A place in `**bold**` is a promise:** "**Page → Section**" in a note has to be there (`placeOf` in `sourceTestUtil.ts`; `bold()` shows it). What a control changes on another page is said where it is used, and in the tour.
-- **Help has three topics:** how a purchase gets its reward; refunds and cap room; importing again, and Quarantine. The index of 31 entries is gone.
+- **Help has two or three questions for each page and shows only those of the page that is open** (`TOPICS` in `help.ts`, by route). They took the place of three topics that were the same everywhere; the index of 31 entries went before
+  them. They are about what a page does not show by itself, never about what a button plainly does. A new page needs its own. `help.test.ts` holds them to the app and the server: a name in “quotes” has to be on that page or on one the
+  answer points to (`onPage` in `sourceTestUtil.ts`), a place in bold is always on another page, a paragraph stays under 170 characters, and 7 days, 4 and 7 months and the order of the rules are compared with the code.
+- **A row number in Quarantine counts the rows that were sent** (`uploadedRows`), so it is lower than in the user's own file when rows were skipped or not ready in the import. Help says so; the details of a row still say only “not
+  counting the header or empty lines”.
 - **Said where it is used:** the delete question tells an entry that was typed in (`api-…` reference) from a row of a file, which that file brings back; "View Details" says when no rule matched (the ledger has `APPLIED` and
   0 then); and so do the type "Refund", "Add anyways", the import and "Mark cleared" with what they do.
 - **A row that is imported again:** without a reference of its own another date, merchant, amount, type **or description** makes it a second row (`exportRefs` puts the description into the reference it makes). Another category
@@ -43,12 +47,14 @@ web sources (the full suite was not run). Frontend only: no SQL, config, contrac
   reads as Default. `cc.shape` goes by the width of the window alone.
 - **The profile menu has two parts:** the profiles with their actions, then under a line how it looks (`.menu-display`: dark level, text size). In Light there is only the text size.
 - **A dialog in which nothing can be lost closes when the address changes** (`closeOnLeave` in `ui.ts`), before the leave guard looks: over a dialog it asks nobody.
+- **Quiet surfaces** (look only, 2026-12-31): Help, the tour with its offer and the profile menu share four colours that are mixed from the look (`--hair`, `--soft`, `--glow`, `--glow-line` in `style.css`), so nothing is said for one
+  dark level alone. They have no coloured rail: that is for figures and warnings. The card keeps 18px from the ring in every window (`NEAR`, `ROOM`, `ringEnd` in `tourView.ts`), also on a phone on its side.
 
 ## Help and "Where do I find…?" (H1 to H7, 2026-12-29, committed `ff9a03c`, reworked above)
 From the same matrix as Accessibility below. **2241/2241 vitest** (2207 + 34, 67 files), typecheck and web build green; **187/187 pytest** in the four files that read web sources (the full suite was not run).
 Frontend only: no SQL, config, contract or service worker change.
 - **"Help" stands at the foot of the panel, over the profile** (`helpView.ts`). It is a button and no page: no address, no icon in `NAV_ICONS`. It opened a dialog on the page that is open: folded answers, then
-  31 entries, each with one place to go to (now: the tour of the page and three topics). It remembers nothing.
+  31 entries, each with one place to go to (now: the tour of the page and its questions). It remembers nothing.
 - **The words are plain data in `help.ts`, and `help.test.ts` holds them to the app:** a name in “quotes” has to be a whole string in the source, the control of an entry has to be on the page it leads to, and the numbers
   (7 days, 80%, 75%, 90%, 10 rules, 1,000 rows, 5 MB) are compared with the code. Whoever renames a control or changes one of these corrects the text with it.
 - **What is picked is gone to once the dialog has closed, not before** (`openHelp`): while one is open, `createLeaveGuard` asks nobody about unsaved edits and the way there ends without a word. In a narrow window the drawer closes first.

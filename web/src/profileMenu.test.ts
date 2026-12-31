@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 import { describe, expect, it, vi } from "vitest";
-import { css, rule } from "./cssTestUtil";
+import { contrast, css, hex, mix, rule, THEME_RULES } from "./cssTestUtil";
 import { all, type El, h, press, tags, text } from "./fakeEl";
 import mainSrc from "./main.ts?raw";
 import { menuStep, profileMenu, type ProfileMenu } from "./profileMenu";
@@ -129,7 +129,7 @@ describe("its shape (style.css)", () => {
 
   it("is lower than it is wide beside a docked rail, with one other profile: it does not tower over the page", () => {
     const width = rem(/\.menu-list \{ width: ([\d.]+rem)/.exec(css)![1]!), row = rem(/min-height: ([\d.]+rem)/.exec(rule(".menu-profiles .menu-item, .menu-actions .menu-item"))![1]!);
-    const height = 17 + 21 + 2 * row + 12 + 2 * row + 24 + 2 * 30 + 9; // edges, the label, two profiles, a line, two rows of actions, the line, the two settings
+    const height = 11 + 22 + 2 * row + 15 + 2 * row + 35 + 2 * 33 + 9; // the edge, the label, two profiles, a line, two rows of actions, the tray with its edges, the two settings and what is between them
     expect(height).toBeLessThan(width);
   });
   it("on the narrowest phones a large text puts an action on two lines, and nothing sticks out", () => {
@@ -149,8 +149,14 @@ describe("its shape (style.css)", () => {
     expect(rule(".menu-profiles")).toMatch(/max-height: min\(9\.6rem, 30vh\); overflow-y: auto;/);
     expect(css).toContain(".menu-list .menu-item:focus-visible { outline-offset: -2px; }"); // the ring is not cut off there
   });
-  it("how it looks stands under a line of its own", () => {
-    expect(rule(".menu-display")).toMatch(/display: grid; gap: [^;]+;.*border-top: 1px solid var\(--border\);/);
+  it("how it looks stands in a tray of its own at the foot: a tint under a line, both from edge to edge", () => {
+    const tray = rule(".menu-display");
+    expect(tray).toMatch(/display: grid; gap: [^;]+;.*border-top: 1px solid var\(--hair\); background: var\(--soft\);/);
+    expect(rule(".menu-list")).toMatch(/--pad: [\d.]+rem; padding: var\(--pad\);/);
+    expect(tray).toContain("margin: .6rem calc(-1 * var(--pad)) calc(-1 * var(--pad));"); // however much room the menu leaves at its edge
+  });
+  it.each(THEME_RULES)("%s: the names of the settings can be read on that tint", (_, tokens) => {
+    for (const ink of ["muted", "text"]) expect(contrast(hex(tokens, ink), mix(hex(tokens, "off-bg"), 52, hex(tokens, "panel"))), ink).toBeGreaterThanOrEqual(4.5);
   });
   it("a setting has its name beside its choices, and over them where there is no room", () => {
     expect(rule(".menu-display .menu-group")).toContain("display: flex; flex-wrap: wrap;");
